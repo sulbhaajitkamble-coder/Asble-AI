@@ -56,7 +56,7 @@ More detail, options and a manual install: [docs/DEPLOY_VPS.md](docs/DEPLOY_VPS.
 | `asble` | chat with your default model |
 | `asble -big` | chat with another model: `-small`, `-medium`, `-big`, `-huge`, `-coder`, `-think`, `-r1` ... (table below); any model name works too, as in `asble -qwen3-8b` |
 | `asble models` | list every model: size, memory, licence, installed or not, and whether it fits this computer |
-| `asble pull big` | download a model; it shows the size, licence and source first and asks before downloading |
+| `asble pull big` | download a model; it shows the size, licence and source first and asks before downloading (`medium` also gets this project's fine-tuned adapter; `--no-adapter` skips it) |
 | `asble run "question"` | answer once and exit; `cat app.py \| asble run coder "review this"` adds the file to the question |
 | `asble info big` | where a model comes from: publisher, licence, pinned revision, file hashes |
 | `asble default big` | make plain `asble` start that model |
@@ -164,8 +164,11 @@ default**. The rest of this page is for developers.
 > 2026-12-23. It stopped at its 5.5-hour limit, after 83% of the planned steps. On this project's
 > held-out synthetic tasks it raised accuracy from 61.1% to 70.7% (direct answers) and from 78.0%
 > to 93.3% (step by step), with no drift on general requests. In chat spot checks it can still
-> invent details about itself. Its adapter is not published yet, so the chat runs the base
-> model; see the [Run 2 report](docs/RUN_002_REPORT.md). No tokenizer vocabulary
+> invent details about itself. Its adapter is published (66 MB, Apache-2.0, on the
+> [`adapter-run-002`](https://github.com/sulbhaajitkamble-coder/Asble-AI/tree/adapter-run-002)
+> branch), the installers and `asble pull medium` set it up, and the chat applies it to the
+> medium model (`asble --no-adapter` answers without it); see the
+> [Run 2 report](docs/RUN_002_REPORT.md). No tokenizer vocabulary
 > has been learned here. The tests check the *software* (shapes, masks, numerics, guards,
 > protocols) on synthetic tensors and tiny models. They say nothing about intelligence or
 > quality, and this project makes no comparison with GPT, Claude, Gemini or any other model.

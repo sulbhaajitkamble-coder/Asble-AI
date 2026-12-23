@@ -16,10 +16,13 @@ approval process in [TRAINING_GUIDE.md](TRAINING_GUIDE.md).
   held-out synthetic tasks, 61.1% → 70.7% (direct) and 78.0% → 93.3% (step by step); see
   [RUN_002_REPORT.md](RUN_002_REPORT.md).
 
+* **The Run 2 adapter, published** (owner approval, 2026-12-23): on the `adapter-run-002`
+  branch, pinned by commit and SHA-256; the installers and `asble pull medium` set it up.
+
 ## Next
 
-1. **Publishing the Run 2 adapter (owner decision).** It passed the plan's checks, but in chat
-   it can still invent details about itself.
+1. **Its speed on an idle machine.** The adapter is applied unmerged (exact), which adds work at
+   every layer; it has not yet been timed without other jobs on the CPU.
 2. **Deployment to the owner's VPS.** The install commands are in
    [DEPLOY_VPS.md](DEPLOY_VPS.md); the owner runs them on the server. The 1.5B model in bfloat16
    needs about 3.5 GB of the server's 8 GB.

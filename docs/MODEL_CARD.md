@@ -93,8 +93,10 @@ The full report is [RUN_001_REPORT.md](RUN_001_REPORT.md).
 ## Fine-tuning (Run 2)
 
 Run 2 trained a LoRA adapter for `asble-qwen2.5-1.5b-instruct` on the development machine's
-CPU. The base weights are unchanged. The adapter is **not published yet**, so the published
-chat runs the base model described above.
+CPU. The base weights are unchanged. The adapter is published on the `adapter-run-002` branch
+of the repository (66 MB, Apache-2.0, pinned by commit and SHA-256). The installers and
+`asble pull medium` set it up, and the chat applies it to the bf16 medium model;
+`asble --no-adapter` answers with the base model described above.
 
 * **Data:** 11,442 training conversations, all made locally: worked solutions and direct
   answers for the synthetic tasks, conversations about its identity, and the base model's own

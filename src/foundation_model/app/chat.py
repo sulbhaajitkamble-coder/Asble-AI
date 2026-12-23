@@ -267,6 +267,16 @@ class ChatApp:
         self.session.config = generation_config(self.model, self.options, thinking=self.session.thinking,
                                                 overrides=self.overrides, max_new_tokens=self.max_new_tokens)
 
+    def _adapter_available(self, model: LoadedModel) -> bool:
+        """True when this project published an adapter for ``model`` and none is installed or chosen."""
+        adapter = model.entry.adapter if model.entry is not None else None
+        if adapter is None or model.precision != "bf16" or self.options.no_adapter or self.options.adapter:
+            return False
+        if os.environ.get("ASBLE_ADAPTER"):
+            return False
+        places = [self.store.adapter_dir] + ([self.store.shared_home / "adapter"] if self.store.shared_home else [])
+        return not any((place / "adapter_config.json").is_file() for place in places)
+
     # ------------------------------------------------------------------ screen
     def welcome(self) -> None:
         assert self.model is not None and self.session is not None
@@ -290,6 +300,10 @@ class ChatApp:
                                 f"({record.get('step', '?')} steps).")
             else:
                 notes.insert(0, f"LoRA adapter {model.adapter.get('name')} is untrained (no effect).")
+        elif self._adapter_available(model):
+            assert model.entry is not None and model.entry.adapter is not None
+            notes.append(f"This project's fine-tuned adapter for {model.label} is not installed: "
+                         f"asble pull {model.label} adds it ({gb(model.entry.adapter.download_bytes)}).")
         if not status.weights_trained:
             notes.insert(0, f"WARNING: {status.warning}")
         tips = "/help commands · /model switch · /file attach · Alt+Enter new line · Ctrl+C stop"

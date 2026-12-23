@@ -9,12 +9,14 @@
 #   2. runs deploy/install_vps.sh --download-base-model, which installs PyTorch (CPU build) and
 #      Asble in /opt/asble/venv, downloads the pinned Qwen2.5-1.5B-Instruct (about 3.1 GB from
 #      huggingface.co, Apache-2.0 licence, checked file by file against recorded SHA-256 hashes)
-#      and adds the `asble` command;
+#      and the LoRA adapter this project fine-tuned for it (66 MB from github.com, checked the same
+#      way; `asble --no-adapter` answers without it), and adds the `asble` command;
 #   3. starts the chat.
 # Running the same command again updates the code and starts the chat: nothing is downloaded
 # twice, and an installed model is checked, never replaced.  After the first time, typing
 # `asble` is enough.  Options after `bash -s --` go to deploy/install_vps.sh, for example
 #   curl -fsSL .../install.sh | sudo bash -s -- --skip-test
+#   curl -fsSL .../install.sh | sudo bash -s -- --no-adapter     (no fine-tuned adapter)
 # Remove everything it installed with:  sudo rm -rf /opt/asble /usr/local/bin/asble
 #
 # For testing, ASBLE_REPO_URL, ASBLE_BRANCH, ASBLE_PREFIX and ASBLE_BIN_DIR override the defaults.

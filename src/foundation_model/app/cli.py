@@ -5,7 +5,8 @@
                                   chat with that model (any catalog name works: asble -qwen3-4b)
     asble run [MODEL] "question"  answer once and exit; piped text is added (cat app.py | asble run coder "review this")
     asble models                  every model: size, memory, licence, installed or not, fits this computer or not
-    asble pull MODEL              download, verify and convert a model (it shows the size and licence and asks first)
+    asble pull MODEL              download, verify and convert a model (it shows the size and licence and asks first);
+                                  medium also gets this project's fine-tuned adapter (--no-adapter: not)
     asble rm MODEL                delete an installed model
     asble info MODEL              where a model comes from: publisher, licence, revision, files and hashes
     asble default MODEL           the model plain `asble` starts
@@ -95,7 +96,8 @@ def _chat_options(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--think", choices=["on", "off"], help="reasoning on or off, for models that can switch")
     group.add_argument("--hide-thinking", action="store_true", help="do not show the reasoning while it is written")
     group.add_argument("--adapter", help="LoRA adapter directory (trained on exactly this model)")
-    group.add_argument("--no-adapter", action="store_true", help="do not apply the installers' adapter")
+    group.add_argument("--no-adapter", action="store_true",
+                       help="answer without the LoRA adapter (this project's fine-tune of medium)")
     group.add_argument("--no-history", action="store_true", help="keep no input history file")
     group.add_argument("--dtype", default="bfloat16", choices=["bfloat16"], help=argparse.SUPPRESS)  # accepted, as before
     group.add_argument("--stats", action="store_true", help=argparse.SUPPRESS)  # statistics are always shown now
@@ -128,6 +130,8 @@ def build_parsers() -> dict[str, argparse.ArgumentParser]:
                       help="how to store the weights (default: the most exact one that fits this computer's memory)")
     pull.add_argument("-y", "--yes", action="store_true", help="do not ask")
     pull.add_argument("--keep-download", action="store_true", help="keep the raw download after conversion")
+    pull.add_argument("--no-adapter", action="store_true",
+                      help="do not download the LoRA adapter this project published for the model (medium has one)")
     rm = make("rm", "Delete an installed model.")
     rm.add_argument("name", nargs="?", help="installed model")
     rm.add_argument("-y", "--yes", action="store_true", help="do not ask")
@@ -167,7 +171,7 @@ def recommend(host: Any) -> Any:
     return resolve("tiny")
 
 
-def choose_model(screen: Any, store: Store, spec: str | None) -> InstalledModel | None:
+def choose_model(screen: Any, store: Store, spec: str | None, *, with_adapter: bool = True) -> InstalledModel | None:
     """The installed model to use: ``spec``, else the default; offers a download when needed."""
     from foundation_model.app.chat import find_model
     from foundation_model.app.commands import offer_pull, show_models
@@ -182,7 +186,7 @@ def choose_model(screen: Any, store: Store, spec: str | None) -> InstalledModel 
             return installed
         assert entry is not None
         screen.note(f"{entry.name} is not installed yet.")
-        return offer_pull(screen, store, entry)
+        return offer_pull(screen, store, entry, with_adapter=with_adapter)
     default = store.default_model()
     if default:
         installed = store.get(default)
@@ -200,7 +204,7 @@ def choose_model(screen: Any, store: Store, spec: str | None) -> InstalledModel 
         screen.error(f"No model is installed. Download one first, for example: asble pull {model.aliases[0]}")
         return None
     screen.line(f"Suggested for this computer: {model.aliases[0]} ({model.title}).")
-    return offer_pull(screen, store, model)
+    return offer_pull(screen, store, model, with_adapter=with_adapter)
 
 
 # ---------------------------------------------------------------------------------- commands
@@ -208,7 +212,7 @@ def _open_app(args: argparse.Namespace, store: Store, screen: Any, spec: str | N
     from foundation_model.app.chat import ChatApp, ModelUnavailable
     from foundation_model.core.errors import FoundationModelError
 
-    installed = choose_model(screen, store, spec)
+    installed = choose_model(screen, store, spec, with_adapter=not args.no_adapter)
     if installed is None:
         return None
     app = ChatApp(store, screen, chat_options(args))
@@ -294,7 +298,7 @@ def cmd_pull(args: argparse.Namespace, store: Store, screen: Any) -> int:
         screen.error(str(exc))
         return 2
     installed = offer_pull(screen, store, model, precision=args.precision, assume_yes=args.yes,
-                           keep_download=args.keep_download)
+                           keep_download=args.keep_download, with_adapter=not args.no_adapter)
     if installed is None:
         return 1
     alias = model.aliases[0] if model.aliases else model.name
@@ -360,7 +364,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 stream.reconfigure(errors="replace")  # type: ignore[union-attr]
     tokens = rewrite_model_flags(list(sys.argv[1:] if argv is None else argv))
     command, rest = split_command(tokens)
-    args = build_parsers()[command].parse_args(rest)
+    parser = build_parsers()[command]
+    # `asble run medium --greedy "question"`: options may come between the words (argparse would
+    # otherwise stop collecting the words at the first option).
+    args = parser.parse_intermixed_args(rest) if command == "run" else parser.parse_args(rest)
     store = Store(args.home) if args.home else Store()
     screen = make_screen(plain=args.plain)
     try:

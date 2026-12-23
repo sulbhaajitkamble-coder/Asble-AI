@@ -31,7 +31,7 @@ from typing import Any
 
 from foundation_model.interop.base_model import EXPECTED_IMPORT, PinnedFile
 
-__all__ = ["CATALOG", "HF", "KINDS", "PRECISIONS", "CatalogError", "CatalogModel", "by_source", "find", "hf_endpoint", "names_and_aliases", "of_kind", "resolve"]
+__all__ = ["CATALOG", "HF", "KINDS", "PRECISIONS", "RUN_002_ADAPTER", "CatalogError", "CatalogModel", "PinnedAdapter", "by_source", "find", "hf_endpoint", "names_and_aliases", "of_kind", "resolve"]
 
 PRECISIONS = ("bf16", "int8", "int4")
 KINDS = ("chat", "code", "reasoning")
@@ -65,6 +65,58 @@ def hf_endpoint() -> str:
     return value
 
 
+@dataclass(frozen=True)
+class PinnedAdapter:
+    """A LoRA adapter that this project fine-tuned for one catalog model and published.
+
+    Its files are on a branch of the project's own GitHub repository and are fetched from one
+    pinned commit; each must match its size and SHA-256.  It applies only to the converted bf16
+    weights it was trained on (``base_weights_sha256``): the engine checks that again when it
+    loads it, and int8 or int4 copies cannot use it.
+    """
+
+    name: str
+    title: str
+    repo: str
+    branch: str
+    commit: str
+    files: tuple[PinnedFile, ...]
+    base_weights_sha256: str
+    trained_by: str
+    summary: str
+    report: str  # where its evaluation is written up (a path in this repository)
+    license: str = "Apache-2.0"
+
+    @property
+    def url(self) -> str:
+        return f"https://github.com/{self.repo}/tree/{self.branch}"
+
+    def file_url(self, file_name: str) -> str:
+        return f"https://raw.githubusercontent.com/{self.repo}/{self.commit}/{file_name}"
+
+    @property
+    def download_bytes(self) -> int:
+        return sum(f.size for f in self.files)
+
+
+# Run 2 (docs/RUN_002_REPORT.md): the step-260 checkpoint, published with the owner's approval.
+RUN_002_ADAPTER = PinnedAdapter(
+    name="run-002-asble-lora-step_000000260",
+    title="Asble Run 2 LoRA adapter (step 260)",
+    repo="sulbhaajitkamble-coder/Asble-AI", branch="adapter-run-002",
+    commit="e81e1dc5b66188324f1baf95f56930a5340bacb6",
+    files=(
+        PinnedFile("adapter_config.json", 4553, "a0d15301daf366a4e03fdf6e718402443b403a48ae5e6287db8936eee9fa8884"),
+        PinnedFile("adapter.safetensors", 65626272, "4663d09d9794fd7a45b17f445678fba04109276d797c843fa5842aa0a95421f6"),
+    ),
+    base_weights_sha256=EXPECTED_IMPORT["weights_sha256"],
+    trained_by="this project (Run 2, on a CPU)",
+    summary="held-out synthetic tasks: direct answers 61.1% -> 70.7%, step by step 78.0% -> 93.3%; "
+            "no drift on held-out general prompts",
+    report="docs/RUN_002_REPORT.md",
+)
+
+
 @dataclass(frozen=True, eq=False)
 class CatalogModel:
     name: str
@@ -93,6 +145,7 @@ class CatalogModel:
     import_name: str | None = None  # the name recorded in the checkpoint (default: ``name``)
     max_seq_len: int | None = 32768  # the importer's limit; None keeps the publisher's own value
     expected_import: dict[str, str] | None = None  # pinned hashes of a verified bf16 import
+    adapter: PinnedAdapter | None = None  # this project's published fine-tune for the bf16 copy
 
     @property
     def checkpoint_name(self) -> str:
@@ -160,6 +213,7 @@ CATALOG: tuple[CatalogModel, ...] = (
         weights_bytes={"bf16": 3087514624, "int8": 1778609152, "int4": 1204108288},
         sampling={'temperature': 0.7, 'top_p': 0.8, 'top_k': 20, 'repetition_penalty': 1.1},
         import_name="qwen2.5-1.5b-instruct", max_seq_len=None, expected_import=_BASE_IMPORT,
+        adapter=RUN_002_ADAPTER,
         files=(
             _f("config.json", 660, "98d2ff8cc47488d08a2b0b3acf4eb99ef210779b42bd48605f6b8e36acdbf670"),
             _f("tokenizer.json", 7031645, "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"),

@@ -10,7 +10,15 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from foundation_model.app.catalog import CATALOG, PRECISIONS, CatalogError, CatalogModel, of_kind, resolve
+from foundation_model.app.catalog import (
+    CATALOG,
+    PRECISIONS,
+    CatalogError,
+    CatalogModel,
+    PinnedAdapter,
+    of_kind,
+    resolve,
+)
 from foundation_model.app.pull import PullPlan, plan_pull, pull
 from foundation_model.app.store import InstalledModel, Store
 from foundation_model.app.system import (
@@ -23,8 +31,8 @@ from foundation_model.app.system import (
     memory_needed,
 )
 
-__all__ = ["bench", "doctor", "info", "model_pairs", "offer_pull", "remove", "set_default", "show_models",
-           "show_plan"]
+__all__ = ["bench", "doctor", "download_adapter", "info", "model_pairs", "offer_adapter", "offer_pull", "remove",
+           "set_default", "show_models", "show_plan"]
 
 KIND_TITLES = (("chat", "Chat"), ("code", "Coding"), ("reasoning", "Reasoning: thinks step by step before it answers"))
 
@@ -123,6 +131,24 @@ def info(screen: Any, store: Store, name: str) -> int:
     pairs.append(("memory to chat", memory + f"  ·  {gb(host.memory_available)} free now"))
     files = [f"{f.name}  {gb(f.size)}  sha256 {f.sha256[:16]}..." for f in entry.files]
     pairs.append(("files", "\n".join(files)))
+    if entry.adapter is not None:
+        from foundation_model.app.adapter import adapter_state, installed_copy
+
+        adapter = entry.adapter
+        where = installed_copy(store, adapter)
+        if copy is not None:
+            state = adapter_state(store, copy)
+            status = {"installed": f"installed ({state.path}); asble --no-adapter answers without it",
+                      "needs-bf16": f"not usable with this {copy.precision} copy (it needs bf16)",
+                      "other-weights": "not usable: these weights are not the ones it was trained on",
+                      "other": f"not installed: a different adapter is in {state.path}",
+                      }.get(state.status, f"not installed · asble pull {entry.aliases[0] if entry.aliases else entry.name}")
+        else:
+            status = f"installed ({where})" if where else "installed with the bf16 model by asble pull"
+        pairs.append(("adapter", f"{adapter.title} · {adapter.license} · fine-tuned by {adapter.trained_by}\n"
+                                 f"{adapter.summary} ({adapter.report})\n"
+                                 f"{adapter.url} (commit {adapter.commit[:12]}), {gb(adapter.download_bytes)}\n"
+                                 f"{status}"))
     screen.panel(f"{entry.name}", pairs, notes=[
         "Every file is pinned to this revision and checked against its SHA-256 when it is downloaded.",
         "The weights are converted to Asble's own format and run by Asble's own engine on this computer."])
@@ -130,7 +156,8 @@ def info(screen: Any, store: Store, name: str) -> int:
 
 
 # ---------------------------------------------------------------------------------- pull
-def show_plan(screen: Any, plan: PullPlan, *, chosen_automatically: bool, mirror: str | None = None) -> None:
+def show_plan(screen: Any, plan: PullPlan, *, chosen_automatically: bool, mirror: str | None = None,
+              adapter: PinnedAdapter | None = None) -> None:
     model = plan.model
     remaining, total = plan.download_bytes, model.download_bytes
     download = gb(total) if remaining >= total else f"{gb(remaining)} left of {gb(total)} (resuming)"
@@ -146,15 +173,24 @@ def show_plan(screen: Any, plan: PullPlan, *, chosen_automatically: bool, mirror
              ("memory", f"about {gb(plan.memory_needed)} to chat; {gb(plan.memory_available)} free now")]
     for path, needed, free in plan.disk:
         pairs.append(("disk", f"{gb(needed)} needed under {path}, {gb(free)} free"))
+    if adapter is not None:
+        pairs.append(("and its adapter", f"{adapter.title}: {gb(adapter.download_bytes)} from github.com, "
+                                         f"{adapter.license}, fine-tuned by {adapter.trained_by}\n"
+                                         f"{adapter.summary} ({adapter.report})"))
     notes = ["The raw download is deleted after conversion unless you pass --keep-download."]
+    if adapter is not None:
+        notes.append("The chat applies the adapter to this model; asble --no-adapter answers without it, and "
+                     "asble pull --no-adapter does not download it.")
     if plan.precision == "int4":
         notes.append("int4 stores weights in 4 bits: it fits in less memory but answers measurably less well than bf16.")
     screen.panel(f"Download {model.name}", pairs, notes=notes)
 
 
 def offer_pull(screen: Any, store: Store, model: CatalogModel, *, precision: str = "auto", assume_yes: bool = False,
-               keep_download: bool = False) -> InstalledModel | None:
-    """Show what downloading ``model`` involves, ask, then download, verify and convert it."""
+               keep_download: bool = False, with_adapter: bool = True) -> InstalledModel | None:
+    """Show what downloading ``model`` involves, ask, then download, verify and convert it, and
+    the adapter this project published for it (unless ``with_adapter`` is False)."""
+    from foundation_model.app.adapter import adapter_for, installed_copy
     from foundation_model.app.catalog import HF, hf_endpoint
     from foundation_model.interop.base_model import FetchError
 
@@ -167,8 +203,14 @@ def offer_pull(screen: Any, store: Store, model: CatalogModel, *, precision: str
     if plan.already_installed is not None:
         screen.note(f"{model.name} is already installed ({plan.already_installed.precision}, "
                     f"{plan.already_installed.path}).")
+        if with_adapter:
+            offer_adapter(screen, store, plan.already_installed, assume_yes=assume_yes)
         return plan.already_installed
-    show_plan(screen, plan, chosen_automatically=precision == "auto", mirror=None if endpoint == HF else endpoint)
+    adapter = adapter_for(model, plan.precision) if with_adapter else None
+    if adapter is not None and installed_copy(store, adapter) is not None:
+        adapter = None  # already there (for example, kept when the model was removed)
+    show_plan(screen, plan, chosen_automatically=precision == "auto", mirror=None if endpoint == HF else endpoint,
+              adapter=adapter)
     problems = plan.problems()
     if problems:
         for problem in problems:
@@ -187,7 +229,9 @@ def offer_pull(screen: Any, store: Store, model: CatalogModel, *, precision: str
             screen.error("Not downloading without a yes: run it in a terminal, or add --yes.")
             return None
         host = urllib.parse.urlparse(endpoint).hostname
-        if not screen.confirm(f"Download {gb(plan.download_bytes)} from {host}?"):
+        total = plan.download_bytes + (adapter.download_bytes if adapter is not None else 0)
+        hosts = f"{host} and github.com" if adapter is not None else host
+        if not screen.confirm(f"Download {gb(total)} from {hosts}?"):
             screen.note("Nothing was downloaded.")
             return None
     started = time.monotonic()
@@ -206,7 +250,66 @@ def offer_pull(screen: Any, store: Store, model: CatalogModel, *, precision: str
     if store.load_settings().get("default_model") is None and len(store.installed()) == 1:
         store.set_default(model.name)
         screen.note(f"{model.name} is now the default: plain `asble` starts it.")
+    if adapter is not None:
+        download_adapter(screen, store, adapter)
+    elif with_adapter and model.adapter is not None and plan.precision != "bf16":
+        screen.note(f"{model.adapter.title} needs the full-precision (bf16) copy; this {plan.precision} copy "
+                    "answers without it.")
     return installed
+
+
+def download_adapter(screen: Any, store: Store, adapter: PinnedAdapter) -> bool:
+    """Download and verify ``adapter`` (the user already said yes); a failure leaves the model usable."""
+    from foundation_model.app.adapter import install_adapter
+    from foundation_model.interop.base_model import FetchError
+
+    try:
+        with screen.pull_progress(adapter.download_bytes) as on_event:
+            path = install_adapter(store, adapter, approved=True, on_event=on_event)
+    except KeyboardInterrupt:
+        screen.warn("Stopped. The model works without the adapter; `asble pull` again resumes the adapter.")
+        return False
+    except (FetchError, OSError) as exc:
+        screen.warn(f"The adapter was not installed ({exc}). The model works without it; `asble pull` again "
+                    "tries once more.")
+        return False
+    screen.ok(f"Installed {adapter.title} at {path}: the chat applies it (asble --no-adapter answers without it).")
+    return True
+
+
+def offer_adapter(screen: Any, store: Store, installed: InstalledModel, *, assume_yes: bool = False) -> bool:
+    """For an installed model: offer the adapter this project published for it, if it is missing."""
+    from foundation_model.app.adapter import adapter_state
+
+    state = adapter_state(store, installed)
+    adapter = state.adapter
+    if adapter is None:
+        return False
+    if state.status == "installed":
+        screen.note(f"{adapter.title} is installed too ({state.path}); asble --no-adapter answers without it.")
+        return True
+    if state.status == "needs-bf16":
+        screen.note(f"{adapter.title} needs the full-precision (bf16) copy; this {installed.precision} copy answers "
+                    "without it.")
+        return False
+    if state.status == "other-weights":
+        screen.note(f"{adapter.title} was trained on other weights than these; it is not used with them.")
+        return False
+    if state.status == "other":
+        screen.note(f"A different adapter is in {state.path}; it was left as it is.")
+        return False
+    screen.line(f"{adapter.title}, fine-tuned by {adapter.trained_by} on this model, is not installed: "
+                f"{gb(adapter.download_bytes)} from github.com, {adapter.license}.")
+    screen.note(f"{adapter.summary} ({adapter.report})")
+    if not assume_yes:
+        if not screen.interactive:
+            screen.note("Add it with: asble pull " + (installed.catalog.aliases[0] if installed.catalog and
+                                                      installed.catalog.aliases else installed.name) + " --yes")
+            return False
+        if not screen.confirm(f"Download the adapter ({gb(adapter.download_bytes)} from github.com)?"):
+            screen.note("Not downloaded: the model answers without it.")
+            return False
+    return download_adapter(screen, store, adapter)
 
 
 def remove(screen: Any, store: Store, name: str, *, assume_yes: bool = False) -> int:

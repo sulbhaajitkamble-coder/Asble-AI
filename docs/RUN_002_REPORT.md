@@ -19,7 +19,7 @@ the measured results.
 | Task accuracy | **Direct answers: 61.1% → 70.7%** (750 questions). **Step-by-step answers: 78.0% → 93.3%** (300 questions). The 95% intervals of the base model and the adapter do not overlap. |
 | Drift | None found. The adapter gives the base model's own replies a slightly *higher* likelihood than the base model itself does. |
 | Chat spot checks | Mixed. It no longer says that Anthropic made it, but in 2 of 10 replies it invented false details about itself, and it got 17 × 23 wrong where the base model got it right. |
-| Decision | The adapter passed both checks the plan set before training. Publishing it, and turning it on in the installers, waits for the owner's decision (see [Decision](#decision)). |
+| Decision | The adapter passed both checks the plan set before training. The owner approved publishing it, and it is on by default in the installers (see [Decision](#decision)). |
 
 The adapter was tested only on these 15 kinds of synthetic tasks, which are the kinds it was
 trained on (with different questions). The results do not show a general gain in intelligence,
@@ -199,9 +199,8 @@ The plan set two checks before training: the adapter must help on the held-out t
 must not drift too far from the base model. It passed both, so the plan's rule allows the chat
 to use it.
 
-It has **not been published yet**. The model weights were never in the public repository, and
-the adapter would be the first trained file there. So publishing it, and having the installers
-turn it on, is left to the owner. The points to weigh:
+It was the first trained file to go into the public repository, so publishing it, and having
+the installers turn it on, was left to the owner. The points weighed:
 
 * **For:** clearly better on the 15 task kinds (+9.6 and +15.3 points), answers in the
   requested form, no drift on general requests, and it no longer claims to be made by
@@ -213,8 +212,24 @@ turn it on, is left to the owner. The points to weigh:
   model, but both ran while models were being converted on the same CPU, so this is not a clean
   measurement. It will be measured on an idle machine.
 
-Until then, the chat keeps using the base model everywhere, unless the adapter directory is
-given with `--adapter` (`asble`, `chat_cli`, `deploy/install_vps.sh --adapter DIR`).
+The owner approved publishing it on 2026-12-23. GitHub releases could not be created from the
+session that published it, so the files are on their own branch,
+[`adapter-run-002`](https://github.com/sulbhaajitkamble-coder/Asble-AI/tree/adapter-run-002),
+with a README and the Apache-2.0 licence text. The code fetches them from one pinned commit
+(`e81e1dc`) and checks each against its SHA-256:
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `adapter_config.json` | 4,553 | `a0d15301daf366a4e03fdf6e718402443b403a48ae5e6287db8936eee9fa8884` |
+| `adapter.safetensors` | 65,626,272 | `4663d09d9794fd7a45b17f445678fba04109276d797c843fa5842aa0a95421f6` |
+
+Before publishing, a fresh `asble pull medium` from the original files produced weights with
+the SHA-256 the adapter records (`2f632b7c...`), so it applies on users' machines. After
+publishing, the files were downloaded back from GitHub and loaded on that fresh copy.
+
+The installers (`install.sh`, `install.ps1`, `deploy/install_vps.sh`) and `asble pull medium`
+install it by default; `--no-adapter` (or `ASBLE_NO_ADAPTER=1` on Windows) skips it, and
+`asble --no-adapter` answers without it.
 
 ## Checkpoints
 

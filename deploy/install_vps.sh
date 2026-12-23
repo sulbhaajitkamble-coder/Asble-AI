@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Install Asble on a Linux server for CPU-only use: the `asble` terminal chat, the base model it
-# runs on and, optionally, a LoRA adapter fine-tuned by this project.  The one-command installer
+# runs on and the LoRA adapter this project fine-tuned for it.  The one-command installer
 # (install.sh at the top of the repository) downloads the code and runs this script for you.  To
 # run it yourself, as root, from a checkout of this repository:
 #
 #   sudo bash deploy/install_vps.sh --download-base-model      first install
-#   sudo bash deploy/install_vps.sh --adapter DIR              add a LoRA adapter
+#   sudo bash deploy/install_vps.sh --adapter DIR              install a LoRA adapter of your own instead
 #   sudo bash deploy/install_vps.sh                            update the code (after git pull)
 #
 # Steps (each one is skipped when it is already done, so running the script again is safe):
@@ -18,12 +18,15 @@
 #      pinned Qwen2.5-1.5B-Instruct (about 3.1 GB from huggingface.co, Apache-2.0 licence) and
 #      import it.  A model that is already there is checked against the pinned hashes and is
 #      never replaced;
-#   4. with --adapter DIR, copies a LoRA adapter into PREFIX/adapter (it never replaces a
-#      different adapter that is already there);
+#   4. downloads the LoRA adapter this project fine-tuned for the model (Run 2, docs/RUN_002_REPORT.md:
+#      66 MB from github.com, Apache-2.0, each file checked against a pinned SHA-256) into
+#      PREFIX/adapter; `asble` applies it, and `asble --no-adapter` answers without it.
+#      --no-adapter skips this step; --adapter DIR copies an adapter of your own instead.  A
+#      different adapter that is already there is never replaced;
 #   5. installs the `asble` command in /usr/local/bin (or --bin-dir) and asks one short question.
 #      `asble pull NAME` adds other models later (asble models lists them); it asks first.
 #
-# Other options: --skip-test (no test question), --help.  The script refuses to touch a PREFIX or
+# Other options: --no-adapter (no fine-tuned adapter), --skip-test (no test question), --help.  The script refuses to touch a PREFIX or
 # an `asble` command that it did not create.  The chat runs entirely on this server.  If memory
 # runs out, the kernel stops Asble (the installer or the chat) before other programs.
 set -euo pipefail
@@ -32,6 +35,7 @@ PREFIX=/opt/asble
 BIN_DIR=/usr/local/bin
 DOWNLOAD_BASE=0
 ADAPTER_SRC=""
+NO_ADAPTER=0
 RUN_TEST=1
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MARKER_NAME=".installed-by-asble-install-vps"
@@ -45,6 +49,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --download-base-model) DOWNLOAD_BASE=1 ;;
     --adapter) [ $# -ge 2 ] || die "--adapter needs a directory"; ADAPTER_SRC="$2"; shift ;;
+    --no-adapter) NO_ADAPTER=1 ;;
     --prefix) [ $# -ge 2 ] || die "--prefix needs a directory"; PREFIX="$2"; shift ;;
     --bin-dir) [ $# -ge 2 ] || die "--bin-dir needs a directory"; BIN_DIR="$2"; shift ;;
     --skip-test) RUN_TEST=0 ;;
@@ -163,8 +168,13 @@ if [ -n "$ADAPTER_SRC" ]; then
   fi
 elif [ -f "$ADAPTER/adapter_config.json" ]; then
   echo "keeping the adapter in $ADAPTER (asble uses it with this base model; asble --no-adapter answers without it)"
+elif [ "$NO_ADAPTER" = 1 ]; then
+  echo "no adapter (--no-adapter): asble answers with the base model as published"
 else
-  echo "no adapter: asble answers with the base model as published"
+  echo "downloading the LoRA adapter this project fine-tuned for the model (66 MB from github.com) ..."
+  if ! ASBLE_SHARED_HOME="$PREFIX" "$VENV/bin/asble" --home "$PREFIX" pull medium --yes --plain; then
+    echo "warning: the adapter could not be installed; asble answers with the base model as published"
+  fi
 fi
 
 step "5/5 the asble command"

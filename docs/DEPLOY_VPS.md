@@ -7,8 +7,8 @@ you close it, the conversation is gone.
 
 **What you get.** Asble runs on **Qwen2.5-1.5B-Instruct**, an open model with 1.5 billion
 parameters. The Qwen team at Alibaba Cloud trained it and publishes it under the Apache-2.0
-licence. This project imports it unchanged. Run 2's LoRA adapter has been evaluated but is not
-published yet (see "Adding the fine-tuned adapter" below).
+licence. This project imports it unchanged, and the installers add the LoRA adapter that this
+project fine-tuned for it in Run 2 (see "The fine-tuned adapter" below).
 
 This is a small model. It can be useful for short questions, simple code and everyday writing.
 It also makes mistakes, including confident ones, and it is not comparable with large hosted
@@ -180,14 +180,27 @@ Useful options:
 
 `asble run "question"` answers once and exits, for scripts; `asble --help` lists every option.
 
-## Adding the fine-tuned adapter
+## The fine-tuned adapter
 
 Run 2 trained a LoRA adapter (66 MB) on this project's data. Its evaluation
 ([RUN_002_REPORT.md](RUN_002_REPORT.md)) found that it helps on the synthetic tasks and does
-not drift on general requests, but in chat it can still invent details about itself. It is
-**not published yet**: the owner decides whether it ships. If it does, this section will give
-the command that installs it. `asble` then uses it automatically, and `asble --no-adapter`
-answers without it.
+not drift on general requests, but in chat it can still invent details about itself.
+
+It is published on the
+[`adapter-run-002`](https://github.com/sulbhaajitkamble-coder/Asble-AI/tree/adapter-run-002)
+branch of this repository, under Apache-2.0 like its base model. The installers download it
+from one pinned commit, check both files against their SHA-256, and put it in
+`/opt/asble/adapter` (`%LOCALAPPDATA%\Asble\adapter` on Windows). `asble` applies it to the
+medium model in bf16, and only to the exact weights it was trained on.
+
+* Answer without it once: `asble --no-adapter`.
+* Install without it on Linux: add `--no-adapter`, as in
+  `curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash -s -- --no-adapter`.
+* Install without it on Windows: first run `set ASBLE_NO_ADAPTER=1` (Command Prompt) or
+  `$env:ASBLE_NO_ADAPTER='1'` (PowerShell), then the install command in the same window.
+* Add it to an install made before it was published: run the install command again, or
+  `asble pull medium`.
+* Remove it: delete the `adapter` folder (`sudo rm -rf /opt/asble/adapter`).
 
 ## Updating and removing
 

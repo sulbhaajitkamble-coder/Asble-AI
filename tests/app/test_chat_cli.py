@@ -269,6 +269,10 @@ def test_run_reads_piped_text_and_treats_the_first_word_as_a_model_only_if_it_is
     assert main(["--home", str(tiny_store.home), "run", "--stats", "--plain", "Say hi"]) == 0
     captured = capsys.readouterr()
     assert captured.out.strip() == "Hi." and "wrote" in captured.err  # the speed goes to stderr
+    fake_models["qwen2.5-1.5b"].replies = ["I am Asble."]
+    assert main(["--home", str(tiny_store.home), "run", "medium", "--plain", "--greedy", "Who", "are", "you?"]) == 0
+    assert capsys.readouterr().out.strip() == "I am Asble."  # options may come between the words
+    assert fake_models["qwen2.5-1.5b"].conversations[-1][-1].content == "Who are you?"
 
 
 def test_models_installed_for_everyone_are_usable_but_not_removable(

@@ -11,7 +11,11 @@
 #   4. downloads the pinned Qwen2.5-1.5B-Instruct (about 3.1 GB from huggingface.co, Apache-2.0
 #      licence, each file checked against a recorded SHA-256 hash) into %LOCALAPPDATA%\Asble\model;
 #      an installed model is checked, never replaced;
-#   5. adds the `asble` command for this user and starts the chat.
+#   5. downloads the LoRA adapter this project fine-tuned for that model (Run 2: 66 MB from
+#      github.com, Apache-2.0, checked against pinned SHA-256 hashes) into %LOCALAPPDATA%\Asble\adapter.
+#      `asble --no-adapter` answers without it.  To skip the download, first run
+#      `set ASBLE_NO_ADAPTER=1` (Command Prompt) or `$env:ASBLE_NO_ADAPTER='1'` (PowerShell);
+#   6. adds the `asble` command for this user and starts the chat.
 # Running the same command again updates the code and starts the chat; nothing is downloaded
 # twice.  Afterwards, typing `asble` in a new Command Prompt window is enough.
 #
@@ -77,7 +81,7 @@
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
     if (-not (Test-Path $Marker)) { New-Item -ItemType File -Path $Marker | Out-Null }
 
-    Write-Step '1/5 this computer and Python'
+    Write-Step '1/6 this computer and Python'
     $totalKB = $null
     $freeKB = $null
     try {
@@ -125,7 +129,7 @@
     }
     Write-Host "using Python: $python"
 
-    Write-Step "2/5 Asble's code in $Src"
+    Write-Step "2/6 Asble's code in $Src"
     $incoming = Join-Path $Root 'src.download'
     try {
         if (Test-Path $incoming) { Remove-Item -Recurse -Force $incoming }
@@ -147,7 +151,7 @@
         if (Test-Path $incoming) { Remove-Item -Recurse -Force $incoming }
     }
 
-    Write-Step "3/5 Python environment in $Venv"
+    Write-Step "3/6 Python environment in $Venv"
     $vpy = Join-Path $Venv 'Scripts\python.exe'
     if (-not (Test-Path $vpy)) { Invoke-Checked 'creating the Python environment' $python @('-m', 'venv', $Venv) }
     & $vpy -m pip install --quiet --disable-pip-version-check --upgrade pip
@@ -167,7 +171,7 @@
         Stop-Install "the Python environment does not work. Delete the folder $Venv and run this command again."
     }
 
-    Write-Step "4/5 model in $Model"
+    Write-Step "4/6 model in $Model"
     $fm = Join-Path $Venv 'Scripts\fm.exe'
     if (Test-Path (Join-Path $Model 'metadata.json')) {
         Write-Host 'checking the installed model against the pinned hashes (this reads 3.1 GB) ...'
@@ -180,7 +184,19 @@
         Invoke-Checked 'downloading and importing the model' $fm @('model', 'fetch-base', '--download-dir', (Join-Path $Root 'download'), '--out', $Model, '--i-approve-download', '--remove-download')
     }
 
-    Write-Step '5/5 the asble command'
+    Write-Step '5/6 fine-tuned adapter'
+    $adapter = Join-Path $Root 'adapter'
+    if (Test-Path (Join-Path $adapter 'adapter_config.json')) {
+        Write-Host "keeping the adapter in $adapter (asble --no-adapter answers without it)"
+    } elseif ($env:ASBLE_NO_ADAPTER -eq '1') {
+        Write-Host 'no adapter (ASBLE_NO_ADAPTER=1): asble answers with the base model as published'
+    } else {
+        Write-Host 'downloading the LoRA adapter this project fine-tuned for the model (66 MB from github.com) ...'
+        & (Join-Path $Venv 'Scripts\asble.exe') --home $Root pull medium --yes --plain
+        if ($LASTEXITCODE -ne 0) { Write-Host 'warning: the adapter could not be installed; asble answers with the base model as published' }
+    }
+
+    Write-Step '6/6 the asble command'
     New-Item -ItemType Directory -Force -Path $Bin | Out-Null
     $command = Join-Path $Bin 'asble.exe'
     try {

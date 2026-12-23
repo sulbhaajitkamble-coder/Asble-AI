@@ -202,6 +202,14 @@ be used (read-only): on a server, the administrator installs a model once and ev
 chat with it. `asble rm` refuses to delete them. The LoRA adapter in the installers' folder is
 applied the same way, and only to the model whose weights' SHA-256 it records.
 
+`medium` carries the adapter this project published (Run 2): the catalog pins the commit of
+the `adapter-run-002` branch that holds it and the size and SHA-256 of both files. `asble pull
+medium` lists it in the plan and downloads it after the model when the model is stored in bf16
+(int8 and int4 copies cannot use it). For a model that is already installed, it offers just the
+adapter. It goes into `ASBLE_HOME/adapter`, in `adapter.partial` until both files match, and a
+different adapter that is already there is never replaced. `asble pull --no-adapter` skips it,
+and `asble --no-adapter` answers without it.
+
 Downloads come from `https://huggingface.co`, or from the mirror that `HF_ENDPOINT` names
 (https only; http only for localhost). The pinned SHA-256 of every file is checked whichever
 host serves it.
