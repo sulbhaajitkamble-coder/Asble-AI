@@ -144,7 +144,7 @@ def build_parsers() -> dict[str, argparse.ArgumentParser]:
     bench.add_argument("--prompt-tokens", type=int, default=512)
     bench.add_argument("--new-tokens", type=int, default=64)
     _chat_options(bench)
-    make("help", doc)
+    make("help", doc).add_argument("topic", nargs="?", help="a command or group, such as server, profile or remote")
     return parsers
 
 
@@ -346,7 +346,20 @@ def cmd_bench(args: argparse.Namespace, store: Store, screen: Any) -> int:
 
 
 def cmd_help(args: argparse.Namespace, store: Store, screen: Any) -> int:
-    screen.line((__doc__ or "").strip())
+    from foundation_model.app import groups
+
+    topic = getattr(args, "topic", None)
+    if topic in groups.group_names():
+        screen.line(groups.group_help(topic).rstrip())
+        return 0
+    if topic in COMMANDS:
+        screen.line(build_parsers()[topic].format_help().rstrip())
+        return 0
+    if topic:
+        close = groups.suggest(topic)
+        screen.line(f"no command or group {topic!r}" + (f"; did you mean {' or '.join(close)}?" if close else ""))
+        return 2
+    screen.line((__doc__ or "").strip() + "\n\n" + groups.overview(include_start=False))
     return 0
 
 
@@ -362,7 +375,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if stream is not None and "utf" not in str(getattr(stream, "encoding", "utf-8")).lower():
             with contextlib.suppress(AttributeError, ValueError):
                 stream.reconfigure(errors="replace")  # type: ignore[union-attr]
-    tokens = rewrite_model_flags(list(sys.argv[1:] if argv is None else argv))
+    raw = list(sys.argv[1:] if argv is None else argv)
+    from foundation_model.app import groups
+
+    if raw and raw[0] in groups.group_names():  # asble server ..., asble profile ..., asble remote ...
+        return groups.dispatch(raw)
+    if raw and not raw[0].startswith("-") and raw[0] not in COMMANDS and _unknown_word(raw[0]):
+        close = groups.suggest(raw[0])
+        if close:
+            print(f"asble: no command, group or model {raw[0]!r}; did you mean {' or '.join(close)}?  (asble help)",
+                  file=sys.stderr)
+            return 2
+    tokens = rewrite_model_flags(raw)
     command, rest = split_command(tokens)
     parser = build_parsers()[command]
     # `asble run medium --greedy "question"`: options may come between the words (argparse would
@@ -375,7 +399,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         screen.line("")
         return 130
+    except BrokenPipeError:  # the reader (head, less) stopped reading: not an error of this command
+        with contextlib.suppress(OSError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
+
+
+
+def _unknown_word(word: str) -> bool:
+    """True if ``word`` is neither a model in the catalog, an installed model, nor a path."""
+    if os.path.exists(os.path.expanduser(word)):
+        return False
+    try:
+        if find(word) is not None:
+            return False
+    except CatalogError:
+        pass
+    return True
 
 
 if __name__ == "__main__":  # pragma: no cover
+
     raise SystemExit(main())

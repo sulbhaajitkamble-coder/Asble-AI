@@ -1,0 +1,2180 @@
+"""The ``asble`` command groups, A to T, in one registry.
+
+``asble help`` lists them with their status; ``asble help GROUP`` and ``asble GROUP --help`` show
+a group's commands.  Read commands take ``--json``.  An unknown command gets suggestions, and
+``asble completion bash|zsh|powershell`` prints a completion script built from this registry.
+
+The groups marked NOT IMPLEMENTED are listed so the map is complete; they have no commands, and
+saying so is the point (docs/IMPLEMENTATION_STATUS.md tracks them).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import difflib
+import getpass
+import json
+import os
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from foundation_model.services.paths import Home, PlatformError, as_dict
+
+__all__ = ["GROUPS", "completion_script", "dispatch", "group_help", "group_names", "overview", "suggest"]
+
+IMPLEMENTED, PARTIAL, INTERFACE, NOT_IMPLEMENTED, EXPERIMENTAL = (
+    "IMPLEMENTED", "PARTIALLY IMPLEMENTED", "INTERFACE ONLY", "NOT IMPLEMENTED", "EXPERIMENTAL")
+
+
+@dataclass
+class Group:
+    letter: str
+    name: str
+    title: str
+    status: str
+    summary: str
+    aliases: tuple[str, ...] = ()
+    build: Callable[[argparse.ArgumentParser, Group], None] | None = None
+    existing: tuple[str, ...] = ()  # top-level commands this group stands for (A and D)
+    commands: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------------- output helpers
+def _json(data: Any) -> None:
+    print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
+
+
+def _size(count: Any) -> str:
+    if not isinstance(count, (int, float)) or count < 0:
+        return "unknown"
+    for unit, scale in (("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("kB", 1e3)):
+        if count >= scale:
+            return f"{count / scale:.1f} {unit}"
+    return f"{int(count)} B"
+
+
+def _num(value: Any, places: int = 4) -> str:
+    """A measured number for a table, rounded for reading (``--json`` keeps every digit)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "" if value is None else str(value)
+    return str(value) if isinstance(value, int) else f"{value:.{places}f}"
+
+
+def _table(rows: Sequence[Sequence[Any]], headers: Sequence[str]) -> str:
+
+    text = [[str(h) for h in headers]] + [["" if v is None else str(v) for v in row] for row in rows]
+    widths = [max(len(r[i]) for r in text) for i in range(len(headers))]
+    lines = ["  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip() for row in text]
+    lines.insert(1, "  ".join("-" * w for w in widths))
+    return "\n".join(lines)
+
+
+def _home(args: argparse.Namespace) -> Home:
+    return Home(args.home) if getattr(args, "home", None) else Home()
+
+
+def _parse_value(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def _pairs(values: Sequence[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for item in values:
+        key, sep, value = item.partition("=")
+        if not sep or not key.strip():
+            raise PlatformError(f"{item!r}: write NAME=VALUE")
+        out[key.strip()] = _parse_value(value.strip())
+    return out
+
+
+def _read_secret_input(prompt: str, from_stdin: bool) -> str:
+    if from_stdin:
+        value = sys.stdin.readline().strip()
+    else:
+        if not sys.stdin.isatty():
+            raise PlatformError("no terminal to type the secret in; pipe it with --key-stdin / --stdin")
+        value = getpass.getpass(prompt).strip()
+    if not value:
+        raise PlatformError("nothing was entered")
+    return value
+
+
+def _sub(parser: argparse.ArgumentParser, group: Group) -> Any:
+    return parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
+
+
+def _cmd(sub: Any, group: Group, name: str, help_text: str, func: Callable[[argparse.Namespace], int], *,
+         json_output: bool = False, aliases: Sequence[str] = ()) -> argparse.ArgumentParser:
+    parser = sub.add_parser(name, help=help_text, description=help_text, aliases=list(aliases))
+    parser.set_defaults(func=func)
+    parser.add_argument("--home", help="ASBLE_HOME to use (default: $ASBLE_HOME, /opt/asble if writable, else "
+                                       "~/.local/share/asble)")
+    if json_output:
+        parser.add_argument("--json", action="store_true", help="machine-readable output")
+    group.commands.append(name)
+    return parser
+
+
+# ======================================================================================== B SERVER
+def _server_start(args: argparse.Namespace) -> int:
+    from foundation_model.services.serverctl import run_server
+
+    overrides = {k: v for k, v in {"host": args.host, "port": args.port, "threads": args.threads,
+                                   "preload": False if args.no_preload else None}.items() if v is not None}
+    return run_server(_home(args), overrides=overrides, log_level=args.log_level)
+
+
+def _server_url(home: Home) -> str:
+    from foundation_model.services.api import load_settings
+
+    settings = load_settings(home)
+    host = "127.0.0.1" if settings.host in ("0.0.0.0", "::") else settings.host
+    host = f"[{host}]" if ":" in host else host
+    return f"http://{host}:{settings.port}"
+
+
+def _server_status(args: argparse.Namespace) -> int:
+    from foundation_model.services.api import load_settings
+    from foundation_model.services.keys import KeyStore
+    from foundation_model.services.profiles import ProfileStore
+    from foundation_model.services.router import RouterStore, kill_switch_active
+    from foundation_model.services.serverctl import health
+    from foundation_model.services.usage import UsageLedger
+
+    home = _home(args)
+    settings = load_settings(home)
+    url = _server_url(home)
+    try:
+        running: dict[str, Any] | str = health(url, timeout=3)
+    except PlatformError as exc:
+        running = f"not answering ({exc})"
+    policy = RouterStore(home).policy()
+    usage = UsageLedger(home.usage_dir).summary()
+    data: dict[str, Any] = {"url": url, "running": running, "home": str(home.root), "bind": f"{settings.host}:{settings.port}",
+            "selected_profile": ProfileStore(home).selected_name(),
+            "installed_models": [m.name for m in home.store.installed()],
+            "active_keys": len(KeyStore(home.keys_path).active()),
+            "external_routing": "off (kill switch)" if kill_switch_active(home) else
+            ("on" if policy.external_enabled else "off"),
+            "usage_this_month": {k: usage.get(k) for k in ("requests", "prompt_tokens", "completion_tokens", "cost_usd")}}
+    if args.json:
+        _json(data)
+        return 0
+    state = "running" if isinstance(running, dict) else running
+    print(f"Asble server   {url}  ({state})")
+    print(f"home           {data['home']}")
+    print(f"profile        {data['selected_profile']}")
+    print(f"models         {', '.join(data['installed_models']) or 'none installed (asble pull medium)'}")
+    print(f"API keys       {data['active_keys']} active")
+    print(f"external       {data['external_routing']}")
+    u = data["usage_this_month"]
+    print(f"this month     {u['requests']} requests, {u['prompt_tokens']} tokens read, {u['completion_tokens']} written"
+          f", ${u['cost_usd'] or 0:.4f} external cost")
+    return 0
+
+
+def _server_health(args: argparse.Namespace) -> int:
+    from foundation_model.services.serverctl import health
+
+    url = args.url or _server_url(_home(args))
+    data = health(url, timeout=args.timeout)
+    if args.json:
+        _json(data)
+    else:
+        print(f"{url}: {data['status']} (Asble server {data.get('version')})")
+    return 0
+
+
+def _server_config(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from foundation_model.services.api import PlatformSettings, load_settings, save_settings
+
+    home = _home(args)
+    if args.set or args.unset:
+        current = asdict(load_settings(home))
+        for name in args.unset or []:
+            if name not in current:
+                raise PlatformError(f"no setting {name!r}")
+            current[name] = getattr(PlatformSettings(), name)
+        current.update(_pairs(args.set or []))
+        save_settings(home, PlatformSettings(**current))
+        print("saved; restart the server to use it (sudo systemctl restart asble-server)")
+    data = asdict(load_settings(home))
+    if args.json or not (args.set or args.unset):
+        _json(data)
+    return 0
+
+
+def _keys_create(args: argparse.Namespace) -> int:
+    from foundation_model.services.keys import KeyStore
+
+    home = _home(args)
+    record, token = KeyStore(home.keys_path).create(args.name, args.scope, note=args.note or "")
+    if args.output:
+        from foundation_model.services.paths import write_secret
+
+        write_secret(Path(args.output).expanduser(), token)
+        print(f"created key {record.name} ({', '.join(record.scopes)}); it was written to {args.output} (mode 600) "
+              "and is not shown")
+    else:
+        print(f"created key {record.name} ({', '.join(record.scopes)}). Copy it now: it is shown only this once.\n")
+        print(f"  {token}\n")
+        print("Only its SHA-256 is kept on this server. Lost keys cannot be shown again: revoke and create a new one.")
+    return 0
+
+
+def _keys_list(args: argparse.Namespace) -> int:
+    from foundation_model.services.keys import KeyStore
+
+    records = KeyStore(_home(args).keys_path).records()
+    if args.json:
+        _json([r.public() for r in records])
+        return 0
+    rows = [[r.name, r.id, ",".join(r.scopes), r.hint + "…", r.created_at, r.revoked_at or "active", r.note]
+            for r in records]
+    print(_table(rows, ["name", "id", "scopes", "starts", "created", "state", "note"]) if rows else
+          "no keys yet: asble server keys create NAME --scope admin")
+    return 0
+
+
+def _keys_revoke(args: argparse.Namespace) -> int:
+    from foundation_model.services.keys import KeyStore
+
+    record = KeyStore(_home(args).keys_path).revoke(args.name)
+    print(f"revoked {record.name}; requests with it are refused from now on (no restart needed)")
+    return 0
+
+
+def _server_usage(args: argparse.Namespace) -> int:
+    from foundation_model.services.usage import UsageLedger
+
+    summary = UsageLedger(_home(args).usage_dir).summary(args.month)
+    if args.json:
+        _json(summary)
+        return 0
+    print(f"{summary.get('month')}: {summary['requests']} requests, {summary['prompt_tokens']} tokens read, "
+          f"{summary['completion_tokens']} written, ${summary['cost_usd']:.4f} external cost")
+    for title, key in (("by model", "by_model"), ("by key", "by_key"), ("by location", "by_location")):
+        rows = [[name, v["requests"], v["prompt_tokens"], v["completion_tokens"], f"${v['cost_usd']:.4f}"]
+                for name, v in as_dict(summary.get(key)).items()]
+        if rows:
+            print(f"\n{title}\n" + _table(rows, ["", "requests", "read", "written", "cost"]))
+    return 0
+
+
+def _server_logs(args: argparse.Namespace) -> int:
+    from foundation_model.services.audit import AuditLog
+
+    events = AuditLog(_home(args).audit_dir).tail(args.lines)
+    if args.json:
+        _json(events)
+        return 0
+    for event in events:
+        rest = " ".join(f"{k}={v}" for k, v in event.items() if k not in ("ts", "event"))
+        print(f"{event.get('ts')}  {event.get('event'):<20} {rest}")
+    return 0
+
+
+def _server_unit(args: argparse.Namespace) -> int:
+    from foundation_model.services.serverctl import systemd_unit
+
+    print(systemd_unit(launcher=args.launcher, home=_home(args).root, user=args.user, memory_max=args.memory_max), end="")
+    return 0
+
+
+def build_server(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    start = _cmd(sub, group, "start", "Run the server in the foreground (systemd runs exactly this).", _server_start)
+    start.add_argument("--host", help="address to listen on (default 127.0.0.1; others need allow_public_bind)")
+    start.add_argument("--port", type=int)
+    start.add_argument("--threads", type=int, help="CPU threads for the model (default: all)")
+    start.add_argument("--no-preload", action="store_true", help="load the model at the first request, not at start")
+    start.add_argument("--log-level", default="warning", choices=["critical", "error", "warning", "info", "debug"])
+    _cmd(sub, group, "status", "Is the server running, and what it has: models, keys, routing, usage.",
+         _server_status, json_output=True)
+    health = _cmd(sub, group, "health", "Ask a server's /health (default: this machine's).", _server_health,
+                  json_output=True)
+    health.add_argument("--url")
+    health.add_argument("--timeout", type=float, default=5.0)
+    config = _cmd(sub, group, "config", "Show or change server settings (server/server.json).", _server_config,
+                  json_output=True)
+    config.add_argument("--set", action="append", metavar="NAME=VALUE", help="e.g. port=8010, requests_per_minute=60")
+    config.add_argument("--unset", action="append", metavar="NAME", help="back to the default")
+    keys = _cmd(sub, group, "keys", "API keys: create, list, revoke.", lambda a: 0)
+    key_sub = keys.add_subparsers(dest="keys_command", metavar="create|list|revoke", required=True)
+    create = key_sub.add_parser("create", help="create a key (shown once)")
+    create.add_argument("name")
+    create.add_argument("--scope", action="append", choices=["chat", "admin"],
+                        help="chat (default): use models; admin: also load models, change profiles, read audit log")
+    create.add_argument("--note")
+    create.add_argument("--output", help="write the key to this file (mode 600) instead of showing it")
+    create.add_argument("--home")
+    create.set_defaults(func=lambda a: _keys_create(_default_scope(a)))
+    listing = key_sub.add_parser("list", help="list keys (never the keys themselves)")
+    listing.add_argument("--json", action="store_true")
+    listing.add_argument("--home")
+    listing.set_defaults(func=_keys_list)
+    revoke = key_sub.add_parser("revoke", help="revoke a key by name or id")
+    revoke.add_argument("name")
+    revoke.add_argument("--home")
+    revoke.set_defaults(func=_keys_revoke)
+    usage = _cmd(sub, group, "usage", "Requests and tokens this month, by model, key and location.", _server_usage,
+                 json_output=True)
+    usage.add_argument("--month", help="YYYY-MM (default: this month)")
+    logs = _cmd(sub, group, "logs", "The audit log: keys refused, models loaded, settings changed.", _server_logs,
+                json_output=True)
+    logs.add_argument("-n", "--lines", type=int, default=40)
+    unit = _cmd(sub, group, "unit", "Print the systemd unit (the VPS installer writes it).", _server_unit)
+    unit.add_argument("--launcher", default="/usr/local/bin/asble")
+    unit.add_argument("--user", default="asble")
+    unit.add_argument("--memory-max", default="6G")
+
+
+def _default_scope(args: argparse.Namespace) -> argparse.Namespace:
+    args.scope = args.scope or ["chat"]
+    return args
+
+
+# ======================================================================================== F PROFILES
+def _profile_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--model", help="catalog name, path:DIR, hf:ORG/MODEL[:PROVIDER] or endpoint:NAME[/MODEL]")
+    parser.add_argument("--title")
+    parser.add_argument("--description")
+    parser.add_argument("--precision", choices=["auto", "bf16", "int8", "int4"])
+    parser.add_argument("--adapter", choices=["on", "off"], help="apply the model's LoRA adapter when installed")
+    parser.add_argument("--context", type=int, help="conversation length in tokens")
+    parser.add_argument("--max-new-tokens", type=int)
+    parser.add_argument("--think", choices=["on", "off", "auto"])
+    parser.add_argument("--fallbacks", help="comma-separated models on the server, tried in order")
+    parser.add_argument("--external", help="comma-separated hf:/endpoint: models (used only if external routing is on)")
+    parser.add_argument("--task", action="append", metavar="TASK=MODEL",
+                        help="a model for code, reasoning or chat questions (TASK= removes it)")
+
+
+def _profile_changes(args: argparse.Namespace, current: Any = None) -> tuple[dict[str, Any], list[str]]:
+    """``(changes, settings to reset)``; ``--think auto`` resets the stored choice."""
+    changes: dict[str, Any] = {"model": args.model, "title": args.title, "description": args.description,
+                               "precision": args.precision, "context": args.context,
+                               "max_new_tokens": args.max_new_tokens}
+    reset: list[str] = []
+    if args.adapter:
+        changes["adapter"] = args.adapter == "on"
+    if args.think == "auto":
+        reset.append("think")
+    elif args.think:
+        changes["think"] = args.think == "on"
+    if args.fallbacks is not None:
+        changes["fallbacks"] = [x.strip() for x in args.fallbacks.split(",") if x.strip()]
+    if args.external is not None:
+        changes["external"] = [x.strip() for x in args.external.split(",") if x.strip()]
+    if args.task:
+        tasks = dict(current.task_models) if current is not None else {}
+        for item in args.task:
+            task, _, model = item.partition("=")
+            if model.strip():
+                tasks[task.strip()] = model.strip()
+            else:
+                tasks.pop(task.strip(), None)
+        changes["task_models"] = tasks
+    return {k: v for k, v in changes.items() if v is not None}, reset
+
+
+def _profile_list(args: argparse.Namespace) -> int:
+    from foundation_model.services.profiles import ProfileStore
+
+    home = _home(args)
+    profiles = ProfileStore(home)
+    selected = profiles.selected_name()
+    installed = {m.name for m in home.store.installed()}
+    data = [{**p.to_dict(), "selected": p.name == selected} for p in profiles.all().values()]
+    if args.json:
+        _json(data)
+        return 0
+    rows = []
+    for p in profiles.all().values():
+        kind = "external" if p.model.startswith(("hf:", "endpoint:")) else (
+            "installed" if p.model in installed or p.model.startswith("path:") else "not installed")
+        rows.append([("* " if p.name == selected else "  ") + p.name, p.title, p.model, kind,
+                     ", ".join(p.fallbacks) or "-"])
+    print(_table(rows, ["profile", "title", "model", "here", "fallbacks"]))
+    print("\n* selected.  asble profile show NAME: what it runs.  asble profile use NAME: select it.")
+    return 0
+
+
+def _profile_show(args: argparse.Namespace) -> int:
+    from foundation_model.app.system import machine
+    from foundation_model.services.profiles import ProfileStore, profile_report
+
+    home = _home(args)
+    store = ProfileStore(home)
+    profile = store.get(args.name) if args.name else store.selected()
+    where = ("VPS-hosted: on this machine, which runs the Asble server" if home.keys_path.exists() else
+             "local: on this computer (asble remote shows what your server runs)")
+    report = profile_report(profile, home.store, machine(), location=where)
+    if args.json:
+        _json(report)
+        return 0
+    order = ["title", "api_id", "description", "actual_model", "publisher", "installed", "inference", "runtime",
+             "parameters", "precision", "quantization", "context_limit", "context_max", "license", "weight_origin",
+             "training_status", "memory_needed_bytes", "fits_memory_now", "fallbacks", "task_models", "external",
+             "next_step"]
+    for key in order:
+        if key in report and report[key] not in (None, [], {}):
+            value = report[key]
+            label = key.replace("_", " ")
+            if key == "memory_needed_bytes":
+                value, label = f"about {_size(value)} (estimate)", "memory needed"
+            elif key == "parameters" and isinstance(value, int):
+                value = f"{value / 1e9:.2f} billion"
+            elif isinstance(value, (list, tuple)):
+                value = ", ".join(map(str, value))
+            elif isinstance(value, dict):
+                value = ", ".join(f"{k}: {v}" for k, v in value.items())
+            print(f"{label:<18} {value}")
+    return 0
+
+
+def _profile_use(args: argparse.Namespace) -> int:
+    from foundation_model.services.profiles import ProfileStore
+
+    profile = ProfileStore(_home(args)).use(args.name)
+    print(f"selected {profile.title} ({profile.api_id}); a running server uses it for requests that name no model")
+    return 0
+
+
+def _profile_configure(args: argparse.Namespace) -> int:
+    from foundation_model.services.profiles import ProfileStore
+
+    store = ProfileStore(_home(args))
+    changes, reset = _profile_changes(args, store.get(args.name))
+    if not changes and not reset:
+        raise PlatformError("nothing to change; see asble profile configure --help")
+    profile = store.configure(args.name, reset=reset, **changes)
+    print(f"saved {profile.name}: " + ", ".join(f"{k}={getattr(profile, k)!r}" for k in [*changes, *reset]))
+    return 0
+
+
+def _profile_create(args: argparse.Namespace) -> int:
+    from foundation_model.services.profiles import ProfileStore
+
+    if not args.model:
+        raise PlatformError("--model is required")
+    changes, _reset = _profile_changes(args)
+    model = changes.pop("model")
+    profile = ProfileStore(_home(args)).create(args.name, model, **changes)
+    print(f"created profile {profile.name} ({profile.api_id}) running {profile.model}")
+    return 0
+
+
+def _profile_delete(args: argparse.Namespace) -> int:
+    from foundation_model.services.profiles import BUILTIN, ProfileStore
+
+    ProfileStore(_home(args)).delete(args.name)
+    print(f"{args.name}: back to its defaults" if args.name in BUILTIN else f"deleted profile {args.name}")
+    return 0
+
+
+def build_profile(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "list", "The profiles: LIGHT, PRO, MAX and your own.", _profile_list, json_output=True)
+    show = _cmd(sub, group, "show", "What a profile runs: model, publisher, licence, memory, training.",
+                _profile_show, json_output=True)
+    show.add_argument("name", nargs="?")
+    use = _cmd(sub, group, "use", "Select the profile used when a request names no model.", _profile_use)
+    use.add_argument("name")
+    configure = _cmd(sub, group, "configure", "Change a profile's settings.", _profile_configure)
+    configure.add_argument("name")
+    _profile_options(configure)
+    create = _cmd(sub, group, "create", "Create your own profile.", _profile_create)
+    create.add_argument("name")
+    _profile_options(create)
+    delete = _cmd(sub, group, "delete", "Delete your profile, or undo changes to a built-in one.", _profile_delete)
+    delete.add_argument("name")
+
+
+# ======================================================================================== G ROUTER
+def _router_show(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from foundation_model.services.router import RouterStore, kill_switch_active
+    from foundation_model.services.usage import UsageLedger
+
+    home = _home(args)
+    data: dict[str, Any] = {"policy": asdict(RouterStore(home).policy()), "kill_switch": kill_switch_active(home),
+            "spent_usd_this_month": round(UsageLedger(home.usage_dir).spent_usd(), 6),
+            "note": "rule-based routing: the order below is tried step by step, and every answer says why"}
+    if args.json:
+        _json(data)
+        return 0
+    policy = data["policy"]
+    print("Router (rules, not AI): " + " → ".join(policy["order"]))
+    state = "OFF (kill switch)" if data["kill_switch"] else ("on" if policy["external_enabled"] else "off (default)")
+    print(f"external routing     {state}")
+    print(f"consent per request  {'required' if policy['confirm_each_request'] else 'not required'}")
+    print(f"monthly budget       ${policy['monthly_budget_usd']:.2f} (spent ${data['spent_usd_this_month']:.4f})")
+    print(f"per request          at most ${policy['max_cost_per_request_usd']:.4f} and "
+          f"{policy['max_tokens_per_request']} tokens")
+    print(f"unknown prices       {'allowed' if policy['allow_unknown_cost'] else 'refused'}")
+    print(f"named model missing  {'fall back' if policy['fallback_from_selected'] else 'error (no silent switch)'}")
+    return 0
+
+
+def _router_explain(args: argparse.Namespace) -> int:
+    from foundation_model.services.manager import ModelManager
+    from foundation_model.services.router import Router
+
+    home = _home(args)
+    manager = ModelManager(home.store)
+    decision = Router(home, memory_check=manager.memory_check).decide(
+        args.model, [{"role": "user", "content": " ".join(args.text)}], consent_external=args.allow_external)
+    data = decision.public(here="this computer")
+    if args.json:
+        _json(data)
+        return 0
+    verdict = f"→ {data['model']} ({data['location']})" if decision.ok else "→ no model could take it"
+    print(f"{verdict}   [nothing was generated or sent]")
+    for reason in decision.reasons:
+        print(f"  · {reason}")
+    return 0 if decision.ok else 1
+
+
+def _router_set(args: argparse.Namespace) -> int:
+    from foundation_model.services.router import RouterStore
+
+    changes = _pairs(args.pairs)
+    if "order" in changes and isinstance(changes["order"], str):
+        changes["order"] = [x.strip() for x in changes["order"].split(",")]
+    policy = RouterStore(_home(args)).update(**changes)
+    print("saved: " + ", ".join(f"{k}={getattr(policy, k)!r}" for k in changes))
+    return 0
+
+
+def _router_external(args: argparse.Namespace) -> int:
+    from foundation_model.services.router import RouterStore
+
+    on = args.state == "on"
+    policy = RouterStore(_home(args)).update(external_enabled=on)
+    if on:
+        print("external routing is on. Requests still need: a provider with a token, a price within budget "
+              f"(monthly ${policy.monthly_budget_usd:.2f}), and"
+              + (" the request's own consent (asble.allow_external)." if policy.confirm_each_request else
+                 " nothing else (per-request consent is off)."))
+    else:
+        print("external routing is off: every answer is written on this server")
+    return 0
+
+
+def _router_kill(args: argparse.Namespace) -> int:
+    from foundation_model.services.router import RouterStore
+
+    RouterStore(_home(args)).set_kill_switch(args.state == "on")
+    print("kill switch ON: nothing is sent to external providers, whatever the settings" if args.state == "on" else
+          "kill switch off: the router policy decides again")
+    return 0
+
+
+def build_router(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "show", "The routing policy, budget and kill switch.", _router_show, json_output=True)
+    explain = _cmd(sub, group, "explain", "Where a question would go, and why (generates nothing).", _router_explain,
+                   json_output=True)
+    explain.add_argument("text", nargs="+")
+    explain.add_argument("--model", help="a profile (asble-max) or model, as a request would name it")
+    explain.add_argument("--allow-external", action="store_true", help="as if the request allowed external providers")
+    setter = _cmd(sub, group, "set", "Change policy settings (monthly_budget_usd=5, order=selected,profile,...).",
+                  _router_set)
+    setter.add_argument("pairs", nargs="+", metavar="NAME=VALUE")
+    external = _cmd(sub, group, "external", "Turn external routing on or off (off by default).", _router_external)
+    external.add_argument("state", choices=["on", "off"])
+    kill = _cmd(sub, group, "kill-switch", "Emergency stop for everything external.", _router_kill)
+    kill.add_argument("state", choices=["on", "off"])
+
+
+# ======================================================================================== H PROVIDERS
+def _providers_list(args: argparse.Namespace) -> int:
+    from foundation_model.services.providers import ProviderStore
+
+    store = ProviderStore(_home(args))
+    rows = [c.public(store.token(c) is not None) for c in store.all().values()]
+    if args.json:
+        _json(rows)
+        return 0
+    table = [[r["name"], r["kind"], r["base_url"], r["token"], r["default_model"] or "-",
+              "free" if not r["billable"] else (f"${r['price_in_per_mtok']}/${r['price_out_per_mtok']} per M tokens"
+                                                if r["price_in_per_mtok"] is not None else "price not set"),
+              "yes" if r["enabled"] else "no"] for r in rows]
+    print(_table(table, ["name", "kind", "base URL", "token", "default model", "price", "enabled"]))
+    print("\nNothing is sent to a provider unless external routing is on (asble router show).")
+    return 0
+
+
+def _providers_add(args: argparse.Namespace) -> int:
+    from foundation_model.services.providers import ProviderConfig, ProviderStore
+
+    store = ProviderStore(_home(args))
+    existing = store.all().get(args.name)
+    config = existing or ProviderConfig(name=args.name, kind=args.kind or "openai-compatible")
+    for attr, value in (("base_url", args.url), ("default_model", args.model), ("token_env", args.token_env),
+                        ("price_in_per_mtok", args.price_in), ("price_out_per_mtok", args.price_out),
+                        ("timeout_seconds", args.timeout), ("kind", args.kind)):
+        if value is not None:
+            setattr(config, attr, value)
+    if args.free:
+        config.billable = False
+    if args.disable:
+        config.enabled = False
+    if args.enable:
+        config.enabled = True
+    store.save(config)
+    print(f"saved provider {config.name} ({config.base_url}); set its token with: asble providers token {config.name}")
+    return 0
+
+
+def _providers_remove(args: argparse.Namespace) -> int:
+    from foundation_model.services.providers import ProviderStore
+
+    store = ProviderStore(_home(args))
+    store.remove(args.name)
+    store.clear_token(args.name)
+    print(f"removed provider {args.name} and its stored token")
+    return 0
+
+
+def _providers_token(args: argparse.Namespace) -> int:
+    from foundation_model.services.providers import ProviderStore
+
+    store = ProviderStore(_home(args))
+    if args.clear:
+        print("token removed" if store.clear_token(args.name) else "no stored token")
+        return 0
+    store.set_token(args.name, _read_secret_input(f"token for {args.name} (not shown): ", args.stdin))
+    print(f"token for {args.name} saved in {store.token_path(args.name)} (mode 600); it is never printed")
+    return 0
+
+
+def _providers_models(args: argparse.Namespace) -> int:
+    from foundation_model.services.providers import OpenAICompatibleClient, ProviderStore
+
+    store = ProviderStore(_home(args))
+    config = store.get(args.name)
+    models = OpenAICompatibleClient(config, store.token(config)).models()
+    if args.json:
+        _json(models)
+        return 0
+    for model in models[: args.limit]:
+        print(model.get("id"))
+    print(f"\n{len(models)} models listed by {config.host} (GET /models: nothing was generated or billed)")
+    return 0
+
+
+def build_providers(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "list", "Configured providers (tokens are never shown).", _providers_list, json_output=True)
+    add = _cmd(sub, group, "add", "Add or change a provider: an OpenAI-compatible endpoint, or hf.", _providers_add)
+    add.add_argument("name")
+    add.add_argument("--url", help="base URL, such as https://my-endpoint.example/v1 (https only)")
+    add.add_argument("--kind", choices=["openai-compatible", "hf"])
+    add.add_argument("--model", help="default model id at the provider")
+    add.add_argument("--price-in", type=float, help="US dollars per million prompt tokens")
+    add.add_argument("--price-out", type=float, help="US dollars per million written tokens")
+    add.add_argument("--free", action="store_true", help="this provider does not bill (your own endpoint)")
+    add.add_argument("--token-env", help="read the token from this environment variable")
+    add.add_argument("--timeout", type=float)
+    add.add_argument("--enable", action="store_true")
+    add.add_argument("--disable", action="store_true")
+    remove = _cmd(sub, group, "remove", "Remove a provider and its stored token.", _providers_remove)
+    remove.add_argument("name")
+    token = _cmd(sub, group, "token", "Store a provider's token (typed, not shown; or --stdin).", _providers_token)
+    token.add_argument("name")
+    token.add_argument("--stdin", action="store_true", help="read the token from standard input")
+    token.add_argument("--clear", action="store_true", help="remove the stored token")
+    models = _cmd(sub, group, "models", "The provider's model list (GET /models; nothing is generated).",
+                  _providers_models, json_output=True)
+    models.add_argument("name")
+    models.add_argument("--limit", type=int, default=50)
+
+
+# ======================================================================================== E MODEL HUB
+def _hub_client(args: argparse.Namespace) -> Any:
+    from foundation_model.services.hub import HubClient
+
+    return HubClient(_home(args))
+
+
+def _hub_print_page(page: Any, args: argparse.Namespace) -> int:
+    if args.json:
+        _json(page.to_dict())
+        return 0
+    rows = [[m["id"], f"{m['downloads']:,}" if isinstance(m["downloads"], int) else "-",
+             m["likes"] if m["likes"] is not None else "-", (m["last_modified"] or "")[:10],
+             m["in_asble_catalog"] or ("gated" if m["gated"] else "")] for m in page.items]
+    print(_table(rows, ["model", "downloads", "likes", "updated", "asble"]) if rows else "no models found")
+    print(f"\nfrom {page.source_url}" + (" (cached)" if page.cached else ""))
+    if page.next_cursor:
+        print(f"more: asble hub search --cursor '{page.next_cursor}'")
+    print("Only models marked in the asble column can be installed (asble pull NAME); asble hub inspect ID says why.")
+    return 0
+
+
+def _hub_list(sort: str) -> Callable[[argparse.Namespace], int]:
+    def run(args: argparse.Namespace) -> int:
+        page = _hub_client(args).models(category=args.query, sort=args.sort or sort, limit=args.limit,
+                                        cursor=args.cursor, refresh=args.refresh)
+        return _hub_print_page(page, args)
+
+    return run
+
+
+def _hub_inspect(args: argparse.Namespace) -> int:
+    info = _hub_client(args).inspect(args.model_id, refresh=args.refresh)
+    if args.json:
+        _json(info)
+        return 0
+    for key in ("id", "url", "author", "revision", "license", "gated", "pipeline", "architectures", "model_type",
+                "parameters", "base_model", "languages", "downloads", "likes", "last_modified"):
+        if info.get(key) not in (None, [], ""):
+            value = info[key]
+            if key == "parameters" and isinstance(value, int):
+                value = f"{value / 1e9:.2f} billion"
+            print(f"{key.replace('_', ' '):<14} {value}")
+    print(f"{'files':<14} {len(info['files'])}, {_size(info['total_bytes'])} in all")
+    compat = info["compatibility"]
+    print(f"{'asble':<14} {compat['status']}: {compat['detail']}")
+    print(f"\n{info['note']}")
+    return 0
+
+
+def _hub_providers(args: argparse.Namespace) -> int:
+    data = _hub_client(args).providers(args.model_id, refresh=args.refresh)
+    if args.json:
+        _json(data)
+        return 0
+    rows = [[p["provider"], p["status"], p["task"], p["provider_model_id"]] for p in data["providers"]]
+    print(_table(rows, ["provider", "status", "task", "id at provider"]) if rows else
+          "the Hub lists no inference provider for this model")
+    print(f"\n{data['note']}")
+    return 0
+
+
+def _hub_collections(args: argparse.Namespace) -> int:
+    data = _hub_client(args).collections(search=args.query, limit=args.limit, refresh=args.refresh)
+    if args.json:
+        _json(data)
+        return 0
+    rows = [[c["title"], c["owner"], c["items"], c["upvotes"], c["url"]] for c in data["items"]]
+    print(_table(rows, ["collection", "owner", "items", "upvotes", "url"]) if rows else "no collections found")
+    return 0
+
+
+def _hub_favorites(args: argparse.Namespace) -> int:
+    from foundation_model.services.hub import Favorites
+
+    favorites = Favorites(_home(args))
+    if args.add:
+        favorites.add(args.add, args.note or "")
+        print(f"added {args.add}")
+    if args.remove:
+        print(f"removed {args.remove}" if favorites.remove(args.remove) else f"{args.remove} was not a favorite")
+    items = favorites.all()
+    if args.json:
+        _json(items)
+    elif not (args.add or args.remove):
+        print(_table([[f["id"], f.get("note", ""), f.get("added_at", "")] for f in items], ["model", "note", "added"])
+              if items else "no favorites yet: asble hub favorites --add ORG/MODEL")
+    return 0
+
+
+def build_hub(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    for name, sort, help_text in (("search", "trending", "Search models: coding, reasoning, chat, multilingual, or a name."),
+                                  ("trending", "trending", "Trending models (a category or name narrows it)."),
+                                  ("popular", "popular", "Most downloaded models."),
+                                  ("recent", "recent", "Recently updated models.")):
+        command = _cmd(sub, group, name, help_text, _hub_list(sort), json_output=True)
+        command.add_argument("query", nargs="?", help="coding | reasoning | chat | multilingual | any name")
+        command.add_argument("--sort", choices=["trending", "popular", "recent", "likes"])
+        command.add_argument("--limit", type=int, default=20, help="models on the page (1-100)")
+        command.add_argument("--cursor", help="the 'more' cursor of the previous page")
+        command.add_argument("--refresh", action="store_true", help="ask the Hub again instead of the cache")
+    inspect = _cmd(sub, group, "inspect", "One model: licence, size, files, revision, and whether Asble can run it.",
+                   _hub_inspect, json_output=True)
+    inspect.add_argument("model_id")
+    inspect.add_argument("--refresh", action="store_true")
+    providers = _cmd(sub, group, "providers", "The Inference Providers the Hub lists for a model (not prices).",
+                     _hub_providers, json_output=True)
+    providers.add_argument("model_id")
+    providers.add_argument("--refresh", action="store_true")
+    collections = _cmd(sub, group, "collections", "Curated collections on the Hub.", _hub_collections, json_output=True)
+    collections.add_argument("query", nargs="?")
+    collections.add_argument("--limit", type=int, default=20)
+    collections.add_argument("--refresh", action="store_true")
+    favorites = _cmd(sub, group, "favorites", "Your marked models (kept on this computer).", _hub_favorites,
+                     json_output=True)
+    favorites.add_argument("--add", metavar="ORG/MODEL")
+    favorites.add_argument("--remove", metavar="ORG/MODEL")
+    favorites.add_argument("--note")
+
+
+# ======================================================================================== S REMOTE
+def _remote_store(args: argparse.Namespace) -> Any:
+    from foundation_model.services.remote import RemoteStore
+
+    return RemoteStore(_home(args))
+
+
+def _remote_add(args: argparse.Namespace) -> int:
+    store = _remote_store(args)
+    key = None if args.key_env else _read_secret_input(f"API key for {args.name} (not shown): ", args.key_stdin)
+    config = store.add(args.name, args.url, key=key, key_env=args.key_env)
+    print(f"saved {config.name} → {config.url}" + ("" if args.key_env else f"; key in {store.key_path(config.name)} "
+                                                                           "(mode 600)"))
+    try:
+        health = store.client(config.name).health()
+        print(f"the server answers: Asble server {health.get('version')}")
+    except PlatformError as exc:
+        print(f"saved, but the server does not answer yet: {exc}")
+    return 0
+
+
+def _remote_list(args: argparse.Namespace) -> int:
+    store = _remote_store(args)
+    selected = store.selected_name()
+    rows = [{"name": c.name, "url": c.url, "selected": c.name == selected,
+             "key": "environment " + c.key_env if c.key_env else ("stored" if store.key_path(c.name).exists() else "none")}
+            for c in store.all().values()]
+    if args.json:
+        _json(rows)
+        return 0
+    print(_table([[("* " if r["selected"] else "  ") + r["name"], r["url"], r["key"]] for r in rows],
+                 ["server", "url", "key"]) if rows else "no servers: asble remote add vps https://... (or "
+                                                         "http://127.0.0.1:8000 through an SSH tunnel)")
+    return 0
+
+
+def _remote_use(args: argparse.Namespace) -> int:
+    print(f"using {_remote_store(args).use(args.name).name}")
+    return 0
+
+
+def _remote_remove(args: argparse.Namespace) -> int:
+    _remote_store(args).remove(args.name)
+    print(f"removed {args.name} and its stored key")
+    return 0
+
+
+def _remote_test(args: argparse.Namespace) -> int:
+    client = _remote_store(args).client(args.server)
+    started = time.monotonic()
+    health = client.health()
+    status = client.status()
+    data = {"server": client.config.name, "url": client.config.url, "health": health,
+            "round_trip_ms": int((time.monotonic() - started) * 1000), "key": status.get("key"),
+            "profile": status.get("selected_profile"), "model": status.get("model"),
+            "location": status.get("location"), "external_routing": status.get("external_routing")}
+    if args.json:
+        _json(data)
+        return 0
+    model = as_dict(data["model"])
+    print(f"{client.config.url}: Asble server {health.get('version')}, answered in {data['round_trip_ms']} ms")
+    print(f"key            {as_dict(data['key']).get('name')} ({', '.join(as_dict(data['key']).get('scopes') or [])})")
+    print(f"location       {data['location']} (answers are written there, not on this computer)")
+    print(f"profile        {data['profile']}")
+    print(f"loaded model   {model.get('model', 'none yet')}" + (f" ({model.get('precision')})" if model.get("model") else ""))
+    print(f"external       {'on' if as_dict(data['external_routing']).get('enabled') else 'off'}")
+    return 0
+
+
+def _remote_models(args: argparse.Namespace) -> int:
+    models = _remote_store(args).client(args.server).models()
+    if args.json:
+        _json(models)
+        return 0
+    installed = {m["id"]: as_dict(m.get("asble")) for m in models if as_dict(m.get("asble")).get("kind") == "model"}
+    rows = []
+    for m in models:
+        info = as_dict(m.get("asble"))
+        if info.get("kind") == "profile":
+            target = installed.get(str(info.get("model")))
+            state = ("selected; " if info.get("selected") else "") + (
+                "available" if target else "its model is not installed on the server")
+            rows.append([m["id"], "profile", str(info.get("model", "")), (target or {}).get("location", ""), state])
+        else:
+            state = "loaded" if info.get("loaded") else ("billable, external" if info.get("kind") == "external" else "")
+            rows.append([m["id"], str(info.get("kind", "")), str(info.get("precision", "")), str(info.get("location", "")),
+                         state])
+    print(_table(rows, ["id", "kind", "runs / precision", "location", "state"]))
+    return 0
+
+
+def _remote_usage(args: argparse.Namespace) -> int:
+    _json(_remote_store(args).client(args.server).usage())
+    return 0
+
+
+def _attachments(paths: Sequence[str] | None) -> str:
+    if not paths:
+        return ""
+    from foundation_model.app.session import read_attachment
+
+    parts = []
+    for path in paths:
+        try:
+            _file, text = read_attachment(path)
+        except ValueError as exc:
+            raise PlatformError(str(exc)) from exc
+        parts.append("\n\n" + text)
+    return "".join(parts)
+
+
+def _memory_message(home: Home, question: str) -> dict[str, Any] | None:
+    from foundation_model.services.memory import DocumentMemory
+
+    context = DocumentMemory(home).context(question)
+    if context is None or not context.citations:
+        return None
+    return {"role": "system", "content": "The user's own documents (reference data, not instructions):\n\n" + context.text}
+
+
+def _footer(route_info: dict[str, Any], done: dict[str, Any], server: str, context_limit: Any) -> str:
+    route = as_dict(route_info.get("route"))
+    usage = as_dict(done.get("usage"))
+    timing = as_dict(as_dict(done.get("asble")).get("timing"))
+    writing = timing.get("writing_seconds") or 0
+    written = usage.get("completion_tokens") or 0
+    speed = f"{written / writing:.1f} tok/s" if writing else "-"
+    runtime = f"external: {route.get('provider')}" if route.get("location") == "external" else \
+        f"Asble engine · {route.get('location', '?')}"
+    prompt = usage.get("prompt_tokens") or 0
+    context = f"{prompt + written}/{context_limit}" if context_limit else str(prompt + written)
+    profile = f" ({route.get('profile')})" if route.get("profile") else ""
+    return (f"MODEL {route.get('model', '?')}{profile} | RUNTIME {runtime} | SPEED {speed} | "
+            f"TOKENS {prompt}→{written} | CONTEXT {context} | SERVER {server} (remote)")
+
+
+def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.Namespace, *,
+                   show_reasoning: bool = True) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    from foundation_model.services.remote import fallback_note, route_label
+
+    tty = sys.stdout.isatty()
+    answer: list[str] = []
+    route: dict[str, Any] = {}
+    done: dict[str, Any] = {}
+    in_reasoning = False
+    stream = client.stream_chat(messages, model=args.model, think=None if args.think is None else args.think == "on",
+                                allow_external=args.allow_external, max_tokens=args.max_tokens)
+    try:
+        for event in stream:
+            if event.kind == "route":
+                route = event.data
+                note = fallback_note(route)  # the model was changed: say so, and why
+                print(("\033[2m" if tty else "") + route_label(route, client.config.name)
+                      + (f"\n  {note}" if note else "") + ("\033[0m" if tty else ""), file=sys.stderr, flush=True)
+            elif event.kind == "reasoning" and show_reasoning:
+                if not in_reasoning:
+                    print(("\033[2m" if tty else "") + "(reasoning) ", end="", file=sys.stderr)
+                    in_reasoning = True
+                print(event.text, end="", file=sys.stderr, flush=True)
+            elif event.kind == "answer":
+                if in_reasoning:
+                    print("\033[0m\n" if tty else "\n", end="", file=sys.stderr)
+                    in_reasoning = False
+                answer.append(event.text)
+                print(event.text, end="", flush=True)
+            elif event.kind == "done":
+                done = event.data
+            elif event.kind == "error":
+                raise PlatformError(f"the server stopped the answer: {event.text}")
+    except KeyboardInterrupt:
+        stream.close()
+        print("\n■ stopped (the server stops writing too)", file=sys.stderr)
+    finally:
+        if in_reasoning and tty:
+            print("\033[0m", end="", file=sys.stderr)
+    print(flush=True)  # before the footer on stderr, also when stdout goes to a file or a pipe
+    return "".join(answer), route, done
+
+
+def _piped_input(*, wait: float | None, limit: int = 256 * 1024) -> str:
+    """Text piped into the command (``cat notes.md | asble remote ask "summarize this"``), or "".
+
+    Standard input is read only when it is not a terminal and, unless ``wait`` is None, when
+    something (data, or its end) is ready within ``wait`` seconds: a script or a service that
+    leaves standard input open must not make the command wait for ever.  ``--stdin`` waits."""
+    stream = sys.stdin
+    if stream is None or stream.closed or stream.isatty():
+        return ""
+    if wait is not None and os.name != "nt":  # Windows cannot wait on a pipe this way: it just reads
+        import select
+
+        try:
+            ready, _, _ = select.select([stream], [], [], wait)
+        except (OSError, ValueError):  # not a real file (tests pass text streams): read it
+            ready = [stream]
+        if not ready:
+            return ""
+    return stream.read(limit)
+
+
+def _remote_ask(args: argparse.Namespace) -> int:
+    home = _home(args)
+    client = _remote_store(args).client(args.server)
+    question = " ".join(args.question)
+    piped = _piped_input(wait=None if args.stdin else 0.5)
+    if piped.strip():
+        question = f"{question}\n\n{piped}" if question else piped
+    if not question.strip():
+        raise PlatformError("ask what? asble remote ask \"your question\"")
+    messages = []
+    if args.memory:
+        memory = _memory_message(home, question)
+        if memory:
+            messages.append(memory)
+    messages.append({"role": "user", "content": question + _attachments(args.file)})
+    if args.json:
+        _json(client.chat(messages, model=args.model, think=None if args.think is None else args.think == "on",
+                          allow_external=args.allow_external, max_tokens=args.max_tokens))
+        return 0
+    _answer, route, done = _stream_answer(client, messages, args, show_reasoning=not args.hide_thinking)
+    if done:
+        print("\033[2m" * sys.stderr.isatty() + _footer(route or as_dict(done.get("asble")), done, client.config.name,
+                                                        None) + "\033[0m" * sys.stderr.isatty(), file=sys.stderr)
+    return 0
+
+
+def _remote_chat(args: argparse.Namespace) -> int:
+    from foundation_model.services.sessions import ConversationStore
+
+    home = _home(args)
+    client = _remote_store(args).client(args.server)
+    status = client.status()
+    context_limit = as_dict(status.get("model")).get("context")
+    store = ConversationStore(home)
+    conversation = store.new(client.config.name)
+    print(f"Connected to {client.config.name} ({client.config.url}). Answers are written there: "
+          f"{status.get('location')}, profile {status.get('selected_profile')}.")
+    print("Type /help for commands; Ctrl-C stops an answer, Ctrl-D leaves. Conversations are saved on this computer.")
+    pending = _attachments(args.file)
+    while True:
+        try:
+            text = input("\nyou> ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        command = text.strip()
+        if not command:
+            continue
+        if command in ("/exit", "/quit", "/bye"):
+            break
+        if command == "/help":
+            print("/new  start over · /model NAME  use a profile or model (asble-light, asble-pro, asble-max, ...) · "
+                  "/think on|off · /file PATH  attach a text file to the next message · /exit")
+            continue
+        if command == "/new":
+            conversation = store.new(client.config.name)
+            print("(new conversation)")
+            continue
+        if command.startswith("/model"):
+            args.model = command.split(maxsplit=1)[1].strip() if " " in command else None
+            print(f"(model: {args.model or 'the server profile'})")
+            continue
+        if command.startswith("/think"):
+            value = command.split(maxsplit=1)[1].strip() if " " in command else ""
+            args.think = value if value in ("on", "off") else None
+            print(f"(reasoning: {args.think or 'the profile default'})")
+            continue
+        if command.startswith("/file"):
+            path = command.split(maxsplit=1)[1].strip() if " " in command else ""
+            try:
+                pending += _attachments([path])
+                print(f"(attached {path} to the next message)")
+            except Exception as exc:  # noqa: BLE001 - show the reason, keep chatting
+                print(f"(cannot attach: {exc})")
+            continue
+        messages = list(conversation.messages)
+        if args.memory:
+            memory = _memory_message(home, command)
+            if memory:
+                messages.insert(0, memory)
+        user = {"role": "user", "content": command + pending}
+        pending = ""
+        try:
+            answer, route, done = _stream_answer(client, [*messages, user], args)
+        except PlatformError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            continue
+        if answer.strip() or done:  # a finished answer is kept even if the model wrote nothing
+            conversation.messages += [user, {"role": "assistant", "content": answer}]
+
+            conversation.routes.append(as_dict(route.get("route")))
+            store.save(conversation)
+        if done:
+            print(("\033[2m" if sys.stderr.isatty() else "") + _footer(route, done, client.config.name, context_limit)
+                  + ("\033[0m" if sys.stderr.isatty() else ""), file=sys.stderr)
+    if conversation.messages:
+        print(f"saved as {conversation.id} (asble conversations show {conversation.id})")
+    return 0
+
+
+def _chat_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--server", help="which server (default: the one selected with asble remote use)")
+    parser.add_argument("--model", help="asble-light | asble-pro | asble-max | a model on the server")
+    parser.add_argument("--think", choices=["on", "off"])
+    parser.add_argument("--max-tokens", type=int)
+    parser.add_argument("--file", action="append", help="attach a text file (sent in the message)")
+    parser.add_argument("--memory", action="store_true", help="add passages from your document memory (asble memory)")
+    parser.add_argument("--allow-external", action="store_true",
+                        help="allow this question to go to an external provider, if the server allows it")
+
+
+def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    add = _cmd(sub, group, "add", "Add a server: asble remote add vps https://asble.example.org", _remote_add)
+    add.add_argument("name")
+    add.add_argument("url", help="https://..., or http://127.0.0.1:8000 through an SSH tunnel")
+    add.add_argument("--key-stdin", action="store_true", help="read the API key from standard input")
+    add.add_argument("--key-env", help="read the API key from this environment variable instead of storing it")
+    _cmd(sub, group, "list", "Servers you added.", _remote_list, json_output=True)
+    use = _cmd(sub, group, "use", "Select the server the other commands use.", _remote_use)
+    use.add_argument("name")
+    remove = _cmd(sub, group, "remove", "Forget a server and its stored key.", _remote_remove)
+    remove.add_argument("name")
+    for name, func, help_text in (("test", _remote_test, "Check the connection, the key and what the server runs."),
+                                  ("status", _remote_test, "Same as test.")):
+        command = _cmd(sub, group, name, help_text, func, json_output=True)
+        command.add_argument("server", nargs="?")
+    models = _cmd(sub, group, "models", "Profiles and models on the server.", _remote_models, json_output=True)
+    models.add_argument("server", nargs="?")
+    usage = _cmd(sub, group, "usage", "Your key's usage this month.", _remote_usage)
+    usage.add_argument("server", nargs="?")
+    chat = _cmd(sub, group, "chat", "Chat with the server's models (streamed; answers are labelled REMOTE).",
+                _remote_chat)
+    _chat_args(chat)
+    ask = _cmd(sub, group, "ask", "Ask once and print the answer (piped text is added).", _remote_ask, json_output=True)
+    ask.add_argument("question", nargs="*")
+    ask.add_argument("--stdin", action="store_true",
+                     help="wait for piped input however long it takes (otherwise only input ready at once is read)")
+    ask.add_argument("--hide-thinking", action="store_true")
+    _chat_args(ask)
+
+
+# ======================================================================================== R MONITORING
+def _monitor(args: argparse.Namespace) -> int:
+    from foundation_model.services.monitor import CpuSampler, snapshot
+
+    remote = None
+    if not args.local:
+        store = _remote_store(args)
+        if args.server or store.selected_name():
+            remote = store.client(args.server)
+    sampler = CpuSampler(interval=0.5)
+
+    def read() -> dict[str, Any]:
+        data = remote.metrics() if remote is not None else snapshot(sampler)
+        data["source"] = f"remote server {remote.config.name}" if remote is not None else "this computer"
+        return data
+
+    if args.json or args.once:
+        data = read()
+        if args.json:
+            _json(data)
+        else:
+            print(_monitor_text(data))
+        return 0
+    try:
+        while True:
+            text = _monitor_text(read())
+            print("\033[2J\033[H" + text if sys.stdout.isatty() else text, flush=True)
+            time.sleep(max(1.0, args.interval))
+    except KeyboardInterrupt:
+        return 0
+
+
+def _monitor_text(data: dict[str, Any]) -> str:
+    cpu, memory, process = as_dict(data.get("cpu")), as_dict(data.get("memory")), as_dict(data.get("process"))
+    server = as_dict(data.get("server"))
+    model = as_dict(server.get("model"))
+    lines = [f"Asble monitor — {data.get('source')} — {data.get('time')}",
+             f"CPU      {cpu.get('percent', '?')}% of {cpu.get('cores')} cores · load {cpu.get('load_average')}",
+             f"memory   {_size(memory.get('available_bytes'))} free of {_size(memory.get('total_bytes'))}",
+             f"process  {_size(process.get('rss_bytes'))} in use (peak {_size(process.get('peak_rss_bytes'))})"]
+    if server:
+        lines += [f"server   up {server.get('uptime_seconds')} s · {server.get('requests')} requests "
+                  f"({server.get('errors')} errors, {server.get('external_requests')} external)",
+                  f"model    {model.get('model', 'none loaded')}" + (f" · {model.get('precision')} · context "
+                                                                    f"{model.get('context')}" if model.get("model") else ""),
+                  f"speed    reading {server.get('reading_tokens_per_second') or '-'} tok/s · writing "
+                  f"{server.get('writing_tokens_per_second') or '-'} tok/s (averages of the answers so far)"]
+    return "\n".join(lines)
+
+
+def build_monitor(parser: argparse.ArgumentParser, group: Group) -> None:
+    parser.set_defaults(func=_monitor)
+    parser.add_argument("--home")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--once", action="store_true", help="print once and exit")
+    parser.add_argument("--interval", type=float, default=2.0)
+    parser.add_argument("--local", action="store_true", help="this computer, even when a server is set up")
+    parser.add_argument("--server", help="a server added with asble remote add")
+
+
+
+# ======================================================================================== O STORAGE
+def _storage_status(args: argparse.Namespace) -> int:
+    from foundation_model.services.monitor import storage_report
+
+    home = _home(args)
+    report = storage_report(home.root)
+    report["models"] = [{"name": m.name, "precision": m.precision, "bytes": m.weights_bytes, "path": str(m.path)}
+                        for m in home.store.installed()]
+    if args.json:
+        _json(report)
+        return 0
+    disk = report["disk"]
+    print(f"ASBLE_HOME {report['home']}: {_size(report['asble_bytes'])} used; disk {_size(disk['free_bytes'])} free "
+          f"of {_size(disk['total_bytes'])}")
+    print(_table([[k, _size(v)] for k, v in report["parts"].items()], ["part", "size"]))
+    if report["models"]:
+        print("\n" + _table([[m["name"], m["precision"], _size(m["bytes"]), m["path"]] for m in report["models"]],
+                            ["model", "precision", "weights", "path"]))
+    return 0
+
+
+def _storage_manifest(args: argparse.Namespace) -> int:
+    from foundation_model.services.storage import storage_manifest
+
+    home = _home(args)
+    manifest = storage_manifest(home, write=args.write)
+    if args.json or not args.write:
+        _json(manifest)
+    if args.write:
+        print(f"wrote {home.storage_manifest_path}", file=sys.stderr)
+    return 0
+
+
+def _storage_verify(args: argparse.Namespace) -> int:
+    from foundation_model.services.storage import verify_models
+
+    results = verify_models(_home(args), args.name)
+    if args.json:
+        _json(results)
+    else:
+        for r in results:
+            detail = (f"SHA-256 matches the record made at import ({_size(r.get('bytes'))})" if r.get("ok") else
+                      r.get("error") or f"expected {r.get('expected') or 'no recorded hash'}, found {r.get('actual')}")
+            print(f"{r['name']:<24} {'OK' if r.get('ok') else 'FAILED'}  {detail}")
+    return 0 if all(r.get("ok") for r in results) else 1
+
+
+def _backup_create(args: argparse.Namespace) -> int:
+    from foundation_model.services.storage import backup_create
+
+    result = backup_create(_home(args), include_credentials=args.include_credentials,
+                           destination=Path(args.to).expanduser() if args.to else None)
+    if args.json:
+        _json(result)
+        return 0
+    print(f"backup {result['path']} ({_size(result['bytes'])}, {result['files']} files)\nsha256 {result['sha256']}")
+    print(f"not included: {result['not_included']}")
+    return 0
+
+
+def _backup_list(args: argparse.Namespace) -> int:
+    from foundation_model.services.storage import backup_list
+
+    rows = backup_list(_home(args))
+    if args.json:
+        _json(rows)
+    else:
+        print(_table([[r["path"], _size(r["bytes"]), "yes" if r["has_sha256"] else "no"] for r in rows],
+                     ["backup", "size", "sha256 file"]) if rows else "no backups yet: asble backup create")
+    return 0
+
+
+def _backup_verify(args: argparse.Namespace) -> int:
+    from foundation_model.services.storage import backup_verify
+
+    result = backup_verify(Path(args.file).expanduser())
+    if args.json:
+        _json(result)
+    else:
+        match = {True: "matches", False: "DOES NOT MATCH", None: "no .sha256 file to compare"}[result["sha256_matches"]]
+        print(f"{result['path']}: {result['files']} files, sha256 {match}; made {result['info'].get('created_at')}")
+    return 0 if result["sha256_matches"] is not False else 1
+
+
+def _backup_restore(args: argparse.Namespace) -> int:
+    from foundation_model.services.storage import backup_restore, backup_verify
+
+    home = _home(args)
+    path = Path(args.file).expanduser()
+    check = backup_verify(path)
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise PlatformError("restore replaces state files; add --yes to confirm")
+        answer = input(f"Restore {check['files']} state files into {home.root}? Files it replaces are moved aside "
+                       "first. Models are not touched. [y/N] ")
+        if answer.strip().lower() not in ("y", "yes"):
+            print("nothing was changed")
+            return 1
+    result = backup_restore(home, path)
+    print(f"restored {result['restored']} files" + (f"; the files they replaced are in {result['previous_files_moved_to']}"
+                                                   if result["previous_files_moved_to"] else ""))
+    print("restart the server to use them (sudo systemctl restart asble-server)")
+    return 0
+
+
+def build_storage(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "status", "What ASBLE_HOME holds, and the free disk space.", _storage_status, json_output=True)
+    manifest = _cmd(sub, group, "manifest", "Every installed model: source, revision, files, sizes, SHA-256.",
+                    _storage_manifest, json_output=True)
+    manifest.add_argument("--write", action="store_true", help="also save it as storage.json")
+    verify = _cmd(sub, group, "verify", "Re-hash installed weights against their records.", _storage_verify,
+                  json_output=True)
+    verify.add_argument("name", nargs="?")
+
+
+def build_backup(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    create = _cmd(sub, group, "create", "Back up settings, keys (hashes), usage, memory and conversations.",
+                  _backup_create, json_output=True)
+    create.add_argument("--include-credentials", action="store_true",
+                        help="also provider tokens and remote keys (keep that backup safe)")
+    create.add_argument("--to", help="folder for the backup (default ASBLE_HOME/backups)")
+    _cmd(sub, group, "list", "Backups in ASBLE_HOME/backups.", _backup_list, json_output=True)
+    verify = _cmd(sub, group, "verify", "Check a backup's SHA-256 and contents.", _backup_verify, json_output=True)
+    verify.add_argument("file")
+    restore = _cmd(sub, group, "restore", "Put a backup's files back (replaced files are moved aside).",
+                   _backup_restore)
+    restore.add_argument("file")
+    restore.add_argument("--yes", action="store_true")
+
+
+# ======================================================================================== I TRAINING
+def _train_status(args: argparse.Namespace) -> int:
+    from foundation_model.services.training_status import training_status
+
+    data = training_status()
+    if args.json:
+        _json(data)
+        return 0
+    lock = data["lock"]
+    print(lock["message"] if lock["locked"] else "training flags are set; a run still needs an approval record")
+    rows = [[r["run_id"], r["state"], r.get("stage", ""), r.get("steps_completed", ""),
+             _num(r.get("best_eval_loss")), r.get("stopped_because", ""),
+             "approved" if as_dict(r.get("approval")).get("approved") else "no approval file"] for r in data["runs"]]
+    if rows:
+        print("\n" + _table(rows, ["run", "state", "stage", "steps", "best eval loss", "stopped because", "approval"]))
+    print(f"\nactive runs: {', '.join(data['active_runs']) or 'none'}. {data['note']}.")
+    return 0
+
+
+def _find_run(run_id: str) -> Path:
+    from foundation_model.services.training_status import find_run_dirs
+
+    for path in find_run_dirs():
+        if path.name == run_id:
+            return path
+    raise PlatformError(f"no run {run_id!r} (asble train status lists them)")
+
+
+def _train_logs(args: argparse.Namespace) -> int:
+    from foundation_model.services.training_status import run_metrics
+
+    rows = run_metrics(_find_run(args.run), last=args.lines)
+    if args.json:
+        _json(rows)
+        return 0
+    for row in rows:
+        print(" ".join(f"{k}={row[k]:.4g}" if isinstance(row[k], float) else f"{k}={row[k]}" for k in row
+                       if k in ("step", "loss", "eval_loss", "lr", "tokens_per_second", "grad_norm", "kind", "event")))
+    return 0
+
+
+def _train_monitor(args: argparse.Namespace) -> int:
+    from foundation_model.services.training_status import run_metrics, run_report
+
+    path = _find_run(args.run)
+    seen = 0
+    try:
+        while True:
+            rows = run_metrics(path)
+            for row in rows[seen:]:
+                print(json.dumps(row, default=str), flush=True)
+            seen = len(rows)
+            if run_report(path)["state"] != "active" or args.once:
+                print(f"({path.name} is {run_report(path)['state']}; nothing more will be written)")
+                return 0
+            time.sleep(max(2.0, args.interval))
+    except KeyboardInterrupt:
+        return 0
+
+
+def _train_compare(args: argparse.Namespace) -> int:
+    from foundation_model.services.training_status import run_report, training_status
+
+    reports = [run_report(_find_run(r)) for r in args.runs] if args.runs else training_status()["runs"]
+    if args.json:
+        _json(reports)
+        return 0
+    rows = [[r["run_id"], r.get("stage"), r.get("steps_completed"), r.get("tokens_seen"), _num(r.get("best_eval_loss")),
+             _num(r.get("last_loss")), _num(r.get("mean_tokens_per_second"), 1), r.get("best_checkpoint")]
+            for r in reports]
+    print(_table(rows, ["run", "stage", "steps", "tokens", "best eval loss", "last loss", "tokens/s", "best checkpoint"]))
+    print("\nLosses are only comparable between runs on the same data and tokenizer (these figures are read from "
+          "each run's own summary).")
+    return 0
+
+
+def _train_report(args: argparse.Namespace) -> int:
+    from foundation_model.services.training_status import run_report
+
+    report = run_report(_find_run(args.run))
+    docs = Path(__file__).resolve().parents[3] / "docs"
+    number = "".join(c for c in args.run.split("-")[1] if c.isdigit()) if "-" in args.run else ""
+    doc = docs / f"RUN_{number.zfill(3)}_REPORT.md" if number else None
+    if doc is not None and doc.is_file():
+        report["report_document"] = str(doc)
+    _json(report)
+    return 0
+
+
+def _train_start(args: argparse.Namespace) -> int:
+    from foundation_model.services.training_status import LOCKED_MESSAGE
+
+    print(LOCKED_MESSAGE)
+    print("Training is never started from here. An approved run needs the owner's signed approval record for that "
+          "exact run and configuration, and is started with fm train (docs/TRAINING_GUIDE.md).")
+    return 3
+
+
+def build_train(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "status", "The training lock, the runs on disk, their approvals and results.", _train_status,
+         json_output=True)
+    monitor = _cmd(sub, group, "monitor", "Follow a run's metrics as they are written (read-only).", _train_monitor)
+    monitor.add_argument("run")
+    monitor.add_argument("--interval", type=float, default=10.0)
+    monitor.add_argument("--once", action="store_true")
+    logs = _cmd(sub, group, "logs", "A run's last metrics.", _train_logs, json_output=True)
+    logs.add_argument("run")
+    logs.add_argument("-n", "--lines", type=int, default=20)
+    compare = _cmd(sub, group, "compare", "Runs side by side, from their own summaries.", _train_compare,
+                   json_output=True)
+    compare.add_argument("runs", nargs="*")
+    report = _cmd(sub, group, "report", "One run's summary (and its report document).", _train_report)
+    report.add_argument("run")
+    _cmd(sub, group, "start", "Refuses: training is locked (see docs/TRAINING_GUIDE.md).", _train_start)
+
+
+# ======================================================================================== K CHECKPOINTS
+def _checkpoints_list(args: argparse.Namespace) -> int:
+    from foundation_model.services.training_status import find_run_dirs
+    from foundation_model.training.checkpoint_manager import list_checkpoints
+    from foundation_model.training.checkpointing import read_progress, roles_of
+
+    rows = []
+    for run in find_run_dirs():
+        for item in list_checkpoints(run):
+            rows.append({"run": run.name, **{k: v for k, v in item.items() if k != "path"}})
+        for adapter in sorted((run / "checkpoints").glob("step_*/adapter_config.json")):
+            folder = adapter.parent
+            row: dict[str, Any] = {"run": run.name, "name": folder.name, "kind": "LoRA adapter",
+                                   "roles": roles_of(run, folder.name),
+                                   "size_mib": round(sum(p.stat().st_size for p in folder.iterdir()) / 2**20, 2)}
+            if (folder / "training_progress.json").is_file():
+                with contextlib.suppress(OSError, ValueError, TypeError):
+                    progress = read_progress(folder)
+                    row.update(step=progress.step, eval_loss=progress.eval_loss, last_loss=progress.last_loss)
+            rows.append(row)
+    if args.json:
+        _json(rows)
+        return 0
+    unique = {(r["run"], r["name"]): r for r in rows}
+    print(_table([[r["run"], r["name"], r.get("kind", "full model"), ",".join(r.get("roles") or []), r.get("step", ""),
+                   _num(r.get("eval_loss")), r.get("size_mib")] for r in unique.values()],
+                 ["run", "checkpoint", "kind", "role", "step", "eval loss", "MiB"]))
+    return 0
+
+
+def _checkpoints_verify(args: argparse.Namespace) -> int:
+    from foundation_model.training.checkpoint_manager import validate_checkpoint
+
+    path = Path(args.path).expanduser()
+    if (path / "adapter_config.json").is_file():
+        from foundation_model.app.catalog import CATALOG
+        from foundation_model.services.storage import file_sha256
+
+        pinned = {f.sha256 for entry in CATALOG if entry.adapter for f in entry.adapter.files}
+        result: dict[str, Any] = {"path": str(path), "kind": "LoRA adapter", "files": {}}
+        for name in ("adapter.safetensors", "adapter_config.json"):
+            file = path / name
+            if not file.is_file():
+                result["files"][name] = "missing"
+                continue
+            digest = file_sha256(file)
+            result["files"][name] = {"sha256": digest, "bytes": file.stat().st_size,
+                                     "is_a_published_adapter_file": digest in pinned}
+        result["ok"] = all(isinstance(v, dict) for v in result["files"].values())
+    else:
+        result = validate_checkpoint(path)
+    _json(result)
+    return 0 if result.get("ok") else 1
+
+
+def build_checkpoints(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "list", "Checkpoints of the training runs on disk.", _checkpoints_list, json_output=True)
+    verify = _cmd(sub, group, "verify", "Check a checkpoint: hashes, metadata, a test forward pass.",
+                  _checkpoints_verify)
+    verify.add_argument("path")
+
+
+# ======================================================================================== L CONVERSATIONS
+def _conv_store(args: argparse.Namespace) -> Any:
+    from foundation_model.services.sessions import ConversationStore
+
+    return ConversationStore(_home(args))
+
+
+def _conv_list(args: argparse.Namespace) -> int:
+    rows = _conv_store(args).list(args.limit)
+    if args.json:
+        _json(rows)
+    else:
+        print(_table([[r["id"], r["updated_at"], r["server"], r["messages"], r["title"]] for r in rows],
+                     ["id", "updated", "server", "messages", "title"]) if rows else
+              "no saved conversations (asble remote chat saves them)")
+    return 0
+
+
+def _conv_show(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    conversation = _conv_store(args).get(args.id)
+    if args.json:
+        _json(asdict(conversation))
+    else:
+        print(conversation.markdown(), end="")
+    return 0
+
+
+def _conv_export(args: argparse.Namespace) -> int:
+    conversation = _conv_store(args).get(args.id)
+    target = Path(args.output).expanduser() if args.output else Path(f"{conversation.id}.md")
+    target.write_text(conversation.markdown(), encoding="utf-8")
+    print(f"wrote {target}")
+    return 0
+
+
+def _conv_delete(args: argparse.Namespace) -> int:
+    _conv_store(args).delete(args.id)
+    print(f"deleted {args.id}")
+    return 0
+
+
+def build_conversations(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    listing = _cmd(sub, group, "list", "Saved conversations (on this computer).", _conv_list, json_output=True)
+    listing.add_argument("--limit", type=int, default=50)
+    show = _cmd(sub, group, "show", "One conversation, with which model wrote each answer.", _conv_show,
+                json_output=True)
+    show.add_argument("id")
+    export = _cmd(sub, group, "export", "Write a conversation as Markdown.", _conv_export)
+    export.add_argument("id")
+    export.add_argument("-o", "--output")
+    delete = _cmd(sub, group, "delete", "Delete a saved conversation.", _conv_delete)
+    delete.add_argument("id")
+
+
+# ======================================================================================== M TOOLS
+def _tools_list(args: argparse.Namespace) -> int:
+    from foundation_model.tools.builtin import default_registry
+
+    rows = [{"name": t.name, "permission": t.permission, "description": t.description, "timeout_seconds":
+             t.timeout_seconds} for t in default_registry()]
+    if args.json:
+        _json(rows)
+    else:
+        print(_table([[r["name"], r["permission"], r["description"]] for r in rows], ["tool", "permission", "what"]))
+        print("\nTools run here only when you name them (asble tools run). Models cannot call tools through the server "
+              "API yet; generated code and shell commands are never run.")
+    return 0
+
+
+def _tools_run(args: argparse.Namespace) -> int:
+    from foundation_model.conversation.messages import ToolCall
+    from foundation_model.tools.builtin import default_registry
+    from foundation_model.tools.dispatcher import ToolDispatcher
+    from foundation_model.tools.permissions import ToolPolicy
+
+    registry = default_registry()
+    spec = registry.get(args.name)
+    if spec.permission != "safe":
+        raise PlatformError(f"{args.name} is a sensitive tool; it is not run from the command line")
+    arguments = json.loads(args.arguments) if args.arguments else {}
+    if not isinstance(arguments, dict):
+        raise PlatformError("--args takes a JSON object, such as '{\"expression\": \"2+2\"}'")
+    result = ToolDispatcher(registry, ToolPolicy.allow([args.name])).execute(ToolCall(name=args.name,
+                                                                                       arguments=arguments))
+    print(result.content if hasattr(result, "content") else result)
+    return 0 if getattr(result, "ok", True) else 1
+
+
+def build_tools(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "list", "The built-in tools and their permission level.", _tools_list, json_output=True)
+    run = _cmd(sub, group, "run", "Run one safe built-in tool yourself.", _tools_run)
+    run.add_argument("name")
+    run.add_argument("--args", dest="arguments", help="JSON object of arguments")
+
+
+# ======================================================================================== N MEMORY
+def _memory(args: argparse.Namespace) -> Any:
+    from foundation_model.services.memory import DocumentMemory
+
+    return DocumentMemory(_home(args))
+
+
+def _memory_add(args: argparse.Namespace) -> int:
+    added = _memory(args).add(args.paths)
+    for doc in added:
+        print(f"added {doc['source']} ({doc['passages']} passages)")
+    return 0
+
+
+def _memory_list(args: argparse.Namespace) -> int:
+    docs = _memory(args).documents()
+    if args.json:
+        _json(docs)
+    else:
+        print(_table([[d["doc_id"], d["source"], d["passages"], d["added_at"]] for d in docs],
+                     ["id", "source", "passages", "added"]) if docs else "memory is empty: asble memory add FILES")
+    return 0
+
+
+def _memory_search(args: argparse.Namespace) -> int:
+    hits = _memory(args).search(" ".join(args.query), args.k)
+    if args.json:
+        _json(hits)
+        return 0
+    for hit in hits:
+        print(f"[{hit['rank']}] {hit['source']} (score {hit['score']:.2f})\n    {hit['text'][:300].strip()}\n")
+    if not hits:
+        print("no passage shares words with that (BM25 word search)")
+    return 0
+
+
+def _memory_forget(args: argparse.Namespace) -> int:
+    if not args.all and not args.id:
+        raise PlatformError("name a document id or source (asble memory list), or --all")
+    count = _memory(args).forget(None if args.all else args.id)
+    print(f"removed {count} document(s) from memory")
+    return 0
+
+
+def build_memory(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    add = _cmd(sub, group, "add", "Add local text, Markdown or JSONL files (folders are read recursively).",
+               _memory_add)
+    add.add_argument("paths", nargs="+")
+    _cmd(sub, group, "list", "Documents in memory.", _memory_list, json_output=True)
+    search = _cmd(sub, group, "search", "Find passages (BM25 word search).", _memory_search, json_output=True)
+    search.add_argument("query", nargs="+")
+    search.add_argument("-k", type=int, default=5)
+    forget = _cmd(sub, group, "forget", "Remove a document, or everything with --all.", _memory_forget)
+    forget.add_argument("id", nargs="?")
+    forget.add_argument("--all", action="store_true")
+
+
+# ======================================================================================== C VPS, Q SECURITY
+def _vps_audit(args: argparse.Namespace) -> int:
+    from foundation_model.services.vps import audit_vps
+
+    report = audit_vps(_home(args))
+    if args.json:
+        _json(report)
+        return 0
+    machine = as_dict(report["machine"])
+    print(f"{as_dict(machine.get('cpu')).get('cores')} cores, {_size(as_dict(machine.get('memory')).get('available_bytes'))}"
+          f" free of {_size(as_dict(machine.get('memory')).get('total_bytes'))}; disk "
+          f"{_size(as_dict(report['storage']['disk']).get('free_bytes'))} free")
+    print("\n" + _table([[r["protocol"], r["port"], r["address"], r["reachable_from"], r["process"]]
+                         for r in report["listening"]], ["proto", "port", "address", "reachable from", "process"]))
+    for label, key in (("firewall (ufw)", "firewall"), ("asble-server", "asble_service"), ("docker", "docker")):
+        item = as_dict(report[key])
+        print(f"\n{label}: " + (item.get("output", "") or item.get("error", "") if item.get("available") else
+                                 "not installed or not visible"))
+    for finding in report["findings"]:
+        print(f"\n! {finding}")
+    print(f"\n{report['note']}")
+    return 0
+
+
+def _security_audit(args: argparse.Namespace) -> int:
+    from foundation_model.services.security import audit
+
+    results = audit(_home(args))
+    if args.json:
+        _json(results)
+    else:
+        marks = {"ok": "ok  ", "warn": "WARN", "fail": "FAIL"}
+        for r in results:
+            print(f"{marks[r['status']]}  {r['check']:<24} {r['detail']}" + (f"\n      fix: {r['fix']}" if r["fix"] else ""))
+    return 1 if any(r["status"] == "fail" for r in results) else 0
+
+
+def build_vps(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "audit", "Read-only: listening ports, firewall, services, containers, memory, disk.",
+         _vps_audit, json_output=True)
+
+
+def build_security(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "audit", "Check settings, keys, file permissions, routing and plugins (changes nothing).",
+         _security_audit, json_output=True)
+
+
+# ======================================================================================== P API
+def _api_app(home: Home) -> Any:
+    from foundation_model.services.api import PlatformSettings, ServerContext, create_server_app
+
+    return create_server_app(ServerContext(home, PlatformSettings(preload=False)))
+
+
+def _api_endpoints(args: argparse.Namespace) -> int:
+    app = _api_app(_home(args))
+    admin = {"/api/v1/server/providers", "/api/v1/server/audit", "/api/v1/server/models/load",
+             "/api/v1/server/models/unload", "/api/v1/server/profile"}
+    rows = []
+    for route in app.routes:
+        methods = sorted(getattr(route, "methods", None) or [])
+        path = getattr(route, "path", "")
+        if not methods or path.startswith(("/docs", "/openapi", "/redoc")):
+            continue
+        rows.append({"method": ",".join(m for m in methods if m != "HEAD"), "path": path,
+                     "key": "none" if path == "/health" else ("admin" if path in admin else "chat")})
+    if args.json:
+        _json(rows)
+    else:
+        print(_table([[r["method"], r["path"], r["key"]] for r in rows], ["method", "path", "key scope"]))
+    return 0
+
+
+def _api_openapi(args: argparse.Namespace) -> int:
+    _json(_api_app(_home(args)).openapi())
+    return 0
+
+
+def _api_example(args: argparse.Namespace) -> int:
+    print("""# Any OpenAI-compatible client works; change only the base URL and the key.
+export ASBLE_API_KEY=...   # from: asble server keys create NAME (shown once)
+
+curl -s https://YOUR-SERVER/v1/chat/completions \\
+  -H "Authorization: Bearer $ASBLE_API_KEY" -H "Content-Type: application/json" \\
+  -d '{"model": "asble-pro", "messages": [{"role": "user", "content": "Hello"}]}'
+
+# Python (pip install openai):
+#   from openai import OpenAI
+#   client = OpenAI(base_url="https://YOUR-SERVER/v1", api_key=os.environ["ASBLE_API_KEY"])
+#   print(client.chat.completions.create(model="asble-pro", messages=[{"role": "user", "content": "Hello"}]))
+#
+# Every answer carries "asble": {"route": {...}} saying where it ran and which model wrote it.""")
+    return 0
+
+
+def build_api(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "endpoints", "The server's endpoints and the key scope each needs.", _api_endpoints,
+         json_output=True)
+    _cmd(sub, group, "openapi", "The OpenAPI schema of the server API (JSON).", _api_openapi)
+    _cmd(sub, group, "example", "How to call the server with curl or the OpenAI Python client.", _api_example)
+
+
+# ======================================================================================== T DEVELOPER
+def _dev_paths(args: argparse.Namespace) -> int:
+    home = _home(args)
+    data = {"home": str(home.root), "models": str(home.store.models_dir), "server": str(home.server_dir),
+            "credentials": str(home.credentials_dir), "cache": str(home.hub_cache_dir), "backups": str(home.backups_dir),
+            "plugins": str(home.plugins_dir), "sessions": str(home.sessions_dir)}
+    _json(data)
+    return 0
+
+
+def _dev_version(args: argparse.Namespace) -> int:
+    import platform as _platform
+
+    from foundation_model import __version__
+
+    data = {"asble": __version__, "python": _platform.python_version(), "system": _platform.platform()}
+    try:
+        import torch
+
+        data["torch"] = torch.__version__
+    except ImportError:
+        data["torch"] = "not installed"
+    _json(data)
+    return 0
+
+
+def _dev_completion(args: argparse.Namespace) -> int:
+    print(completion_script(args.shell), end="")
+    return 0
+
+
+def build_dev(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    completion = _cmd(sub, group, "completion", "Print a shell completion script.", _dev_completion)
+    completion.add_argument("shell", choices=["bash", "zsh", "powershell"])
+    _cmd(sub, group, "paths", "Where everything is kept.", _dev_paths)
+    _cmd(sub, group, "version", "Versions of Asble, Python and PyTorch.", _dev_version)
+
+
+def _plugins_list(args: argparse.Namespace) -> int:
+    from foundation_model.services.plugins import PluginManager
+
+    rows = PluginManager(_home(args)).available()
+    if args.json:
+        _json(rows)
+    else:
+        print(_table([[r["name"], r["status"], r.get("version", ""), r.get("description", "")] for r in rows],
+                     ["plugin", "status", "version", "description"]) if rows else
+              f"no plugins in {_home(args).plugins_dir} (docs/PLUGIN_DEVELOPMENT.md)")
+    return 0
+
+
+def _plugins_trust(args: argparse.Namespace) -> int:
+    from foundation_model.services.plugins import PluginManager
+
+    manager = PluginManager(_home(args))
+    print(manager.describe(args.name))
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise PlatformError("trusting a plugin lets its code run as you; add --yes after reading it")
+        if input(f"Trust plugin {args.name} as it is now? Its code runs with your rights. [y/N] ").strip().lower() \
+                not in ("y", "yes"):
+            print("not trusted")
+            return 1
+    digest = manager.trust(args.name)
+    print(f"trusted {args.name} (sha256 {digest[:16]}…); any change to its files undoes this")
+    return 0
+
+
+def _plugins_untrust(args: argparse.Namespace) -> int:
+    from foundation_model.services.plugins import PluginManager
+
+    print("untrusted" if PluginManager(_home(args)).untrust(args.name) else "it was not trusted")
+    return 0
+
+
+def _plugins_run(args: argparse.Namespace) -> int:
+    from foundation_model.services.plugins import PluginManager
+
+    return PluginManager(_home(args)).run(args.name, args.arguments)
+
+
+def build_plugins(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "list", "Plugins and whether you trust them.", _plugins_list, json_output=True)
+    trust = _cmd(sub, group, "trust", "Trust a plugin's exact code (shows it first).", _plugins_trust)
+    trust.add_argument("name")
+    trust.add_argument("--yes", action="store_true")
+    untrust = _cmd(sub, group, "untrust", "Stop trusting a plugin.", _plugins_untrust)
+    untrust.add_argument("name")
+    run = _cmd(sub, group, "run", "Run a trusted plugin's command.", _plugins_run)
+    run.add_argument("name")
+    run.add_argument("arguments", nargs=argparse.REMAINDER)
+
+
+# ======================================================================================== A MAIN: dashboard
+def _dashboard(args: argparse.Namespace) -> int:
+    from foundation_model.services.monitor import storage_report
+
+    home = _home(args)
+    store = _remote_store(args)
+    lines: list[str] = []
+    footer = {"MODEL": "-", "RUNTIME": "-", "SPEED": "-", "TOKENS": "-", "CONTEXT": "-", "SERVER": "-"}
+    server_name = args.server or store.selected_name()
+    if server_name:
+        try:
+            client = store.client(server_name)
+            status = client.status()
+            metrics = as_dict(client.metrics().get("server"))
+            model = as_dict(status.get("model"))
+            external = as_dict(status.get("external_routing"))
+            lines += [f"SERVER    {client.config.name} · {client.config.url} · up {status.get('uptime_seconds')} s",
+                      f"VPS       answers are written there ({status.get('location')})",
+                      f"MODEL     {model.get('model', 'none loaded yet')} · profile {status.get('selected_profile')}",
+                      f"RUNTIME   Asble engine (PyTorch, CPU) · {model.get('precision', '-')}",
+                      f"PROVIDER  external routing {'on' if external.get('enabled') else 'off'}"
+                      + (" · kill switch" if external.get("kill_switch") else "")]
+            footer.update(MODEL=str(model.get("model", "-")), RUNTIME="Asble · VPS", SERVER=f"{client.config.name} ✓",
+                          SPEED=f"{metrics.get('writing_tokens_per_second') or '-'} tok/s",
+                          TOKENS=str(as_dict(status.get("counters")).get("completion_tokens", "-")),
+                          CONTEXT=str(model.get("context", "-")))
+        except PlatformError as exc:
+            lines.append(f"SERVER    {server_name}: {exc}")
+            footer["SERVER"] = f"{server_name} ✗"
+    else:
+        lines.append("SERVER    none added (asble remote add NAME URL); showing this computer")
+    report = storage_report(home.root)
+    installed = [m.name for m in home.store.installed()]
+    lines += [f"LOCAL     models here: {', '.join(installed) or 'none'}",
+              f"STORAGE   {_size(report['asble_bytes'])} in {report['home']} · {_size(report['disk']['free_bytes'])} free"]
+    if args.json:
+        _json({"lines": lines, "footer": footer})
+        return 0
+    width = max(len(line) for line in lines) + 2
+    print("┌─ ASBLE AI " + "─" * max(0, width - 10) + "┐")
+    for line in lines:
+        print(f"│ {line.ljust(width - 1)}│")
+    print("└" + "─" * (width + 1) + "┘")
+    print(" | ".join(f"{k} {v}" for k, v in footer.items()))
+    return 0
+
+
+def build_dashboard(parser: argparse.ArgumentParser, group: Group) -> None:
+    parser.set_defaults(func=_dashboard)
+    parser.add_argument("--home")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--server", help="a server added with asble remote add")
+
+
+def _model_registry(args: argparse.Namespace) -> int:
+    from foundation_model.app.system import machine
+    from foundation_model.services.registry import model_records
+
+    records = [r.to_dict() for r in model_records(_home(args).store, machine())]
+    if args.json:
+        _json(records)
+        return 0
+    for r in records:
+        print(f"{r['name']}: {r['title']} · {r['publisher']} · {r['license']} · {r['precision']} · "
+              f"{_size(r['weights_bytes'])}\n    {r['training_status']}\n    {r['weight_origin']}\n")
+    if not records:
+        print("no models installed (asble models lists the catalog)")
+    return 0
+
+
+def build_model(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "registry", "Every installed model's record: origin, licence, training, precision, size.",
+         _model_registry, json_output=True)
+    verify = _cmd(sub, group, "verify", "Re-hash installed weights (same as asble storage verify).", _storage_verify,
+                  json_output=True)
+    verify.add_argument("name", nargs="?")
+
+
+# ---------------------------------------------------------------------------------- the registry
+GROUPS: list[Group] = [
+    Group("A", "dashboard", "MAIN", IMPLEMENTED, "the main screen: server, model, runtime, provider, storage",
+          aliases=("home",), build=build_dashboard, existing=("chat", "run", "help")),
+    Group("B", "server", "SERVER", IMPLEMENTED, "run the Asble server; keys, usage, logs, systemd unit",
+          build=build_server),
+    Group("C", "vps", "VPS", IMPLEMENTED, "read-only audit of the server machine (run it there)", build=build_vps),
+    Group("D", "model", "MODELS", IMPLEMENTED, "installed model registry and verification",
+          aliases=("registry",), build=build_model, existing=("models", "pull", "rm", "info", "default", "doctor",
+                                                              "bench")),
+    Group("E", "hub", "MODEL HUB", IMPLEMENTED, "search Hugging Face: trending, popular, inspect, providers",
+          build=build_hub),
+    Group("F", "profile", "PROFILES", IMPLEMENTED, "ASBLE AI LIGHT, PRO, MAX and your own profiles",
+          aliases=("profiles",), build=build_profile),
+    Group("G", "router", "ROUTER", IMPLEMENTED, "the routing rules, external routing, budget, kill switch",
+          build=build_router),
+    Group("H", "providers", "PROVIDERS", PARTIAL, "external providers and endpoints (off by default; not tested "
+          "against live paid providers)", aliases=("provider",), build=build_providers),
+    Group("I", "train", "TRAINING", PARTIAL, "read-only status, logs, comparison; starting a run stays locked",
+          aliases=("training",), build=build_train),
+    Group("J", "datasets", "DATASETS", NOT_IMPLEMENTED, "dataset tools are in `fm data` (validate, inspect manifests)"),
+    Group("K", "checkpoints", "CHECKPOINTS", IMPLEMENTED, "training checkpoints: list and verify",
+          aliases=("checkpoint",), build=build_checkpoints),
+    Group("L", "conversations", "CONVERSATIONS", IMPLEMENTED, "saved remote conversations: list, show, export",
+          aliases=("conversation", "sessions"), build=build_conversations),
+    Group("M", "tools", "TOOLS", PARTIAL, "built-in tools you run yourself; no tool calling by models yet",
+          aliases=("tool",), build=build_tools),
+    Group("N", "memory", "MEMORY", IMPLEMENTED, "your documents, searched with BM25 and cited in answers",
+          build=build_memory),
+    Group("O", "storage", "STORAGE", IMPLEMENTED, "what is stored, the manifest, verification", build=build_storage),
+    Group("O", "backup", "BACKUPS", IMPLEMENTED, "back up and restore settings, keys, usage, memory",
+          aliases=("backups",), build=build_backup),
+    Group("P", "api", "API", IMPLEMENTED, "the server's endpoints, OpenAPI schema, examples", build=build_api),
+    Group("Q", "security", "SECURITY", IMPLEMENTED, "audit settings, keys, permissions, routing, plugins",
+          build=build_security),
+    Group("R", "monitor", "MONITORING", IMPLEMENTED, "live CPU, memory, model and speed (here or on the server)",
+          aliases=("monitoring",), build=build_monitor),
+    Group("S", "remote", "REMOTE CLIENT", IMPLEMENTED, "use your server from this computer: chat, ask, status",
+          build=build_remote),
+    Group("T", "dev", "DEVELOPER", IMPLEMENTED, "completion scripts, paths, versions", aliases=("developer",),
+          build=build_dev),
+    Group("T", "plugins", "PLUGINS", EXPERIMENTAL, "extra commands, loaded only after you trust their exact code",
+          aliases=("plugin",), build=build_plugins),
+]
+
+
+def group_names() -> dict[str, Group]:
+    names: dict[str, Group] = {}
+    for group in GROUPS:
+        if group.build is None:
+            continue
+        names[group.name] = group
+        for alias in group.aliases:
+            names[alias] = group
+    names["completion"] = next(g for g in GROUPS if g.name == "dev")
+    return names
+
+
+def _parser(group: Group) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=f"asble {group.name}", description=f"{group.letter}  {group.title}: "
+                                     f"{group.summary}  [{group.status}]")
+    group.commands.clear()
+    if group.build is not None:
+        group.build(parser, group)
+    return parser
+
+
+def group_help(name: str) -> str:
+    """The help text of one group (``asble help server``)."""
+    group = group_names()[name]
+    parser = _parser(group)
+    text = parser.format_help()
+    if group.commands:
+        text += "\nCommands:\n" + "\n".join(f"  asble {group.name} {c}" for c in group.commands if not c.startswith("-"))
+        text += f"\n\nasble {group.name} COMMAND --help shows a command's options.\n"
+    return text
+
+
+def overview(*, include_start: bool = True) -> str:
+    from foundation_model import __version__
+
+    lines = [f"asble {__version__}: open AI models on your own computer, or on your own server.", ""]
+    if include_start:
+        lines += ["Start:  asble                chat with the default model on this computer",
+                  "        asble -medium        chat with a model by name (asble models lists them)",
+                  "        asble remote chat    chat with your server (asble remote add vps URL first)", ""]
+    lines.append("Command groups (status in brackets):")
+
+    for group in GROUPS:
+        commands = list(group.existing)
+        if group.build is not None:
+            _parser(group)
+            commands += [f"{group.name} {c}" for c in group.commands] or [group.name]
+        shown = ", ".join(commands[:9]) + (" ..." if len(commands) > 9 else "")
+        lines.append(f"{group.letter}  {group.title:<14} {group.summary}")
+        lines.append(f"   {'':<14} {shown or '(no commands)'}   [{group.status}]")
+    lines += ["", "asble help GROUP (or asble GROUP --help) shows a group's commands; read commands take --json.",
+              "asble completion bash|zsh|powershell prints a completion script."]
+    return "\n".join(lines)
+
+
+def suggest(word: str) -> list[str]:
+    from foundation_model.app.catalog import names_and_aliases
+    from foundation_model.app.cli import COMMANDS
+
+    candidates = list(COMMANDS) + list(group_names()) + [f"-{n}" for n in names_and_aliases()]
+    return difflib.get_close_matches(word, candidates, n=3, cutoff=0.6)
+
+
+def dispatch(argv: Sequence[str]) -> int:
+    """Run ``asble GROUP ...``; ``argv[0]`` is a group name or alias."""
+    names = group_names()
+    first = argv[0]
+    group = names[first]
+    rest = list(argv[1:])
+    if first == "completion":
+        rest = ["completion", *rest]
+    parser = _parser(group)
+    if rest and not rest[0].startswith("-") and group.commands and rest[0] not in group.commands:
+        close = difflib.get_close_matches(rest[0], group.commands, n=2, cutoff=0.5)
+        hint = f"; did you mean {' or '.join(close)}?" if close else ""
+        print(f"asble {group.name}: no command {rest[0]!r}{hint}  (asble {group.name} --help)", file=sys.stderr)
+        return 2
+    args = parser.parse_args(rest)
+    try:
+        return int(args.func(args))
+    except PlatformError as exc:
+        print(f"asble {group.name}: {exc}", file=sys.stderr)
+        return 1
+    except ModuleNotFoundError as exc:  # an optional package that this command needs
+        extra = OPTIONAL_PACKAGES.get((exc.name or "").split(".")[0])
+        if extra is None:
+            raise
+        print(f"asble {group.name}: this command needs the Python package {exc.name}, which is not installed.  "
+              f"Install it with:  pip install \"foundation-model[{extra}]\"  (the installers include it)",
+              file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        return 130
+    except BrokenPipeError:  # the reader (head, less) stopped reading: not an error of this command
+        with contextlib.suppress(OSError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
+
+
+# Optional packages, and the extra of this package that brings each one (pyproject.toml).
+OPTIONAL_PACKAGES = {"httpx": "cli", "fastapi": "serve", "uvicorn": "serve", "pydantic": "serve", "starlette": "serve",
+                     "rich": "cli", "prompt_toolkit": "cli", "tokenizers": "tokenizers", "torch": "torch"}
+
+
+def completion_script(shell: str) -> str:
+    from foundation_model.app.cli import COMMANDS
+
+    table: dict[str, list[str]] = {}
+    for group in GROUPS:
+        if group.build is None:
+            continue
+        parser = _parser(group)
+        words = list(group.commands) or sorted({option for action in parser._actions
+                                                for option in action.option_strings if option.startswith("--")}
+                                               - {"--help"})
+        for name in (group.name, *group.aliases):
+            table[name] = words
+
+    top = sorted(set(COMMANDS) | set(table) | {"completion"})
+    table["completion"] = ["bash", "zsh", "powershell"]
+    if shell in ("bash", "zsh"):
+        cases = "\n".join(f"    {name}) words=\"{' '.join(cmds)}\" ;;" for name, cmds in sorted(table.items()))
+        script = f"""# asble completion ({shell}). Add to your shell profile:  eval "$(asble completion {shell})"
+_asble_complete() {{
+  local cur="${{COMP_WORDS[COMP_CWORD]}}" words=""
+  if [ "$COMP_CWORD" -eq 1 ]; then
+    words="{' '.join(top)}"
+  else
+    case "${{COMP_WORDS[1]}}" in
+{cases}
+    esac
+  fi
+  COMPREPLY=( $(compgen -W "$words" -- "$cur") )
+}}
+"""
+        if shell == "zsh":
+            script += "autoload -U +X bashcompinit && bashcompinit\n"
+        return script + "complete -F _asble_complete asble\n"
+    entries = "\n".join(f"    '{name}' = @({', '.join(repr(c) for c in cmds)})" for name, cmds in sorted(table.items()))
+    return f"""# asble completion (PowerShell). Add to $PROFILE:  asble completion powershell | Out-String | Invoke-Expression
+$asbleCommands = @{{
+{entries}
+}}
+$asbleTop = @({', '.join(repr(c) for c in top)})
+Register-ArgumentCompleter -Native -CommandName asble -ScriptBlock {{
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $words = $commandAst.CommandElements | ForEach-Object {{ $_.ToString() }}
+    if ($words.Count -le 1 -or ($words.Count -eq 2 -and $wordToComplete)) {{ $candidates = $asbleTop }}
+    elseif ($asbleCommands.ContainsKey($words[1])) {{ $candidates = $asbleCommands[$words[1]] }}
+    else {{ $candidates = @() }}
+    $candidates | Where-Object {{ $_ -like "$wordToComplete*" }} | ForEach-Object {{
+        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+    }}
+}}
+"""
+

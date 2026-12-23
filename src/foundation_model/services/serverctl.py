@@ -1,0 +1,176 @@
+"""Starting the Asble server, checking it, and the systemd unit that keeps it running.
+
+``asble server start`` runs the server in the foreground (systemd runs exactly that).  It binds to
+127.0.0.1 unless the owner deliberately allows more, refuses to start without at least one API key
+(so it is never reachable without one), and loads the selected profile's model in the background
+so ``/health`` answers at once.  Nothing here edits a firewall, a reverse proxy or another service.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import socket
+import sys
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from foundation_model.services.paths import Home, PlatformError
+
+__all__ = ["SERVICE_NAME", "health", "port_free", "preload_selected", "run_server", "systemd_unit",
+           "uvicorn_config"]
+
+SERVICE_NAME = "asble-server"
+
+
+def port_free(host: str, port: int) -> bool:
+    """True when nothing listens on ``host:port`` (checked by binding, then letting go)."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
+def health(url: str, *, timeout: float = 5.0) -> dict[str, Any]:
+    """``GET url/health``; raises PlatformError with the reason when the server does not answer."""
+    target = url.rstrip("/") + "/health"
+    request = urllib.request.Request(target, headers={"user-agent": "asble/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read(65536).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise PlatformError(f"{target} answered HTTP {exc.code}") from exc
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise PlatformError(f"no answer from {target}: {reason}") from exc
+    if not isinstance(data, dict) or data.get("service") != "asble-server":
+        raise PlatformError(f"{target} answered, but it is not an Asble server")
+    return data
+
+
+def preload_selected(ctx: Any) -> None:
+    """Load the selected profile's model, so the first question does not wait for it."""
+    try:
+        decision = ctx.router.decide(None, [], max_tokens=1)
+        if not decision.ok or decision.location != "server":
+            ctx.audit.event("preload_skipped", reason=decision.error or "the selected profile has no model here")
+            return
+        context = ctx.router.profiles.get(decision.profile).context
+        ctx.manager.preload(decision.installed, adapter=decision.adapter, context=context)
+    except Exception as exc:  # noqa: BLE001 - the server keeps running; the first request reports the problem
+        ctx.audit.event("preload_failed", error=str(exc)[:300])
+
+
+def uvicorn_config(app: Any, host: str, port: int, *, log_level: str = "warning") -> Any:
+    """How the server is run: no proxy headers trusted by uvicorn (the API decides, from its own
+    settings), no ``Server`` banner, no access log (requests are counted in the usage ledger)."""
+    import uvicorn
+
+    return uvicorn.Config(app, host=host, port=port, log_level=log_level, proxy_headers=False, server_header=False,
+                          date_header=True, access_log=False, timeout_keep_alive=10, timeout_graceful_shutdown=30)
+
+
+def run_server(home: Home, *, overrides: dict[str, Any] | None = None, log_level: str = "warning") -> int:
+    """Run the server until it is stopped.  Returns the process exit status."""
+    import uvicorn
+
+    from foundation_model.services.api import ServerContext, create_server_app, load_settings
+
+    settings = load_settings(home, **(overrides or {}))
+    ctx = ServerContext(home, settings)
+    if not ctx.keys.active():
+        raise PlatformError("no API key exists yet, so nobody could use the server: create one first with\n"
+                            "  asble server keys create NAME --scope admin")
+    if not port_free(settings.host, settings.port):
+        raise PlatformError(f"{settings.host}:{settings.port} is already in use; stop what uses it or choose "
+                            "another port (asble server config --set port=8010)")
+    app = create_server_app(ctx)
+    ctx.audit.event("server_started", host=settings.host, port=settings.port, pid=os.getpid())
+    if settings.preload:
+        threading.Thread(target=preload_selected, args=(ctx,), name="asble-preload", daemon=True).start()
+    print(f"Asble server on http://{settings.host}:{settings.port} (API keys required; /health is open)",
+          file=sys.stderr, flush=True)
+    server = uvicorn.Server(uvicorn_config(app, settings.host, settings.port, log_level=log_level))
+    try:
+        server.run()
+    finally:
+        ctx.audit.event("server_stopped", pid=os.getpid())
+        with contextlib.suppress(Exception):
+            ctx.manager.unload()
+    return 0
+
+
+def systemd_unit(*, launcher: str, home: Path, user: str = "asble", memory_max: str = "6G",
+                 read_write: list[str] | None = None) -> str:
+    """The unit file text.  ``memory_max`` caps the server so the rest of the machine keeps working.
+
+    Every value is checked before it goes into the file: a stray space or line break would let a
+    value add settings of its own to the unit."""
+    if not re.fullmatch(r"[1-9][0-9]*[KMGT]?|[1-9][0-9]?%", memory_max):
+        raise PlatformError(f"memory limit {memory_max!r}: use a size such as 6G or 5500M, or a percentage such as 75%")
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user):
+        raise PlatformError(f"{user!r} is not a system user name")
+    for label, path in [("launcher", launcher), ("home", str(home)), *(("writable path", p) for p in read_write or [])]:
+        if not path.startswith("/") or not re.fullmatch(r"[A-Za-z0-9._/+-]+", path):
+            raise PlatformError(f"{label} {path!r} must be an absolute path without spaces or special characters")
+    writable = " ".join(sorted({str(home), *(read_write or [])}))
+    return f"""[Unit]
+Description=Asble AI server (OpenAI-compatible API on 127.0.0.1)
+Documentation=https://github.com/sulbhaajitkamble-coder/Asble-AI/blob/main/docs/VPS_DEPLOYMENT.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={user}
+Group={user}
+Environment=ASBLE_HOME={home}
+Environment=ASBLE_SHARED_HOME={home}
+Environment=PYTHONUNBUFFERED=1
+ExecStart={launcher} server start
+Restart=always
+RestartSec=5
+TimeoutStopSec=40
+# Resource limits: the model server must never starve the rest of this machine.
+MemoryMax={memory_max}
+MemorySwapMax=0
+OOMScoreAdjust=500
+Nice=5
+CPUWeight=80
+TasksMax=256
+LimitNOFILE=4096
+# Hardening: the server reads its models and writes only its own state.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths={writable}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+"""

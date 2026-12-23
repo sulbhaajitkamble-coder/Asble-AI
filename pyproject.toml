@@ -24,8 +24,9 @@ tokenizers = ["tokenizers>=0.20,<1.0"]
 serve = ["fastapi>=0.110", "uvicorn>=0.29", "pydantic>=2.5", "httpx>=0.27"]
 parquet = ["pyarrow>=15"]
 safetensors = ["safetensors>=0.4"]
-# The `asble` terminal interface (colours, formatted answers, input line); plain text works without it.
-cli = ["rich>=13.7", "prompt_toolkit>=3.0.43"]
+# The `asble` terminal interface (colours, formatted answers, input line; plain text works without
+# them) and its HTTPS client for `asble remote` and `asble hub`.
+cli = ["rich>=13.7", "prompt_toolkit>=3.0.43", "httpx>=0.27"]
 dev = ["pytest>=8", "mypy>=1.10"]
 all = ["foundation-model[torch,tokenizers,serve,cli,dev]"]
 

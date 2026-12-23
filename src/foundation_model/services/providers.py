@@ -1,0 +1,274 @@
+"""External providers: Hugging Face Inference Providers and dedicated OpenAI-compatible endpoints.
+
+Nothing here is used unless the owner turns external routing on (see :mod:`.router`).  A
+provider is configuration in ``providers.json`` (no secrets) plus a token, from an environment
+variable or a 0600 file in ``credentials/``.  Tokens are sent only to the provider's own host,
+over HTTPS, and are never printed or logged.
+
+* ``hf``: Hugging Face's router (``https://router.huggingface.co/v1``), OpenAI-compatible chat
+  completions.  Models are ``ORG/MODEL`` or ``ORG/MODEL:PROVIDER``.  A model being *listed* for a
+  provider says nothing about price or availability: requests are billed to the token's account.
+* any ``openai-compatible`` endpoint: a Hugging Face Inference Endpoint, a vLLM or llama.cpp
+  server, another Asble server, or a hosted API.
+
+Prices are what the owner enters (US dollars per million tokens).  Unknown prices count as
+billable with an unknown cost, and the router refuses such requests unless the owner allows it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.parse
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, field, fields
+from typing import Any
+
+from foundation_model.services.paths import Home, PlatformError, read_json, read_secret, write_json, write_secret
+
+__all__ = [
+    "HF_ROUTER",
+    "OpenAICompatibleClient",
+    "ProviderConfig",
+    "ProviderError",
+    "ProviderStore",
+    "check_base_url",
+    "estimate_cost",
+]
+
+HF_ROUTER = "https://router.huggingface.co/v1"
+_NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+
+
+class ProviderError(PlatformError):
+    def __init__(self, message: str, status: int = 502) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def check_base_url(url: str) -> str:
+    """An https:// base URL (http:// only for this machine itself), without a trailing slash."""
+    value = url.strip().rstrip("/")
+    parsed = urllib.parse.urlparse(value)
+    loopback = parsed.hostname in ("localhost", "127.0.0.1", "::1")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise PlatformError(f"{url!r} is not a usable base URL (no user names or passwords in URLs)")
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and loopback):
+        raise PlatformError(f"{url!r}: external providers must use https:// (http:// is allowed only for localhost)")
+    return value
+
+
+@dataclass
+class ProviderConfig:
+    name: str
+    kind: str = "openai-compatible"  # or "hf"
+    base_url: str = ""
+    token_env: str | None = None
+    default_model: str | None = None
+    price_in_per_mtok: float | None = None
+    price_out_per_mtok: float | None = None
+    billable: bool = True
+    timeout_seconds: float = 120.0
+    enabled: bool = True
+    headers: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def host(self) -> str:
+        return urllib.parse.urlparse(self.base_url).hostname or ""
+
+    def public(self, token_present: bool) -> dict[str, Any]:
+        data = asdict(self)
+        data["headers"] = sorted(self.headers)  # header names only: values may be secrets
+        data["token"] = "set" if token_present else "not set"
+        return data
+
+
+def builtin_hf() -> ProviderConfig:
+    return ProviderConfig(name="hf", kind="hf", base_url=HF_ROUTER, token_env="HF_TOKEN", billable=True)
+
+
+_FIELDS = {f.name for f in fields(ProviderConfig)}
+
+
+class ProviderStore:
+    def __init__(self, home: Home) -> None:
+        self.home = home
+
+    def _data(self) -> dict[str, Any]:
+        data = read_json(self.home.providers_path, {})
+        if not isinstance(data, dict):
+            raise PlatformError(f"{self.home.providers_path} is not a provider file")
+        return data
+
+    def all(self) -> dict[str, ProviderConfig]:
+        stored = self._data().get("providers") or {}
+        out = {"hf": builtin_hf()}
+        for name, values in stored.items():
+            if not isinstance(values, dict):
+                continue
+            base = out.get(name)
+            known = {k: v for k, v in values.items() if k in _FIELDS and k != "name"}
+            if base is not None:
+                for key, value in known.items():
+                    setattr(base, key, value)
+            else:
+                out[name] = ProviderConfig(name=name, **known)
+        return out
+
+    def get(self, name: str) -> ProviderConfig:
+        providers = self.all()
+        if name not in providers:
+            raise PlatformError(f"no provider {name!r}; providers: {', '.join(providers)}")
+        return providers[name]
+
+    def save(self, config: ProviderConfig) -> ProviderConfig:
+        if not _NAME.match(config.name):
+            raise PlatformError("a provider name is lower-case letters, digits and '-', starting with a letter")
+        if config.kind not in ("hf", "openai-compatible"):
+            raise PlatformError("kind is hf or openai-compatible")
+        config.base_url = check_base_url(config.base_url or (HF_ROUTER if config.kind == "hf" else ""))
+        for header in config.headers:
+            if header.lower() in ("authorization", "host", "content-length"):
+                raise PlatformError(f"header {header!r} is set by Asble itself")
+        data = self._data()
+        values = {k: v for k, v in asdict(config).items() if k != "name"}
+        data.setdefault("providers", {})[config.name] = values
+        write_json(self.home.providers_path, data)
+        return config
+
+    def remove(self, name: str) -> None:
+        data = self._data()
+        if name not in (data.get("providers") or {}):
+            raise PlatformError(f"no provider {name!r} was added (hf is built in; its settings can be changed)")
+        del data["providers"][name]
+        write_json(self.home.providers_path, data)
+
+    # -- tokens
+    def token_path(self, name: str) -> Any:
+        return self.home.credential_path(f"provider-{name}")
+
+    def set_token(self, name: str, token: str) -> None:
+        self.get(name)
+        if not token.strip() or any(c.isspace() for c in token.strip()):
+            raise PlatformError("a token is one word without spaces")
+        write_secret(self.token_path(name), token)
+
+    def clear_token(self, name: str) -> bool:
+        path = self.token_path(name)
+        if path.exists():
+            path.unlink()
+            return True
+        return False
+
+    def token(self, config: ProviderConfig) -> str | None:
+        """The token: the environment variable first, else the credentials file; None if neither."""
+        if config.token_env and os.environ.get(config.token_env, "").strip():
+            return os.environ[config.token_env].strip()
+        path = self.token_path(config.name)
+        if path.exists():
+            return read_secret(path)
+        return None
+
+
+def estimate_cost(config: ProviderConfig, prompt_tokens: int, completion_tokens: int) -> float | None:
+    """US dollars, or None when the provider's prices are not known."""
+    if not config.billable:
+        return 0.0
+    if config.price_in_per_mtok is None or config.price_out_per_mtok is None:
+        return None
+    return (prompt_tokens * config.price_in_per_mtok + completion_tokens * config.price_out_per_mtok) / 1e6
+
+
+class OpenAICompatibleClient:
+    """Chat completions against one provider.  ``transport`` lets tests supply an httpx transport."""
+
+    def __init__(self, config: ProviderConfig, token: str | None, *, transport: Any = None) -> None:
+        self.config = config
+        self.token = token
+        self.transport = transport
+
+    def _client(self) -> Any:
+        import httpx
+
+        headers = {"content-type": "application/json", "user-agent": "asble/1.0", **self.config.headers}
+        if self.token:
+            headers["authorization"] = f"Bearer {self.token}"
+        timeout = httpx.Timeout(self.config.timeout_seconds, connect=15.0)
+        return httpx.Client(base_url=self.config.base_url, headers=headers, timeout=timeout,
+                            transport=self.transport, follow_redirects=False)
+
+    @staticmethod
+    def _error(response: Any) -> ProviderError:
+        try:
+            body = response.json()
+            message = body.get("error", {}).get("message") if isinstance(body.get("error"), dict) else body.get("error")
+        except (ValueError, AttributeError):
+            message = None
+        message = str(message or response.text[:300] or response.reason_phrase)
+        status = response.status_code
+        hint = {401: "the token was refused", 403: "the token may not use this model or provider",
+                402: "the account has no credit left", 404: "the model is not available from this provider",
+                429: "the provider is rate-limiting this account"}.get(status, "the provider returned an error")
+        return ProviderError(f"{hint} (HTTP {status}): {message}", 502 if status >= 500 or status in (401, 403) else status)
+
+    def chat(self, payload: dict[str, Any]) -> dict[str, Any]:
+        import httpx
+
+        body = {**payload, "stream": False}
+        try:
+            with self._client() as client:
+                response = client.post("/chat/completions", json=body)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"could not reach {self.config.host}: {exc.__class__.__name__}") from exc
+        if response.status_code != 200:
+            raise self._error(response)
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderError(f"{self.config.host} returned something that is not JSON") from exc
+        if not isinstance(data, dict) or not data.get("choices"):
+            raise ProviderError(f"{self.config.host} returned no choices")
+        return data
+
+    def stream_chat(self, payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        """The provider's stream chunks, parsed; stops at ``[DONE]``."""
+        import httpx
+
+        body = {**payload, "stream": True, "stream_options": {"include_usage": True}}
+        try:
+            with self._client() as client, client.stream("POST", "/chat/completions", json=body) as response:
+                if response.status_code != 200:
+                    response.read()
+                    raise self._error(response)
+                for line in response.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        return
+                    try:
+                        chunk = json.loads(data)
+                    except ValueError:
+                        continue
+                    if isinstance(chunk, dict):
+                        if "error" in chunk:
+                            raise ProviderError(f"{self.config.host}: {chunk['error']}")
+                        yield chunk
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"connection to {self.config.host} failed: {exc.__class__.__name__}") from exc
+
+    def models(self) -> list[dict[str, Any]]:
+        """The provider's model list (``GET /models``), when it has one."""
+        import httpx
+
+        try:
+            with self._client() as client:
+                response = client.get("/models")
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"could not reach {self.config.host}: {exc.__class__.__name__}") from exc
+        if response.status_code != 200:
+            raise self._error(response)
+        data = response.json()
+        items = data.get("data") if isinstance(data, dict) else None
+        return [item for item in items or [] if isinstance(item, dict)]

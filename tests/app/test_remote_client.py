@@ -1,0 +1,161 @@
+"""The remote client (``asble remote ...``) against a real Asble server on a loopback socket.
+
+The server answers with the suite's tiny random-weight models through the real engine; these
+tests check the connection, the key handling and the REMOTE labelling, never answer quality."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import socket
+import stat
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from foundation_model.app.groups import dispatch
+from foundation_model.services.api import PlatformSettings, ServerContext, create_server_app
+from foundation_model.services.keys import KeyStore
+from foundation_model.services.paths import Home, PlatformError
+from foundation_model.services.remote import RemoteError, RemoteStore, check_remote_url, route_label
+from foundation_model.services.sessions import ConversationStore
+
+HELLO = [{"role": "user", "content": "Say hello."}]
+
+
+@contextlib.contextmanager
+def running_server(home: Home) -> Iterator[str]:
+    import uvicorn
+
+    from foundation_model.services.serverctl import uvicorn_config
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    ctx = ServerContext(home, PlatformSettings(port=port, preload=False, location_label="vps"))
+    server = uvicorn.Server(uvicorn_config(create_server_app(ctx), "127.0.0.1", port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(200):
+        if server.started:
+            break
+        time.sleep(0.05)
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=15)
+
+
+@pytest.fixture()
+def server_home(tiny_store: Any) -> Home:
+    return Home(tiny_store.home, store=tiny_store)
+
+
+@pytest.fixture()
+def laptop(tmp_path: Path) -> Home:
+    return Home(tmp_path / "laptop")
+
+
+@pytest.fixture()
+def token(server_home: Home) -> str:
+    return KeyStore(server_home.keys_path).create("laptop", ["chat"])[1]
+
+
+def test_connect_check_chat_and_stream(server_home: Home, laptop: Home, token: str) -> None:
+    with running_server(server_home) as url:
+        store = RemoteStore(laptop)
+        store.add("vps", url, key=token)
+        key_file = store.key_path("vps")
+        assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+        assert token not in laptop.remotes_path.read_text()  # the URL file never holds the key
+        client = store.client()
+        assert client.health()["service"] == "asble-server"
+        status = client.status()
+        assert status["location"] == "vps" and status["key"]["name"] == "laptop"
+        assert {"asble-light", "asble-pro", "asble-max", "qwen2.5-1.5b"} <= {m["id"] for m in client.models()}
+
+        answer = client.chat(HELLO, model="qwen2.5-1.5b", max_tokens=4, temperature=0)
+        route = answer["asble"]["route"]
+        assert route["location"] == "vps" and route["model"] == "qwen2.5-1.5b"
+        assert answer["asble"]["model"]["training_status"]  # the server says who trained the weights
+
+        events = list(client.stream_chat(HELLO, model="qwen2.5-1.5b", max_tokens=4, temperature=0))
+        assert events[0].kind == "route" and events[-1].kind == "done"
+        assert events[-1].data["usage"]["prompt_tokens"] > 0  # the client asks for usage in the stream
+        assert route_label(events[0].data, "vps").startswith("REMOTE vps · vps · qwen2.5-1.5b")
+
+
+def test_cli_ask_labels_the_answer_as_remote(server_home: Home, laptop: Home, token: str,
+                                             capsys: pytest.CaptureFixture[str],
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with running_server(server_home) as url:
+        RemoteStore(laptop).add("vps", url, key=token)
+        code = dispatch(["remote", "ask", "Say", "hello.", "--model", "qwen2.5-1.5b", "--max-tokens", "4",
+                         "--home", str(laptop.root)])
+    out, err = capsys.readouterr()
+    assert code == 0
+    assert "REMOTE vps · vps · qwen2.5-1.5b" in err
+    assert "MODEL qwen2.5-1.5b" in err and "SERVER vps (remote)" in err
+    assert token not in out + err
+
+
+def test_cli_chat_saves_the_conversation_with_its_route(server_home: Home, laptop: Home, token: str,
+                                                        capsys: pytest.CaptureFixture[str],
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = iter(["Say hello.", "/exit"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(lines))
+    with running_server(server_home) as url:
+        RemoteStore(laptop).add("vps", url, key=token)
+        code = dispatch(["remote", "chat", "--model", "qwen2.5-1.5b", "--max-tokens", "4", "--home", str(laptop.root)])
+    out = capsys.readouterr().out
+    assert code == 0 and "saved as" in out
+    conversations = ConversationStore(laptop)
+    [saved] = conversations.list()
+    conversation = conversations.get(saved["id"])
+    assert [m["role"] for m in conversation.messages] == ["user", "assistant"]
+    assert conversation.routes[0]["location"] == "vps"
+    assert "## qwen2.5-1.5b (vps)" in conversation.markdown()
+
+
+def test_wrong_key_and_a_stopped_server(server_home: Home, laptop: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("foundation_model.services.remote.time.sleep", lambda seconds: None)
+    store = RemoteStore(laptop)
+    with running_server(server_home) as url:
+        store.add("vps", url, key="asb_not-a-real-key")
+        client = store.client()
+        assert client.health()["status"] == "ok"  # /health needs no key
+        with pytest.raises(RemoteError, match="refused the API key") as refused:
+            client.status()
+        assert refused.value.status == 401
+    with pytest.raises(RemoteError, match="cannot connect"):
+        client.health()
+
+
+def test_server_urls_must_protect_the_key() -> None:
+    assert check_remote_url("http://127.0.0.1:8000/") == "http://127.0.0.1:8000"
+    assert check_remote_url("https://asble.example.org") == "https://asble.example.org"
+    for bad in ("http://203.0.113.5:8000", "https://user:secret@asble.example.org", "https://asble.example.org/v1",
+                "ftp://asble.example.org"):
+        with pytest.raises(PlatformError):
+            check_remote_url(bad)
+
+
+def test_a_key_from_the_environment_is_not_stored(laptop: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = RemoteStore(laptop)
+    config = store.add("vps", "https://asble.example.org", key_env="ASBLE_VPS_KEY")
+    assert not store.key_path("vps").exists()
+    with pytest.raises(PlatformError, match="no API key"):
+        store.client()
+    monkeypatch.setenv("ASBLE_VPS_KEY", "asb_from-the-environment")
+    assert store.key(config) == "asb_from-the-environment"
+    store.add("office", "https://office.example.org", key="asb_office")
+    store.use("office")
+    assert store.selected_name() == "office"
+    store.remove("office")
+    assert not store.key_path("office").exists() and store.selected_name() == "vps"
