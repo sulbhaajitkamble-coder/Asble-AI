@@ -300,3 +300,18 @@ def test_speeds_and_the_time_limit_note_read_well() -> None:
 
     assert [speed(x) for x in (0.0, 0.043, 0.85, 1.0, 12.34)] == ["0.0", "0.043", "0.85", "1.0", "12.3"]
     assert ChatOptions().max_seconds == 1800.0  # long enough for a reasoning answer on a slow CPU
+
+    from types import SimpleNamespace
+
+    from foundation_model.app.chat import footer_text
+    from foundation_model.app.session import Turn, TurnStats
+
+    def note(reason: str) -> str:
+        turn = Turn(user="hi", kept=True, stats=TurnStats(completion_tokens=8, writing_seconds=2.0, finish_reason=reason))
+        session = SimpleNamespace(config=SimpleNamespace(max_new_tokens=8, max_time_seconds=1800.0), context=8192)
+        return footer_text(turn, session)  # type: ignore[arg-type]
+
+    assert "(stopped at the 8-token limit; /max 16 allows longer answers)" in note("length")
+    assert "(stopped at the 30-minute limit for one answer; asble --max-seconds 3600 allows longer)" in note("time_limit")
+    assert "(the conversation filled the context; /new starts a fresh one)" in note("context_length")
+    assert not any("((" in note(r) or "))" in note(r) for r in ("length", "time_limit", "context_length"))

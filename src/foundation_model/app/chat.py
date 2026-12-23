@@ -203,14 +203,14 @@ def footer_text(turn: Turn, session: ChatSession) -> str:
     line = "  " + " · ".join(parts)
     notes = []
     if stats.finish_reason == "length":
-        notes.append(f"stopped at the {session.config.max_new_tokens:,}-token limit (/max {2 * session.config.max_new_tokens}"
-                     " allows longer answers)")
+        notes.append(f"stopped at the {session.config.max_new_tokens:,}-token limit; /max {2 * session.config.max_new_tokens}"
+                     " allows longer answers")
     elif stats.finish_reason == "time_limit":
         limit = session.config.max_time_seconds or 0
-        notes.append(f"stopped at the {limit / 60:.0f}-minute limit for one answer (asble --max-seconds "
-                     f"{int(2 * limit)} allows longer)")
+        notes.append(f"stopped at the {limit / 60:.0f}-minute limit for one answer; asble --max-seconds "
+                     f"{int(2 * limit)} allows longer")
     elif stats.finish_reason == "context_length":
-        notes.append("the conversation filled the context (/new starts a fresh one)")
+        notes.append("the conversation filled the context; /new starts a fresh one")
     if stats.dropped_messages:
         notes.append(f"{stats.dropped_messages} older messages were left out to fit the {session.context:,}-token context")
     if not turn.kept:
