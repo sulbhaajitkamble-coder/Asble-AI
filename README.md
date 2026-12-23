@@ -131,8 +131,9 @@ it read and wrote and how fast; the bar at the bottom shows the model and how mu
 conversation's context is in use.
 
 Models and settings are kept in `/opt/asble` when Asble was installed with the one-command
-installer and you are root, and otherwise in `~/.local/share/asble` (`ASBLE_HOME` chooses
-another folder); on a server, every user can chat with the models in `/opt/asble`. Models are
+installer and you are root, in `%LOCALAPPDATA%\Asble` on Windows, and otherwise in
+`~/.local/share/asble` (`ASBLE_HOME` chooses another folder); on a server, every user can chat
+with the models in `/opt/asble`. Models are
 downloaded from huggingface.co; to use a mirror, set `HF_ENDPOINT` to its https address. Every
 file is checked against the SHA-256 pinned in Asble's catalog, whichever server sends it.
 
