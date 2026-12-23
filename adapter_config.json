@@ -1,0 +1,144 @@
+{
+  "base": {
+    "license": "Apache-2.0",
+    "model_config_name": "qwen2.5-1.5b-instruct",
+    "model_config_sha256": "bfe220e368315dde4cb1f4573f7b41c043fe4bd28eed9110d70579708223e445",
+    "path": "artifacts/models/qwen2.5-1.5b-instruct",
+    "source_repo": "Qwen/Qwen2.5-1.5B-Instruct",
+    "source_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "tokenizer_fingerprint": "1556b2128cc178dd163c92475c3d1c64156346a069779daffac77fb66f2e1cf3",
+    "trained_by": "the Qwen team (Alibaba Cloud)",
+    "weights_sha256": "2f632b7c4e04e072ec67c914080bf9dc3232147368465cd3e0406b9f012faa14"
+  },
+  "created_at": "2026-12-23T13:05:47+00:00",
+  "dtype": "float32",
+  "format": "foundation_model.lora",
+  "format_version": 1,
+  "lora": {
+    "activation_checkpointing": false,
+    "alpha": 32.0,
+    "dropout": 0.0,
+    "rank": 16,
+    "scaling": 2.0,
+    "target_modules": [
+      "qkv_proj",
+      "o_proj",
+      "gate_up_proj",
+      "down_proj"
+    ]
+  },
+  "name": "run-002-asble-lora-step_000000260",
+  "num_layers_adapted": 112,
+  "num_parameters": 16400384,
+  "trained": true,
+  "training": {
+    "config": {
+      "checkpoint": {
+        "every_steps": 50,
+        "keep_last": 3,
+        "save_optimizer": true,
+        "save_original": true,
+        "track_best": true
+      },
+      "data": {
+        "format": "conversations",
+        "max_documents": null,
+        "mixture": [],
+        "pad_to_multiple_of": 32,
+        "shuffle_buffer": 20000,
+        "text_field": "text",
+        "train_manifest": "artifacts/datasets/asble-run2-chat-v1-seed2026/train.manifest.yaml",
+        "validation_manifest": "artifacts/datasets/asble-run2-chat-v1-seed2026/validation.manifest.yaml"
+      },
+      "description": "LoRA fine-tuning (rank 16) of the imported Qwen2.5-1.5B-Instruct for the Asble chat on locally generated data: worked solutions and direct answers for the synthetic tasks, identity conversations and reviewed replay of the base model's own replies (CPU, about 4.5 hours, 2.1 million tokens).",
+      "distributed": {
+        "backend": "nccl",
+        "strategy": "none",
+        "world_size": 1
+      },
+      "dpo_beta": 0.1,
+      "eval_every_steps": 65,
+      "eval_max_batches": 143,
+      "grad_clip": 1.0,
+      "gradient_accumulation_steps": 16,
+      "hardware_budget": {
+        "accelerator_model": "",
+        "device_type": "cpu",
+        "local_hardware": true,
+        "max_cost_usd": 0.0,
+        "max_device_hours": 5.5,
+        "max_devices": 1,
+        "max_memory_gib": 13.0,
+        "max_nodes": 1,
+        "max_threads": 4,
+        "max_wall_clock_hours": 5.5
+      },
+      "log_every_steps": 1,
+      "lora": {
+        "activation_checkpointing": false,
+        "alpha": 32.0,
+        "dropout": 0.0,
+        "rank": 16,
+        "target_modules": [
+          "qkv_proj",
+          "o_proj",
+          "gate_up_proj",
+          "down_proj"
+        ]
+      },
+      "max_nonfinite_steps": 3,
+      "max_steps": 715,
+      "micro_batch_size": 1,
+      "model": "artifacts/models/qwen2.5-1.5b-instruct/config.yaml",
+      "monitor": {
+        "grad_norm_explode": 100.0,
+        "grad_norm_vanish": 1e-07,
+        "loss_spike_factor": 3.0,
+        "loss_window": 50,
+        "stop_after_explosions": 25
+      },
+      "optimizer": {
+        "betas": [
+          0.9,
+          0.999
+        ],
+        "eps": 1e-08,
+        "fused": false,
+        "learning_rate": 0.0002,
+        "name": "adamw",
+        "weight_decay": 0.0
+      },
+      "output_dir": "artifacts/runs/run-002-asble-lora",
+      "precision": "bf16",
+      "resume_from": "artifacts/models/qwen2.5-1.5b-instruct",
+      "run_id": "run-002-asble-lora",
+      "scheduler": {
+        "decay_fraction": 0.2,
+        "min_lr_ratio": 0.1,
+        "type": "cosine",
+        "warmup_steps": 30
+      },
+      "seed": 2026,
+      "seq_len": 1024,
+      "stage": "sft",
+      "template": false,
+      "tokenizer": "artifacts/models/qwen2.5-1.5b-instruct/tokenizer",
+      "tokenizer_profile": null,
+      "z_loss_weight": 0.0
+    },
+    "config_sha256": "0267e5c2976965dd7c38da778d513b967649235252ebedf57413c2c5cb5e27ce",
+    "elapsed_seconds": 8629.927204719,
+    "eval_loss": 0.2536020530968431,
+    "last_loss": 0.11736363172531128,
+    "reason": "best_validation",
+    "run_id": "run-002-asble-lora",
+    "stage": "sft",
+    "step": 260,
+    "tokens_seen": 254588,
+    "warnings": {
+      "loss_spike": 18
+    }
+  },
+  "weights_file": "adapter.safetensors",
+  "weights_sha256": "4663d09d9794fd7a45b17f445678fba04109276d797c843fa5842aa0a95421f6"
+}
