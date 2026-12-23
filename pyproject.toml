@@ -24,12 +24,15 @@ tokenizers = ["tokenizers>=0.20,<1.0"]
 serve = ["fastapi>=0.110", "uvicorn>=0.29", "pydantic>=2.5", "httpx>=0.27"]
 parquet = ["pyarrow>=15"]
 safetensors = ["safetensors>=0.4"]
+# The `asble` terminal interface (colours, formatted answers, input line); plain text works without it.
+cli = ["rich>=13.7", "prompt_toolkit>=3.0.43"]
 dev = ["pytest>=8", "mypy>=1.10"]
-all = ["foundation-model[torch,tokenizers,serve,dev]"]
+all = ["foundation-model[torch,tokenizers,serve,cli,dev]"]
 
 [project.scripts]
 fm = "foundation_model.cli:main"
-asble = "foundation_model.chat_cli:main"
+asble = "foundation_model.app.cli:main"
+asble-classic = "foundation_model.chat_cli:main"  # the first terminal chat, kept for compatibility
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -15,6 +15,14 @@ tokenizer's plain pipeline, so a user who types ``<|im_start|>`` gets ordinary t
 
 The assistant mask marks what supervised fine-tuning trains on: the assistant's text,
 its tool calls and the closing ``<|im_end|>`` (not the role line, not the newline after).
+
+Thinking (Qwen3).  ``thinking="hybrid"`` models reason in a ``<think> ... </think>`` block
+before answering unless the prompt already closes an empty one: with thinking turned off
+the generation prompt is ``<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n``, as the
+published template writes it for ``enable_thinking=False``.  ``thinking="always"`` models
+(Qwen3 "Thinking-2507") get ``<|im_start|>assistant\\n<think>\\n``: their output starts
+inside the block.  Earlier assistant turns are rendered without their reasoning, as the
+published templates do; :func:`strip_reasoning` removes it.
 """
 
 from __future__ import annotations
@@ -32,15 +40,34 @@ from foundation_model.conversation.templates import (
 from foundation_model.core.errors import ToolCallParseError
 from foundation_model.tokenizer.interface import BaseTokenizer
 
-__all__ = ["ChatMLTemplate", "chat_template_for"]
+__all__ = ["THINKING_MODES", "ChatMLTemplate", "chat_template_for", "strip_reasoning"]
+
+
+THINKING_MODES = ("none", "hybrid", "always")
+THINK_START, THINK_END = "<think>", "</think>"
+
+
+def strip_reasoning(text: str, *, lstrip: bool = True) -> str:
+    """The answer part of an assistant message: everything after the last ``</think>``.
+
+    Qwen3's template also drops the newlines that follow ``</think>`` (``lstrip``); the
+    DeepSeek-R1 template keeps them.
+    """
+    if THINK_END in text:
+        answer = text.split(THINK_END)[-1]
+        return answer.lstrip("\n") if lstrip else answer
+    return text
 
 
 class ChatMLTemplate:
-    """Renders conversations in ChatML and parses assistant output (Qwen2 / Qwen2.5 layout)."""
+    """Renders conversations in ChatML and parses assistant output (Qwen2 / Qwen2.5 / Qwen3 layout)."""
 
     format_name = "chatml"
 
-    def __init__(self, tokenizer: BaseTokenizer, *, default_system: str | None = None) -> None:
+    def __init__(self, tokenizer: BaseTokenizer, *, default_system: str | None = None, thinking: str = "none",
+                 think: bool = True) -> None:
+        if thinking not in THINKING_MODES:
+            raise ValueError(f"thinking must be one of {THINKING_MODES}, got {thinking!r}")
         self.tok = tokenizer
         self.add_bos = False
         self.default_system = default_system
@@ -50,10 +77,49 @@ class ChatMLTemplate:
         self.tool_call_start = tokenizer.token_to_id("<tool_call>")
         self.tool_call_end = tokenizer.token_to_id("</tool_call>")
         self._newline = self._text("\n")
+        # Qwen3 writes tool results between added <tool_response> tokens; Qwen2.5 has none (plain text)
+        self.tool_response_start = tokenizer.token_to_id("<tool_response>")
+        self.tool_response_end = tokenizer.token_to_id("</tool_response>")
+        self.thinking = thinking
+        self.think = think if thinking == "hybrid" else thinking == "always"
+        self.think_start: int | None = None
+        self.think_end: int | None = None
+        if thinking != "none":
+            self.think_start, self.think_end = tokenizer.token_to_id(THINK_START), tokenizer.token_to_id(THINK_END)
+            if self.think_start is None or self.think_end is None:
+                raise ValueError("this vocabulary has no <think> / </think> tokens")
+
+    def set_thinking(self, enabled: bool) -> None:
+        """Turn reasoning on or off (``hybrid`` models only; the others ignore it)."""
+        if self.thinking == "hybrid":
+            self.think = enabled
+
+    @property
+    def generation_prefix(self) -> str:
+        """Text of the assistant turn that the generation prompt already contains."""
+        if self.thinking == "always":
+            return f"{THINK_START}\n"
+        if self.thinking == "hybrid" and not self.think:
+            return f"{THINK_START}\n\n{THINK_END}\n\n"
+        return ""
+
+    def _generation_prompt(self) -> list[int]:
+        prompt = [self.im_start, *self._text("assistant\n")]
+        if self.thinking == "always":
+            assert self.think_start is not None
+            prompt += [self.think_start, *self._newline]
+        elif self.thinking == "hybrid" and not self.think:
+            assert self.think_start is not None and self.think_end is not None
+            prompt += [self.think_start, *self._text("\n\n"), self.think_end, *self._text("\n\n")]
+        return prompt
 
     @property
     def stop_token_ids(self) -> list[int]:
-        return sorted({self.im_end, self.end_of_text})
+        stops = {self.im_end, self.end_of_text}
+        end_of_text = self.tok.token_to_id("<|endoftext|>")  # SmolLM2: eos is <|im_end|>, this ends text too
+        if end_of_text is not None and self.tok.is_special(end_of_text):
+            stops.add(end_of_text)
+        return sorted(stops)
 
     def _text(self, text: str) -> list[int]:
         return self.tok.encode(text, add_bos=False, add_eos=False, allow_special=False) if text else []
@@ -79,9 +145,16 @@ class ChatMLTemplate:
     def render_message(self, message: Message) -> tuple[list[int], list[int]]:
         role = message.role
         body = message.content
+        if role == "tool" and self.tool_response_start is not None and self.tool_response_end is not None:
+            joint = [*self._text("user\n"), self.tool_response_start, *self._text(f"\n{message.content}\n"),
+                     self.tool_response_end]
+            tokens = [self.im_start, *joint, self.im_end, *self._newline]
+            return tokens, [0] * len(tokens)
         if role == "tool":
             role, body = "user", f"<tool_response>\n{message.content}\n</tool_response>"
         is_assistant = message.role == "assistant"
+        if is_assistant and self.thinking != "none":
+            body = strip_reasoning(body)  # earlier turns are shown without their reasoning
         if message.tool_calls:
             # Tool-call markers are added tokens: insert them by ID around plain-encoded JSON.
             header = self._text(f"{role}\n")
@@ -123,7 +196,7 @@ class ChatMLTemplate:
             mask.extend(train)
             spans.append((start, len(ids)))
         if add_generation_prompt:
-            prompt = [self.im_start, *self._text("assistant\n")]
+            prompt = self._generation_prompt()
             ids.extend(prompt)
             mask.extend([0] * len(prompt))
         return RenderedConversation(ids, mask, spans)
@@ -166,8 +239,14 @@ class ChatMLTemplate:
         return ToolCall(name=data["name"], arguments=arguments)
 
 
-def chat_template_for(tokenizer: BaseTokenizer, *, default_system: str | None = None) -> ConversationTemplate:
+def chat_template_for(tokenizer: BaseTokenizer, *, default_system: str | None = None,
+                      thinking: str = "none") -> ConversationTemplate:
     """The chat template a tokenizer's vocabulary was trained with."""
-    if getattr(tokenizer, "chat_format", None) == "chatml":
-        return ChatMLTemplate(tokenizer, default_system=default_system)
+    chat_format = getattr(tokenizer, "chat_format", None)
+    if chat_format == "chatml":
+        return ChatMLTemplate(tokenizer, default_system=default_system, thinking=thinking)
+    if chat_format == "deepseek-r1":
+        from foundation_model.conversation.deepseek import DeepSeekR1Template
+
+        return DeepSeekR1Template(tokenizer, default_system=default_system)
     return ChatTemplate(tokenizer)

@@ -1,0 +1,144 @@
+"""The input line of the terminal chat (prompt_toolkit).
+
+* Enter sends; Alt+Enter, or a line that ends with a backslash, starts a new line.  Pasted text
+  stays one message, however many lines it has.
+* Up/Down walk the history and Ctrl+R searches it.  The history file (``ASBLE_HOME/history``) is
+  readable by this user only; ``--no-history`` keeps nothing.
+* Tab completes slash commands, model names and file paths.
+* Ctrl+X Ctrl+E edits the message in ``$EDITOR``.
+* The bottom line shows the model, its precision, how much of the context is used and the speed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+__all__ = ["COMMANDS", "SlashCompleter", "make_prompt"]
+
+COMMANDS: dict[str, str] = {
+    "/help": "list the commands",
+    "/model": "/model NAME  switch model",
+    "/models": "list the models",
+    "/new": "start a new conversation",
+    "/clear": "clear the screen and start a new conversation",
+    "/system": "/system TEXT  set the system prompt (/system off: none)",
+    "/temp": "/temp X  temperature: 0 always picks the most likely word",
+    "/max": "/max N  longest answer, in tokens",
+    "/think": "/think on|off|show  reasoning on or off, or show the last reasoning",
+    "/file": "/file PATH  attach a text file to your next message",
+    "/save": "/save [PATH]  save the conversation as Markdown",
+    "/code": "/code [N] PATH  save a code block of the last answer to a file",
+    "/copy": "/copy [N]  copy the last answer, or its code block N, to the clipboard",
+    "/retry": "ask the last question again",
+    "/undo": "forget the last exchange",
+    "/stats": "speed and token counts",
+    "/info": "where this model comes from",
+    "/exit": "quit (also Ctrl+D)",
+}
+
+
+def _model_names(app: Any) -> list[tuple[str, str]]:
+    from foundation_model.app.catalog import CATALOG
+
+    installed = {m.name for m in app.store.installed()}
+    names: list[tuple[str, str]] = []
+    for model in CATALOG:
+        meta = ("installed · " if model.name in installed else "") + model.title
+        names += [(alias, meta) for alias in model.aliases]
+        names.append((model.name, meta))
+    return names
+
+
+try:
+    from prompt_toolkit.completion import CompleteEvent, Completer, Completion, PathCompleter
+    from prompt_toolkit.document import Document
+except ImportError:  # pragma: no cover - the plain interface is used instead
+    Completer = object  # type: ignore[assignment,misc]
+
+
+class SlashCompleter(Completer):  # type: ignore[misc,valid-type]
+    def __init__(self, app: Any) -> None:
+        self.app = app
+        self.paths = PathCompleter(expanduser=True)
+
+    def get_completions(self, document: Document, complete_event: CompleteEvent) -> Iterable[Completion]:
+        text = document.text_before_cursor
+        if not text.startswith("/") or "\n" in text:
+            return
+        if " " not in text:
+            for command, meta in COMMANDS.items():
+                if command.startswith(text):
+                    yield Completion(command, start_position=-len(text), display_meta=meta)
+            return
+        command, _, arg = text.partition(" ")
+        if command == "/model":
+            for name, meta in _model_names(self.app):
+                if name.startswith(arg.strip().lower()):
+                    yield Completion(name, start_position=-len(arg), display_meta=meta)
+        elif command == "/think":
+            for option in ("on", "off", "show"):
+                if option.startswith(arg):
+                    yield Completion(option, start_position=-len(arg))
+        elif command in ("/file", "/save", "/code"):
+            if command == "/code":
+                head, space, rest = arg.partition(" ")
+                if head.isdigit() and space:
+                    arg = rest  # /code N PATH
+            sub = Document(arg, len(arg))
+            yield from self.paths.get_completions(sub, complete_event)
+
+
+def make_prompt(app: Any) -> Any:
+    """A prompt_toolkit session for ``app`` (a :class:`~foundation_model.app.chat.ChatApp`)."""
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+    from prompt_toolkit.filters import Condition
+    from prompt_toolkit.formatted_text import FormattedText
+    from prompt_toolkit.history import FileHistory, InMemoryHistory
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.styles import Style
+
+    from foundation_model.app.render import ACCENT
+
+    bindings = KeyBindings()
+
+    @bindings.add("escape", "enter")
+    def _newline(event: Any) -> None:
+        event.current_buffer.insert_text("\n")
+
+    @bindings.add("enter", filter=Condition(lambda: _ends_with_backslash(app)))
+    def _continue(event: Any) -> None:
+        buffer = event.current_buffer
+        buffer.delete_before_cursor(1)
+        buffer.insert_text("\n")
+
+    def toolbar() -> FormattedText:
+        return FormattedText(app.toolbar_parts())
+
+    history = InMemoryHistory() if app.no_history else FileHistory(str(app.store.ensure_private_history()))
+    style = Style.from_dict({
+        "prompt": f"bold {ACCENT}", "continuation": "#666666", "bottom-toolbar": "noreverse #8a8a8a",
+        "bottom-toolbar.accent": f"bold {ACCENT}", "placeholder": "#6b6b6b",
+        "completion-menu.completion": "bg:#1e1e2e #cdd6f4", "completion-menu.completion.current": f"bg:{ACCENT} #11111b bold",
+        "completion-menu.meta.completion": "bg:#181825 #9399b2", "completion-menu.meta.completion.current": "bg:#313244 #cdd6f4",
+        "scrollbar.background": "bg:#313244", "scrollbar.button": "bg:#7f849c", "auto-suggestion": "#5c5f77",
+    })
+    session: Any = PromptSession(
+        message=FormattedText([("class:prompt", "› ")]),
+        multiline=False, history=history, auto_suggest=AutoSuggestFromHistory(), completer=SlashCompleter(app),
+        complete_while_typing=True, key_bindings=bindings, bottom_toolbar=toolbar, style=style,
+        prompt_continuation=lambda width, line, wrap: FormattedText([("class:continuation", "· ".rjust(width))]),
+        placeholder=FormattedText([("class:placeholder", "Ask anything · /help for commands · Alt+Enter for a new line")]),
+        enable_open_in_editor=True, mouse_support=False, reserve_space_for_menu=6,
+    )
+    app._prompt_session = session
+    return session
+
+
+def _ends_with_backslash(app: Any) -> bool:
+    session = getattr(app, "_prompt_session", None)
+    if session is None:
+        return False
+    buffer = session.default_buffer
+    return buffer.document.is_cursor_at_the_end and buffer.text.endswith("\\")

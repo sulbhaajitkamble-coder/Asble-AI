@@ -26,7 +26,7 @@ MERGES = [("h", "e"), ("Ġ", "t"), ("Ġt", "he"), ("l", "l"), ("e", "ll"), ("u",
           ("a", "s"), ("i", "s"), ("Ċ", "Ċ")]
 
 
-def build_tokenizer_json() -> bytes:
+def build_tokenizer_json(extra_ordinary: tuple[str, ...] = ()) -> bytes:
     from tokenizers import AddedToken, Regex, Tokenizer, decoders, models, normalizers, pre_tokenizers
 
     alphabet = [bytes_to_unicode()[b] for b in range(256)]
@@ -41,7 +41,7 @@ def build_tokenizer_json() -> bytes:
     ])
     tok.decoder = decoders.ByteLevel()
     tok.add_special_tokens([AddedToken(t, special=True, normalized=False) for t in SPECIALS])
-    tok.add_tokens([AddedToken(t, special=False, normalized=False) for t in ORDINARY_ADDED])
+    tok.add_tokens([AddedToken(t, special=False, normalized=False) for t in (*ORDINARY_ADDED, *extra_ordinary)])
     return tok.to_str().encode("utf-8")
 
 

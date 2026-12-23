@@ -127,8 +127,8 @@ pinned file in full, and byte ranges of the 3.1 GB weights file), not as a whole
 been run on a VPS or on Windows yet (see above for what ran of the Windows installer).
 
 How fast it answers on your machine has **not been measured yet**. It depends mostly on the
-processor and the number of cores. The installer's test question prints tokens per second, and
-so does `asble --stats`.
+processor and the number of cores. The installer's test question prints tokens per second, as
+the chat does after each answer; `asble bench` measures reading and writing speed on its own.
 
 ## Installing by hand (Linux)
 
@@ -154,22 +154,31 @@ asble
 Type a message and press Enter. While it runs:
 
 * `/help` lists the commands;
-* `/reset` forgets the conversation;
+* `/new` starts a new conversation (`/reset` works too);
+* `/model NAME` switches to another model, and `/models` lists them;
 * `/info` says where the weights come from;
 * `/exit` or Ctrl-D quits (on Windows, Ctrl-Z then Enter).
 
-To paste several lines, put them between two lines that contain only `"""`. Ctrl-C stops an
-answer that is being written.
+Alt+Enter starts a new line, and pasted text with several lines stays one message. Ctrl-C stops
+an answer that is being written. The README lists every command of the chat.
+
+Other models: `asble models` lists the catalog with each model's size, memory and licence, and
+whether it fits this server; `asble pull NAME` downloads one after showing what it will
+download and asking; `asble -NAME` (for example `asble -coder`) chats with it. Root downloads
+into `/opt/asble/models`; on a server with several users, everyone can chat with the models
+there.
 
 Useful options:
 
 | Option | Effect |
 |---|---|
-| `--stats` | print tokens per second after each answer |
 | `--greedy` | always pick the most likely word (the same answer every time) |
-| `--max-new-tokens N` | limit the length of answers (default 512) |
+| `--max-new-tokens N` | limit the length of answers (by default 1,024 tokens for chat models, 2,048 for code, 4,096 for reasoning) |
 | `--no-adapter` | answer with the base model even when an adapter is installed |
 | `--threads N` | processor threads to use (default: all cores) |
+| `--plain` | plain text, without colours or panels |
+
+`asble run "question"` answers once and exits, for scripts; `asble --help` lists every option.
 
 ## Adding the fine-tuned adapter
 

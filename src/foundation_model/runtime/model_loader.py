@@ -32,6 +32,7 @@ from typing import Any
 import torch
 
 from foundation_model.architecture.model.language_model import FoundationLM, check_allocation
+from foundation_model.architecture.quantization import QuantSpec, apply_quantization, prepare_quantized
 from foundation_model.core.config import ModelConfig, sha256_file
 from foundation_model.core.errors import CheckpointError, UnsafeOperationError
 from foundation_model.core.metadata import CheckpointMetadata, WeightsStatus
@@ -119,29 +120,55 @@ def write_checkpoint(
     out.mkdir(parents=True, exist_ok=True)
     if weights_status is WeightsStatus.TRAINED and not training:
         raise CheckpointError("a checkpoint can only be labelled 'trained' together with its training record")
-    config.save_yaml(out / CONFIG_FILE)
     if use_safetensors:
         weights_file = "model.safetensors"
         save_safetensors(state, out / weights_file, metadata={"format": "pt", "writer": "foundation_model"})
     else:
         weights_file = "model.pt"
         torch.save(state, out / weights_file)
+    floating = [t.dtype for t in state.values() if t.is_floating_point()]
+    return write_checkpoint_files(
+        config, out, weights_file=weights_file, weights_sha256=sha256_file(out / weights_file),
+        dtype=dtype_name(floating[0]) if floating else "float32", num_parameters=num_parameters,
+        weights_status=weights_status, tokenizer=tokenizer, training=training, notes=notes, extras=extras)
+
+
+def write_checkpoint_files(
+    config: ModelConfig,
+    directory: str | Path,
+    *,
+    weights_file: str,
+    weights_sha256: str,
+    dtype: str,
+    num_parameters: int,
+    weights_status: WeightsStatus,
+    tokenizer: BaseTokenizer | None = None,
+    training: dict[str, Any] | None = None,
+    notes: str = "",
+    extras: dict[str, Any] | None = None,
+) -> CheckpointMetadata:
+    """Write everything but the weights (already in ``directory``): config, tokenizer and metadata."""
+    out = ensure_local_path(directory)
+    if weights_status is WeightsStatus.TRAINED and not training:
+        raise CheckpointError("a checkpoint can only be labelled 'trained' together with its training record")
+    if not (out / weights_file).is_file():
+        raise CheckpointError(f"{out / weights_file} does not exist")
+    config.save_yaml(out / CONFIG_FILE)
     fingerprint = None
     if tokenizer is not None:
         tokenizer.save(out / TOKENIZER_DIR)
         fingerprint = tokenizer.fingerprint()
-    floating = [t.dtype for t in state.values() if t.is_floating_point()]
     metadata = CheckpointMetadata(
         weights_status=weights_status.value,
         model_config_name=config.name,
         model_config_sha256=config.sha256(),
         num_parameters=num_parameters,
         weights_file=weights_file,
-        weights_sha256=sha256_file(out / weights_file),
+        weights_sha256=weights_sha256,
         tokenizer_fingerprint=fingerprint,
         training=training,
         notes=notes,
-        extras={"dtype": dtype_name(floating[0]) if floating else "float32", **(extras or {})},
+        extras={"dtype": dtype, **(extras or {})},
     )
     metadata.save(out / METADATA_FILE)
     return metadata
@@ -191,9 +218,19 @@ def load_checkpoint(
             raise CheckpointError(f"weights hash mismatch: expected {metadata.weights_sha256}, got {actual}")
 
     target = torch.device(device)
-    stored = metadata.extras.get("dtype") if isinstance(metadata.extras, dict) else None
+    extras = metadata.extras if isinstance(metadata.extras, dict) else {}
+    stored = extras.get("dtype")
     weight_dtype = resolve_dtype(dtype) if dtype is not None else (resolve_dtype(stored) if stored else None)
-    check_allocation(config, target, allow_large_allocation, dtype=weight_dtype)
+    quant = QuantSpec.from_dict(extras["quantization"]) if extras.get("quantization") else None
+    weight_bytes = None
+    if quant is not None:
+        if target.type != "cpu":
+            raise CheckpointError(f"{quant.label} quantized checkpoints run on the CPU only")
+        if dtype is not None and resolve_dtype(dtype) != torch.bfloat16:
+            raise CheckpointError(f"a {quant.label} quantized checkpoint runs in bfloat16, not {dtype}")
+        dtype = None
+        weight_bytes = weights_path.stat().st_size
+    check_allocation(config, target, allow_large_allocation, dtype=weight_dtype, weight_bytes=weight_bytes)
     if weights_path.suffix == ".safetensors":
         state = load_safetensors(weights_path, device=target)
     else:
@@ -206,6 +243,8 @@ def load_checkpoint(
 
     with torch.device("meta"):
         model = FoundationLM(config, init_weights=False)
+        if quant is not None:
+            apply_quantization(model, quant)
     try:
         model.load_state_dict(state, strict=True, assign=True)
     except RuntimeError as exc:
@@ -217,6 +256,8 @@ def load_checkpoint(
     # at construction, even under the meta device, so nothing needs re-materializing.
     if dtype is not None:
         model = model.to(resolve_dtype(dtype))
+    if quant is not None:
+        prepare_quantized(model)  # build the CPU kernel layouts of the int4 layers
     model.weights_status = metadata.status
     model.eval()
 

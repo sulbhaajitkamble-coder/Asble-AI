@@ -23,7 +23,7 @@ from foundation_model.conversation.chatml import chat_template_for
 from foundation_model.conversation.context_manager import ContextManager, FitReport
 from foundation_model.conversation.messages import Message
 from foundation_model.conversation.templates import ParsedAssistantOutput
-from foundation_model.core.errors import ModelNotLoadedError, ResourceLimitError
+from foundation_model.core.errors import CheckpointError, ModelNotLoadedError, ResourceLimitError
 from foundation_model.core.identity import served_model_id
 from foundation_model.core.metadata import WeightsStatus
 from foundation_model.generation.config import GenerationConfig
@@ -37,7 +37,7 @@ class InferenceBackend(Protocol):
 
     def generate_batch(self, prompts: Sequence[Sequence[int]], config: Any) -> list[Any]: ...
 
-    def stream(self, prompt_ids: Sequence[int], config: Any) -> Iterator[StreamChunk]: ...
+    def stream(self, prompt_ids: Sequence[int], config: Any, **options: Any) -> Iterator[StreamChunk]: ...
 
     def describe(self) -> dict[str, Any]: ...
 
@@ -54,8 +54,9 @@ class LocalTorchBackend:
     def generate_batch(self, prompts: Sequence[Sequence[int]], config: Any) -> list[Any]:
         return self.engine.generate_batch(prompts, config)
 
-    def stream(self, prompt_ids: Sequence[int], config: Any) -> Iterator[StreamChunk]:
-        return self.engine.stream(prompt_ids, config)
+    def stream(self, prompt_ids: Sequence[int], config: Any, **options: Any) -> Iterator[StreamChunk]:
+        """``options``: the engine's ``prompt_cache``, ``prefill_chunk`` and ``on_prefill``."""
+        return self.engine.stream(prompt_ids, config, **options)
 
     def describe(self) -> dict[str, Any]:
         info = dict(self.model.describe())
@@ -126,6 +127,8 @@ class InferenceRuntime:
         self.max_seq_len = max_seq_len
         self.config_sha256 = config_sha256
         self.adapter: dict[str, Any] | None = None
+        self.chat_settings: dict[str, Any] = {}  # recorded by the importer: thinking mode, sampling, ...
+        self.quantization: dict[str, Any] | None = None
         self.template = chat_template_for(tokenizer)
         self.lock = threading.Lock()
         self.lock_timeout_seconds = 300.0
@@ -148,7 +151,8 @@ class InferenceRuntime:
 
     @classmethod
     def from_checkpoint(cls, path: str | Path, *, device: str = "cpu", dtype: str | None = None,
-                        adapter: str | Path | None = None, merge_adapter: bool = False, **backend_kw: Any) -> InferenceRuntime:
+                        adapter: str | Path | None = None, merge_adapter: bool = False,
+                        allow_large_allocation: bool = False, **backend_kw: Any) -> InferenceRuntime:
         """Load a checkpoint, optionally with a LoRA ``adapter`` trained on exactly that checkpoint.
 
         The adapter is applied exactly (unmerged) unless ``merge_adapter`` folds it into the
@@ -157,10 +161,13 @@ class InferenceRuntime:
         from foundation_model.runtime.model_loader import load_checkpoint
         from foundation_model.tokenizer.tokenizer_registry import load_tokenizer
 
-        loaded = load_checkpoint(path, device=device, dtype=dtype)
+        loaded = load_checkpoint(path, device=device, dtype=dtype, allow_large_allocation=allow_large_allocation)
         tokenizer = loaded.tokenizer or load_tokenizer("byte_level")
         adapter_info: dict[str, Any] | None = None
         if adapter is not None:
+            if isinstance(loaded.metadata.extras, dict) and loaded.metadata.extras.get("quantization"):
+                raise CheckpointError("LoRA adapters need the full-precision model they were trained on; "
+                                      "this checkpoint is quantized")
             from foundation_model.adapters.lora import apply_adapter, load_adapter
 
             file = load_adapter(adapter)
@@ -169,6 +176,15 @@ class InferenceRuntime:
                             "merged": merge_adapter, "num_parameters": file.config.get("num_parameters"),
                             "lora": file.config.get("lora"), "training": file.config.get("training")}
         runtime = cls._from_model(loaded.model, tokenizer, checkpoint=str(loaded.path), **backend_kw)
+        extras = loaded.metadata.extras if isinstance(loaded.metadata.extras, dict) else {}
+        chat = extras.get("chat")
+        if isinstance(chat, dict):
+            try:
+                runtime.apply_chat_settings(chat)
+            except ValueError as exc:
+                raise CheckpointError(f"{path}: unusable chat settings: {exc}") from exc
+        if isinstance(extras.get("quantization"), dict):
+            runtime.quantization = dict(extras["quantization"])
         if adapter_info is not None:
             runtime.adapter = adapter_info
             runtime.model_name = f"{runtime.model_name}+{adapter_info['name']}"
@@ -215,6 +231,14 @@ class InferenceRuntime:
         )
 
     # ------------------------------------------------------------------ status
+    def apply_chat_settings(self, settings: dict[str, Any]) -> None:
+        """Use a model's recorded chat settings: its thinking mode and the system prompt its
+        publisher's template uses when a conversation has none (ValueError if unusable)."""
+        default_system = settings.get("default_system")
+        self.template = chat_template_for(self.tokenizer, thinking=str(settings.get("thinking", "none")),
+                                          default_system=default_system if isinstance(default_system, str) else None)
+        self.chat_settings = dict(settings)
+
     @property
     def model_loaded(self) -> bool:
         return self.backend is not None
@@ -296,3 +320,11 @@ class InferenceRuntime:
         chat_config = chat_config.updated(skip_special_tokens=True)
         with self._model_lock():
             yield from backend.stream(ids, chat_config)
+
+    def stream_prepared(self, prompt_ids: Sequence[int], chat_config: GenerationConfig, **options: Any) -> Iterator[StreamChunk]:
+        """Stream a reply to a prompt from :meth:`prepare_chat`, with the engine's options
+        (``prompt_cache`` to reuse the previous turn, ``prefill_chunk`` / ``on_prefill``)."""
+        backend = self._require_backend()
+        ids = self.tokenizer.validate_ids(list(prompt_ids))
+        with self._model_lock():
+            yield from backend.stream(ids, chat_config.updated(skip_special_tokens=True), **options)

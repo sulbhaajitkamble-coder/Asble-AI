@@ -96,12 +96,14 @@ def _matches(path: Path, pinned: PinnedFile) -> bool:
 
 def download_pinned(url: str, dest: str | Path, pinned: PinnedFile, *, attempts: int = 6, timeout: float = 60.0,
                     chunk_size: int = 1 << 20, progress: Callable[[str], None] | None = None,
-                    sleep: Callable[[float], None] = time.sleep) -> Path:
+                    sleep: Callable[[float], None] = time.sleep,
+                    on_bytes: Callable[[int, int], None] | None = None) -> Path:
     """Fetch ``url`` into ``dest``, check its size and SHA-256, and resume a partial download.
 
     Bytes arrive in ``dest.part``, which becomes ``dest`` only once it matches the pin; a part
     that turns out not to match is removed.  An existing ``dest`` that matches is kept as it
-    is; one that does not match is an error, because nothing is overwritten.
+    is; one that does not match is an error, because nothing is overwritten.  ``on_bytes``
+    receives ``(bytes so far, pinned size)`` as data arrives (for a progress bar).
     """
     target = Path(dest)
     say = progress or (lambda _message: None)
@@ -128,12 +130,16 @@ def download_pinned(url: str, dest: str | Path, pinned: PinnedFile, *, attempts:
                 if offset and response.status != 206:  # the server ignored the range: start again
                     offset = 0
                 received, reported = offset, offset
+                if on_bytes is not None:
+                    on_bytes(received, pinned.size)
                 with open(part, "ab" if offset else "wb") as handle:
                     while block := response.read(chunk_size):
                         received += len(block)
                         if received > pinned.size:
                             break
                         handle.write(block)
+                        if on_bytes is not None:
+                            on_bytes(received, pinned.size)
                         if received - reported >= 256 * 1024 * 1024:
                             say(f"{pinned.name}: {received / 1e9:.2f} of {pinned.size / 1e9:.2f} GB")
                             reported = received

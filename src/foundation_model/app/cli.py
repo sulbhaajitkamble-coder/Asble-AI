@@ -1,0 +1,374 @@
+"""asble: chat with open AI models that run on your own computer.
+
+    asble                         chat with your default model
+    asble -small | -medium | -big | -huge | -coder | -think | -r1 | -smol | -tiny ...
+                                  chat with that model (any catalog name works: asble -qwen3-4b)
+    asble run [MODEL] "question"  answer once and exit; piped text is added (cat app.py | asble run coder "review this")
+    asble models                  every model: size, memory, licence, installed or not, fits this computer or not
+    asble pull MODEL              download, verify and convert a model (it shows the size and licence and asks first)
+    asble rm MODEL                delete an installed model
+    asble info MODEL              where a model comes from: publisher, licence, revision, files and hashes
+    asble default MODEL           the model plain `asble` starts
+    asble doctor                  this computer: processor, memory, disk; which models fit
+    asble bench [MODEL]           measure reading and writing speed on this computer
+
+-NAME means --model NAME when NAME is a model in the catalog.  The models are open models
+trained by their publishers (Qwen, DeepSeek, Hugging Face); Asble downloads them only when you say
+yes, checks every file against a pinned SHA-256, and runs them with its own engine on this
+computer's CPU.  It never runs what a model writes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import os
+import sys
+from collections.abc import Sequence
+from typing import Any
+
+from foundation_model.app.catalog import CatalogError, find
+from foundation_model.app.store import InstalledModel, Store
+
+__all__ = ["main", "rewrite_model_flags", "split_command"]
+
+COMMANDS = ("chat", "run", "models", "list", "pull", "rm", "info", "default", "doctor", "bench", "help")
+VALUE_OPTIONS = {"-m", "--model", "--home", "--threads", "--context", "--temperature", "--top-p", "--top-k",
+                 "--repetition-penalty", "--max-new-tokens", "--seed", "--max-seconds", "--system", "--adapter",
+                 "--precision", "--dtype", "--think", "--prompt-tokens", "--new-tokens"}
+
+
+def rewrite_model_flags(argv: Sequence[str]) -> list[str]:
+    """``-big`` becomes ``--model big`` when ``big`` is a catalog name or alias (never short options)."""
+    out: list[str] = []
+    for index, token in enumerate(argv):
+        if token == "--":
+            out += argv[index:]
+            break
+        if token.startswith("-") and not token.startswith("--") and len(token) > 2 and find(token[1:]) is not None:
+            out += ["--model", token[1:]]
+        else:
+            out.append(token)
+    return out
+
+
+def split_command(argv: Sequence[str]) -> tuple[str, list[str]]:
+    """``(command, its arguments)``; the command is ``chat`` when none is named."""
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == "--":
+            break
+        if token.startswith("-"):
+            if token in VALUE_OPTIONS and "=" not in token:
+                index += 1
+            index += 1
+            continue
+        if token in COMMANDS:
+            return token, [*argv[:index], *argv[index + 1:]]
+        break
+    return "chat", list(argv)
+
+
+# ---------------------------------------------------------------------------------- parsers
+def _common(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("-m", "--model", help="model name or alias (see `asble models`), or a checkpoint directory")
+    parser.add_argument("--home", help="where models and settings are kept (default: $ASBLE_HOME, /opt/asble "
+                                       "if writable, else ~/.local/share/asble)")
+    parser.add_argument("--threads", type=int, default=0, help="CPU threads (default: all)")
+    parser.add_argument("--plain", action="store_true", help="plain text output, no colours or panels")
+
+
+def _chat_options(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group("answers")
+    group.add_argument("--temperature", type=float, help="0 = always the most likely word (default: the publisher's value)")
+    group.add_argument("--top-p", type=float)
+    group.add_argument("--top-k", type=int)
+    group.add_argument("--repetition-penalty", type=float)
+    group.add_argument("--max-new-tokens", type=int, help="longest answer in tokens (default 1024; code 2048; reasoning 4096)")
+    group.add_argument("--greedy", action="store_true", help="no sampling: the same question gets the same answer")
+    group.add_argument("--seed", type=int)
+    group.add_argument("--max-seconds", type=float, default=600.0, help="time limit for one answer (default 600)")
+    group.add_argument("--context", type=int, default=8192, help="conversation length in tokens (default 8192)")
+    group.add_argument("--system", help="system prompt (default: an honest description of the model)")
+    group.add_argument("--no-system", action="store_true", help="no system prompt")
+    group.add_argument("--think", choices=["on", "off"], help="reasoning on or off, for models that can switch")
+    group.add_argument("--hide-thinking", action="store_true", help="do not show the reasoning while it is written")
+    group.add_argument("--adapter", help="LoRA adapter directory (trained on exactly this model)")
+    group.add_argument("--no-adapter", action="store_true", help="do not apply the installers' adapter")
+    group.add_argument("--no-history", action="store_true", help="keep no input history file")
+    group.add_argument("--dtype", default="bfloat16", choices=["bfloat16"], help=argparse.SUPPRESS)  # accepted, as before
+    group.add_argument("--stats", action="store_true", help=argparse.SUPPRESS)  # statistics are always shown now
+
+
+def build_parsers() -> dict[str, argparse.ArgumentParser]:
+    doc = __doc__ or ""
+    parsers: dict[str, argparse.ArgumentParser] = {}
+
+    def make(name: str, help_text: str) -> argparse.ArgumentParser:
+        parser = argparse.ArgumentParser(prog="asble" if name == "chat" else f"asble {name}", description=help_text,
+                                         formatter_class=argparse.RawDescriptionHelpFormatter)
+        _common(parser)
+        parsers[name] = parser
+        return parser
+
+    chat = make("chat", doc)
+    chat.add_argument("name", nargs="?", help=argparse.SUPPRESS)
+    chat.add_argument("--version", action="store_true", help="print the version and exit")
+    _chat_options(chat)
+    run = make("run", "Answer one question and exit. Piped text is added to the question.")
+    run.add_argument("words", nargs="*", help="[MODEL] the question")
+    run.add_argument("--show-thinking", action="store_true", help="also print the reasoning (to stderr)")
+    _chat_options(run)
+    make("models", "List the models: size, memory, licence, installed or not, fits this computer or not.")
+    parsers["list"] = parsers["models"]
+    pull = make("pull", "Download, verify and convert a model. Shows the size and licence and asks first.")
+    pull.add_argument("name", nargs="?", help="model name or alias (asble models lists them)")
+    pull.add_argument("--precision", default="auto", choices=["auto", "bf16", "int8", "int4"],
+                      help="how to store the weights (default: the most exact one that fits this computer's memory)")
+    pull.add_argument("-y", "--yes", action="store_true", help="do not ask")
+    pull.add_argument("--keep-download", action="store_true", help="keep the raw download after conversion")
+    rm = make("rm", "Delete an installed model.")
+    rm.add_argument("name", nargs="?", help="installed model")
+    rm.add_argument("-y", "--yes", action="store_true", help="do not ask")
+    make("info", "Where a model comes from: publisher, licence, revision, files and hashes.").add_argument(
+        "name", nargs="?", help="model name or alias")
+    make("default", "Set the model plain `asble` starts.").add_argument("name", nargs="?", help="installed model")
+    make("doctor", "This computer: processor, memory, disk; which models fit.")
+    bench = make("bench", "Measure reading and writing speed on this computer.")
+    bench.add_argument("name", nargs="?", help="installed model (default: the default model)")
+    bench.add_argument("--prompt-tokens", type=int, default=512)
+    bench.add_argument("--new-tokens", type=int, default=64)
+    _chat_options(bench)
+    make("help", doc)
+    return parsers
+
+
+def chat_options(args: argparse.Namespace) -> Any:
+    from foundation_model.app.chat import ChatOptions
+
+    return ChatOptions(temperature=args.temperature, top_p=args.top_p, top_k=args.top_k,
+                       repetition_penalty=args.repetition_penalty, max_new_tokens=args.max_new_tokens,
+                       greedy=args.greedy, seed=args.seed, max_seconds=args.max_seconds, system=args.system,
+                       no_system=args.no_system, think=None if args.think is None else args.think == "on",
+                       context=args.context, threads=args.threads, adapter=args.adapter, no_adapter=args.no_adapter,
+                       no_history=getattr(args, "no_history", False), show_reasoning=not args.hide_thinking)
+
+
+# ---------------------------------------------------------------------------------- choosing a model
+def recommend(host: Any) -> Any:
+    from foundation_model.app.catalog import resolve
+    from foundation_model.app.system import fit
+
+    for alias in ("medium", "small", "tiny"):
+        model = resolve(alias)
+        if fit(model, "bf16", host) in ("yes", "unknown"):
+            return model
+    return resolve("tiny")
+
+
+def choose_model(screen: Any, store: Store, spec: str | None) -> InstalledModel | None:
+    """The installed model to use: ``spec``, else the default; offers a download when needed."""
+    from foundation_model.app.chat import find_model
+    from foundation_model.app.commands import offer_pull, show_models
+
+    if spec:
+        try:
+            installed, entry = find_model(store, spec)
+        except CatalogError as exc:
+            screen.error(str(exc))
+            return None
+        if installed is not None:
+            return installed
+        assert entry is not None
+        screen.note(f"{entry.name} is not installed yet.")
+        return offer_pull(screen, store, entry)
+    default = store.default_model()
+    if default:
+        installed = store.get(default)
+        if installed is not None:
+            return installed
+        screen.warn(f"The default model {default} is not installed any more.")
+    from foundation_model.app.system import machine
+
+    host = machine()
+    screen.line("Welcome to Asble: open AI models that run on this computer.", "asble.accent")
+    screen.note("No model is installed yet. These are the models; any of them can be downloaded later with asble pull.")
+    show_models(screen, store, host=host)
+    model = recommend(host)
+    if not screen.interactive:
+        screen.error(f"No model is installed. Download one first, for example: asble pull {model.aliases[0]}")
+        return None
+    screen.line(f"Suggested for this computer: {model.aliases[0]} ({model.title}).")
+    return offer_pull(screen, store, model)
+
+
+# ---------------------------------------------------------------------------------- commands
+def _open_app(args: argparse.Namespace, store: Store, screen: Any, spec: str | None) -> Any:
+    from foundation_model.app.chat import ChatApp, ModelUnavailable
+    from foundation_model.core.errors import FoundationModelError
+
+    installed = choose_model(screen, store, spec)
+    if installed is None:
+        return None
+    app = ChatApp(store, screen, chat_options(args))
+    try:
+        app.open(installed)
+    except (ModelUnavailable, FoundationModelError, OSError, ValueError) as exc:
+        screen.error(f"Could not load {installed.name}: {exc}")
+        return None
+    return app
+
+
+def cmd_chat(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    if args.version:
+        from foundation_model import __version__
+
+        screen.line(f"asble {__version__}")
+        return 0
+    app = _open_app(args, store, screen, args.model or args.name or os.environ.get("ASBLE_MODEL"))
+    return 2 if app is None else int(app.run())
+
+
+def cmd_run(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    from foundation_model.app.chat import find_model, footer_text
+    from foundation_model.app.commands import stdin_text
+    from foundation_model.core.errors import FoundationModelError
+
+    words = list(args.words)
+    spec = args.model
+    piped = stdin_text()
+    if spec is None and words and (len(words) > 1 or piped):
+        try:
+            find_model(store, words[0])  # the first word names a model
+            spec = words.pop(0)
+        except CatalogError:
+            pass
+    prompt = " ".join(words).strip()
+    if piped:
+        prompt = f"{prompt}\n\n{piped}" if prompt else piped
+    if not prompt:
+        screen.error('Nothing to ask: asble run [MODEL] "your question" (or pipe text in).')
+        return 2
+    app = _open_app(args, store, screen, spec or os.environ.get("ASBLE_MODEL"))
+    if app is None:
+        return 2
+    try:
+        with screen.reply(app.model.label if screen.rich else None,
+                          show_reasoning=screen.rich and not args.hide_thinking,
+                          reasoning_out=sys.stderr if args.show_thinking else None) as view:
+            turn = app.session.ask(prompt, view)
+            view.finish(footer_text(turn, app.session) if screen.rich else None)
+        if args.stats and not screen.rich:  # the answer stays alone on stdout, for scripts
+            print(footer_text(turn, app.session), file=sys.stderr)
+    except FoundationModelError as exc:
+        screen.error(str(exc))
+        return 1
+    return 0 if turn.answer and not turn.stopped else 1
+
+
+def cmd_models(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    from foundation_model.app.commands import show_models
+
+    show_models(screen, store)
+    return 0
+
+
+def _need_name(screen: Any, args: argparse.Namespace, command: str) -> str | None:
+    name = getattr(args, "name", None) or args.model
+    if not name:
+        screen.error(f"Which model? asble {command} NAME (asble models lists them)")
+    return name
+
+
+def cmd_pull(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    from foundation_model.app.catalog import resolve
+    from foundation_model.app.commands import offer_pull
+
+    name = _need_name(screen, args, "pull")
+    if name is None:
+        return 2
+    try:
+        model = resolve(name)
+    except CatalogError as exc:
+        screen.error(str(exc))
+        return 2
+    installed = offer_pull(screen, store, model, precision=args.precision, assume_yes=args.yes,
+                           keep_download=args.keep_download)
+    if installed is None:
+        return 1
+    alias = model.aliases[0] if model.aliases else model.name
+    screen.note(f"Chat with it: asble -{alias}")
+    return 0
+
+
+def cmd_rm(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    from foundation_model.app.commands import remove
+
+    name = _need_name(screen, args, "rm")
+    return 2 if name is None else remove(screen, store, name, assume_yes=args.yes)
+
+
+def cmd_info(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    from foundation_model.app.commands import info
+
+    name = _need_name(screen, args, "info")
+    return 2 if name is None else info(screen, store, name)
+
+
+def cmd_default(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    from foundation_model.app.commands import set_default
+
+    name = getattr(args, "name", None) or args.model
+    if not name:
+        screen.line(f"Default model: {store.default_model() or '(none installed)'}")
+        return 0
+    return set_default(screen, store, name)
+
+
+def cmd_doctor(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    from foundation_model.app.commands import doctor
+
+    return doctor(screen, store)
+
+
+def cmd_bench(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    from foundation_model.app.commands import bench
+
+    app = _open_app(args, store, screen, args.name or args.model or os.environ.get("ASBLE_MODEL"))
+    if app is None:
+        return 2
+    return bench(screen, app, prompt_tokens=args.prompt_tokens, new_tokens=args.new_tokens)
+
+
+def cmd_help(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    screen.line((__doc__ or "").strip())
+    return 0
+
+
+HANDLERS = {"chat": cmd_chat, "run": cmd_run, "models": cmd_models, "list": cmd_models, "pull": cmd_pull,
+            "rm": cmd_rm, "info": cmd_info, "default": cmd_default, "doctor": cmd_doctor, "bench": cmd_bench,
+            "help": cmd_help}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    from foundation_model.app.screen import make_screen
+
+    for stream in (sys.stdout, sys.stderr):  # a model can write any character; never crash on a narrow pipe
+        if stream is not None and "utf" not in str(getattr(stream, "encoding", "utf-8")).lower():
+            with contextlib.suppress(AttributeError, ValueError):
+                stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+    tokens = rewrite_model_flags(list(sys.argv[1:] if argv is None else argv))
+    command, rest = split_command(tokens)
+    args = build_parsers()[command].parse_args(rest)
+    store = Store(args.home) if args.home else Store()
+    screen = make_screen(plain=args.plain)
+    try:
+        return int(HANDLERS[command](args, store, screen))
+    except KeyboardInterrupt:
+        screen.line("")
+        return 130
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

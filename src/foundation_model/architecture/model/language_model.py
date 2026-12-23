@@ -46,19 +46,26 @@ class CausalLMOutput:
 
 
 def check_allocation(
-    config: ModelConfig, device: torch.device, allow_large_allocation: bool = False, *, dtype: torch.dtype | None = None
+    config: ModelConfig,
+    device: torch.device,
+    allow_large_allocation: bool = False,
+    *,
+    dtype: torch.dtype | None = None,
+    weight_bytes: int | None = None,
 ) -> None:
     """Refuse to allocate models that are unreasonably large for ``device``.
 
     Raises :class:`ResourceLimitError` when the parameter count exceeds
     :data:`LARGE_MODEL_PARAMETER_THRESHOLD` (without explicit permission) or when the
-    weights (in ``dtype``, default: the default float type) would not fit in the device's
-    currently free memory.
+    weights (in ``dtype``, default: the default float type; or ``weight_bytes`` when the
+    caller knows the real size, e.g. of a quantized checkpoint) would not fit in the
+    device's currently free memory.
     """
     if device.type == "meta":
         return
     params = count_parameters(config).total
-    needed = params * torch.empty((), dtype=dtype or torch.get_default_dtype()).element_size()
+    needed = weight_bytes if weight_bytes is not None else \
+        params * torch.empty((), dtype=dtype or torch.get_default_dtype()).element_size()
     if params > LARGE_MODEL_PARAMETER_THRESHOLD and not allow_large_allocation:
         raise ResourceLimitError(
             f"Refusing to allocate '{config.name}' with {format_count(params)} parameters "

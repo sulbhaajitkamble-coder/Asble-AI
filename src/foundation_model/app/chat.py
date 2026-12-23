@@ -1,0 +1,651 @@
+"""The chat: loading a model, the conversation loop and the slash commands.
+
+Everything runs on this computer.  Nothing a model writes is executed: code can be shown,
+copied or saved to a file the user names, and that is all.
+"""
+
+from __future__ import annotations
+
+import base64
+import gc
+import json
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from foundation_model.app.catalog import CatalogError, CatalogModel, find, resolve
+from foundation_model.app.commands import gb
+from foundation_model.app.input import COMMANDS
+from foundation_model.app.session import ChatSession, Turn, code_blocks, read_attachment, transcript_markdown
+from foundation_model.app.store import InstalledModel, Store, describe_checkpoint
+
+__all__ = ["ChatApp", "ChatOptions", "LoadedModel", "find_model", "generation_config", "load_model"]
+
+DEFAULT_SAMPLING = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "repetition_penalty": 1.05}
+MAX_NEW_TOKENS = {"chat": 1024, "code": 2048, "reasoning": 4096}
+SAMPLING_KEYS = ("temperature", "top_p", "top_k", "min_p", "repetition_penalty")
+MAX_COPY_CHARS = 100_000
+
+
+class ModelUnavailable(Exception):
+    """The model is not installed (and was not downloaded)."""
+
+
+@dataclass
+class ChatOptions:
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    repetition_penalty: float | None = None
+    max_new_tokens: int | None = None
+    greedy: bool = False
+    seed: int | None = None
+    max_seconds: float = 600.0
+    system: str | None = None
+    no_system: bool = False
+    think: bool | None = None
+    context: int = 8192
+    threads: int = 0
+    adapter: str | None = None
+    no_adapter: bool = False
+    no_history: bool = False
+    stats: bool = False
+    show_reasoning: bool = True
+
+    def sampling_overrides(self) -> dict[str, float]:
+        return {key: getattr(self, key) for key in ("temperature", "top_p", "top_k", "repetition_penalty")
+                if getattr(self, key) is not None}
+
+
+@dataclass
+class LoadedModel:
+    name: str
+    label: str  # what the screen calls it: its first alias, else its name
+    path: Path
+    entry: CatalogModel | None
+    runtime: Any
+    precision: str
+    weights_bytes: int
+    load_seconds: float
+    training: dict[str, Any]
+    adapter: dict[str, Any] | None = None
+
+    @property
+    def title(self) -> str:
+        if self.entry is not None:
+            return self.entry.title
+        repo = self.training.get("source_repo")
+        return str(repo).split("/", 1)[-1] if repo else self.path.name
+
+    @property
+    def trained_by(self) -> str | None:
+        return self.entry.trained_by if self.entry else self.training.get("trained_by")
+
+    @property
+    def license(self) -> str | None:
+        return self.entry.license if self.entry else self.training.get("license")
+
+
+def default_threads() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        return max(1, len(os.sched_getaffinity(0)))
+    return max(1, os.cpu_count() or 1)
+
+
+def find_model(store: Store, spec: str) -> tuple[InstalledModel | None, CatalogModel | None]:
+    """``(installed copy or None, catalog entry or None)`` for a catalog name or alias, an installed
+    model's directory name, or a checkpoint directory.  Unknown names raise :class:`CatalogError`."""
+    entry = find(spec)
+    installed = store.get(spec)
+    if installed is not None:
+        return installed, installed.catalog or entry
+    if entry is not None:
+        return None, entry
+    path = Path(spec).expanduser()
+    if (path / "metadata.json").is_file():
+        described = describe_checkpoint(path)
+        if described is None:
+            raise CatalogError(f"{path} has a metadata.json that cannot be read")
+        return described, described.catalog
+    raise CatalogError(str(resolve(spec)))  # pragma: no cover - resolve raises with suggestions
+
+
+def pick_adapter(store: Store, model: InstalledModel, options: ChatOptions) -> Path | None:
+    """The LoRA adapter to apply: ``--adapter``, else the installers' adapter if it was trained on
+    exactly these weights (it records their SHA-256); ``--no-adapter`` turns it off."""
+    from foundation_model.adapters.lora import ADAPTER_CONFIG_FILE
+
+    if options.no_adapter:
+        return None
+    if options.adapter:
+        return Path(options.adapter).expanduser()
+    if os.environ.get("ASBLE_ADAPTER"):
+        candidates = [Path(os.environ["ASBLE_ADAPTER"]).expanduser()]
+    else:
+        candidates = [store.adapter_dir] + ([store.shared_home / "adapter"] if store.shared_home else [])
+    for candidate in candidates:
+        try:
+            config = json.loads((candidate / ADAPTER_CONFIG_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        base = config.get("base") if isinstance(config, dict) else None
+        if isinstance(base, dict) and model.weights_sha256 and base.get("weights_sha256") == model.weights_sha256:
+            return candidate
+    return None
+
+
+def load_model(store: Store, model: InstalledModel, options: ChatOptions, screen: Any) -> LoadedModel:
+    """Load an installed model into memory (with the matching adapter, if any)."""
+    import torch
+
+    from foundation_model.runtime.inference import InferenceRuntime
+    from foundation_model.runtime.model_loader import read_checkpoint_metadata
+
+    torch.set_num_threads(options.threads or default_threads())
+    entry = model.catalog
+    label = entry.aliases[0] if entry is not None and entry.aliases else model.name
+    adapter = pick_adapter(store, model, options)
+    _config, meta = read_checkpoint_metadata(model.path)
+    started = time.monotonic()
+    size = f" ({gb(model.weights_bytes)})" if model.weights_bytes else ""
+    with screen.status(f"Loading {label}{size} ..."):
+        runtime = InferenceRuntime.from_checkpoint(model.path, adapter=adapter, allow_large_allocation=True)
+    if not runtime.chat_settings and entry is not None:  # imports made before chat settings were recorded
+        runtime.apply_chat_settings(entry.chat_settings())
+    training = meta.training if isinstance(meta.training, dict) else {}
+    return LoadedModel(name=model.name, label=label, path=model.path, entry=entry, runtime=runtime,
+                       precision=model.precision, weights_bytes=model.weights_bytes,
+                       load_seconds=time.monotonic() - started, training=training, adapter=runtime.adapter)
+
+
+def generation_config(model: LoadedModel, options: ChatOptions, *, thinking: bool,
+                      overrides: dict[str, Any] | None = None, max_new_tokens: int | None = None) -> Any:
+    """The publisher's recommended sampling for this model (and thinking mode), with the user's changes."""
+    from foundation_model.generation.config import GenerationConfig
+
+    settings = model.runtime.chat_settings or {}
+    sampling = dict(settings.get("sampling") or DEFAULT_SAMPLING)
+    if settings.get("thinking") == "hybrid" and not thinking and settings.get("sampling_no_think"):
+        sampling = dict(settings["sampling_no_think"])
+    sampling.update(options.sampling_overrides())
+    sampling.update(overrides or {})
+    kind = str(settings.get("kind", "chat"))
+    limit = max_new_tokens or options.max_new_tokens or MAX_NEW_TOKENS.get(kind, 1024)
+    values = {key: sampling[key] for key in SAMPLING_KEYS if key in sampling}
+    return GenerationConfig(max_new_tokens=limit, do_sample=not options.greedy, seed=options.seed,
+                            max_time_seconds=options.max_seconds, **values).validate()
+
+
+def default_system_prompt(model: LoadedModel) -> str | None:
+    from foundation_model.core.identity import system_prompt
+
+    if (model.runtime.chat_settings or {}).get("system_prompt") is False:
+        return None  # e.g. DeepSeek-R1: "avoid adding a system prompt"
+    return system_prompt(model.title if model.entry else model.training.get("source_repo"), model.trained_by)
+
+
+def footer_text(turn: Turn, session: ChatSession) -> str:
+    stats = turn.stats
+    parts = []
+    if turn.stopped:
+        parts.append("■ stopped")
+    if stats.read_tokens:
+        parts.append(f"read {stats.read_tokens:,} tokens in {stats.reading_seconds:.1f} s")
+    if stats.completion_tokens:
+        parts.append(f"wrote {stats.completion_tokens:,} at {stats.tokens_per_second:.1f}/s")
+    line = "  " + " · ".join(parts)
+    notes = []
+    if stats.finish_reason == "length":
+        notes.append(f"stopped at the {session.config.max_new_tokens:,}-token limit (/max {2 * session.config.max_new_tokens}"
+                     " allows longer answers)")
+    elif stats.finish_reason == "time_limit":
+        notes.append("stopped at the time limit for one answer")
+    elif stats.finish_reason == "context_length":
+        notes.append("the conversation filled the context (/new starts a fresh one)")
+    if stats.dropped_messages:
+        notes.append(f"{stats.dropped_messages} older messages were left out to fit the {session.context:,}-token context")
+    if not turn.kept:
+        notes.append("no answer was written, so this exchange was not added to the conversation")
+    return line + "".join(f"\n  ({note})" for note in notes)
+
+
+class ChatApp:
+    """The interactive chat (and ``asble run``, which asks one question)."""
+
+    def __init__(self, store: Store, screen: Any, options: ChatOptions) -> None:
+        self.store, self.screen, self.options = store, screen, options
+        self.model: LoadedModel | None = None
+        self.session: ChatSession | None = None
+        self.pending: list[tuple[Path, str]] = []  # attached files for the next message
+        self.custom_system = options.system is not None or options.no_system
+        self.overrides: dict[str, Any] = {}  # /temp
+        self.max_new_tokens: int | None = None  # /max
+        self.no_history = options.no_history
+        self._prompt_session: Any = None
+        self._carried: list[Turn] = []  # the conversation, kept while no model is loaded
+
+    # ------------------------------------------------------------------ models
+    def open(self, model: InstalledModel) -> None:
+        """Load ``model`` and start (or continue) the conversation with it."""
+        if self.session is not None:
+            self._carried = list(self.session.turns)
+        self.unload()  # first: two models may not fit in memory together
+        loaded = load_model(self.store, model, self.options, self.screen)
+        if getattr(loaded.runtime.template, "format_name", None) not in ("chatml", "deepseek-r1"):
+            raise ModelUnavailable(f"{loaded.path} was not trained to chat; use `asble-classic --model {loaded.path}`")
+        self.model = loaded
+        if self.options.no_system:
+            system = None
+        elif self.options.system is not None:
+            system = self.options.system
+        else:
+            system = default_system_prompt(loaded)
+        context = min(self.options.context, loaded.runtime.max_seq_len or self.options.context)
+        self.session = ChatSession(loaded.runtime, label=loaded.label, config=None, system=system, context=context)
+        if self.options.think is not None:
+            self.session.set_thinking(self.options.think)
+        self.session.turns, self._carried = self._carried, []
+        self.refresh_config()
+
+    def unload(self) -> None:
+        if self.session is not None:
+            self.session.prompt_cache.clear()
+        self.session, self.model = None, None
+        gc.collect()
+
+    def refresh_config(self) -> None:
+        assert self.model is not None and self.session is not None
+        self.session.config = generation_config(self.model, self.options, thinking=self.session.thinking,
+                                                overrides=self.overrides, max_new_tokens=self.max_new_tokens)
+
+    # ------------------------------------------------------------------ screen
+    def welcome(self) -> None:
+        assert self.model is not None and self.session is not None
+        model, session = self.model, self.session
+        status = model.runtime.status()
+        by = f"by {model.trained_by}" if model.trained_by else "imported weights"
+        threads = self.options.threads or default_threads()
+        details = [f"{model.precision} · {gb(model.weights_bytes)} · {threads} thread{'s' if threads != 1 else ''} · "
+                   f"{session.context:,}-token context · loaded in {model.load_seconds:.1f} s"]
+        notes = ["Runs on this computer; your messages are not sent anywhere.",
+                 "An open model can be wrong: check anything important."]
+        if session.thinking_mode == "always":
+            notes.insert(0, "Thinks step by step before it answers (Ctrl+C stops it).")
+        elif session.thinking_mode == "hybrid":
+            notes.insert(0, f"Thinking is {'on' if session.thinking else 'off'}: /think {'off' if session.thinking else 'on'} "
+                            "to switch.")
+        if model.adapter:
+            record = model.adapter.get("training") or {}
+            if model.adapter.get("trained"):
+                notes.insert(0, f"Fine-tuned by this project: LoRA adapter {model.adapter.get('name')} "
+                                f"({record.get('step', '?')} steps).")
+            else:
+                notes.insert(0, f"LoRA adapter {model.adapter.get('name')} is untrained (no effect).")
+        if not status.weights_trained:
+            notes.insert(0, f"WARNING: {status.warning}")
+        tips = "/help commands · /model switch · /file attach · Alt+Enter new line · Ctrl+C stop"
+        if self.screen.rich:
+            from foundation_model.app.render import welcome_panel
+
+            self.screen.console.print(welcome_panel(model.label, model.title, by, model.license, details, notes, tips,
+                                                    warn=not status.weights_trained))
+        else:
+            self.screen.line(f"Asble - {model.label} ({model.title}) {by}, {model.license or 'licence unknown'}")
+            for line in details + notes:
+                self.screen.line(line)
+            self.screen.line("Type /help for commands, /exit to quit.")
+
+    def toolbar_parts(self) -> list[tuple[str, str]]:
+        if self.model is None or self.session is None:
+            return [("", " Asble")]
+        session = self.session
+        used = session.context_used()
+        parts = [("class:bottom-toolbar.accent", f" {self.model.label}"),
+                 ("", f" · {self.model.precision} · {_short(used)}/{_short(session.context)} context")]
+        last = next((t for t in reversed(session.turns) if t.stats.completion_tokens), None)
+        if last is not None:
+            parts.append(("", f" · {last.stats.tokens_per_second:.1f} tokens/s"))
+        if session.thinking_mode == "hybrid":
+            parts.append(("", f" · thinking {'on' if session.thinking else 'off'}"))
+        if self.pending:
+            parts.append(("class:bottom-toolbar.accent", f" · {len(self.pending)} file(s) attached"))
+        parts.append(("", "  ·  /help"))
+        return parts
+
+    # ------------------------------------------------------------------ loop
+    def run(self) -> int:
+        self.welcome()
+        while True:
+            text = self.screen.read_message(self)
+            if text is None:
+                break
+            text = text.strip()
+            if not text:
+                continue
+            if text.startswith("/") and not text.startswith("//"):
+                if self.command(text) == "exit":
+                    break
+                continue
+            self.send(text[1:] if text.startswith("//") else text)
+        self.screen.note("Bye.")
+        return 0
+
+    def send(self, typed: str) -> Turn | None:
+        from foundation_model.core.errors import FoundationModelError
+
+        assert self.model is not None and self.session is not None
+        text = typed
+        if self.pending:
+            text = "\n\n".join(block for _path, block in self.pending) + "\n\n" + typed
+            self.pending = []
+        try:
+            with self.screen.reply(self.model.label, show_reasoning=self.options.show_reasoning) as view:
+                turn = self.session.ask(text, view, typed=typed)
+                view.finish(footer_text(turn, self.session))
+        except FoundationModelError as exc:
+            self.screen.error(str(exc))
+            return None
+        except KeyboardInterrupt:
+            self.screen.note("■ stopped")
+            return None
+        return turn
+
+    # ------------------------------------------------------------------ commands
+    def command(self, text: str) -> str | None:
+        name, _, arg = text.partition(" ")
+        name, arg = name.lower(), arg.strip()
+        name = {"/reset": "/new", "/q": "/exit", "/?": "/help"}.get(name, name)  # the first chat's names too
+        if name in ("/exit", "/quit", "/bye"):
+            return "exit"
+        handler = getattr(self, "cmd_" + name[1:].replace("-", "_"), None)
+        if name not in COMMANDS or handler is None:
+            self.screen.warn(f"Unknown command {name}. Type /help for the list (start a message with // to send it as text).")
+            return None
+        handler(arg)
+        return None
+
+    def cmd_help(self, arg: str) -> None:
+        rows = [[command, help_text] for command, help_text in COMMANDS.items()]
+        self.screen.table("Commands", ["", ""], rows,
+                          footer="Enter sends · Alt+Enter or a trailing \\ adds a line · Up/Down history · "
+                                 "Tab completes · Ctrl+C stops an answer · Ctrl+D quits")
+
+    def cmd_models(self, arg: str) -> None:
+        from foundation_model.app.commands import show_models
+
+        show_models(self.screen, self.store)
+
+    def cmd_model(self, arg: str) -> None:
+        if not arg:
+            self.cmd_info("")
+            self.screen.note("Switch with /model NAME (for example /model big); /models lists them.")
+            return
+        try:
+            installed, entry = find_model(self.store, arg)
+        except CatalogError as exc:
+            self.screen.error(str(exc))
+            return
+        if installed is None:
+            from foundation_model.app.commands import offer_pull
+
+            assert entry is not None
+            installed = offer_pull(self.screen, self.store, entry)
+            if installed is None:
+                return
+        if self.model is not None and installed.path == self.model.path:
+            self.screen.note(f"Already chatting with {self.model.label}.")
+            return
+        previous = self.store.get(self.model.name) if self.model is not None else None
+        try:
+            self.open(installed)
+        except Exception as exc:  # noqa: BLE001 - report and go back to the previous model
+            self.screen.error(f"Could not load {arg}: {exc}")
+            if previous is not None:
+                self.open(previous)
+            return
+        assert self.model is not None
+        if not self.custom_system and self.session is not None:
+            self.session.system = default_system_prompt(self.model)
+        self.screen.ok(f"Now chatting with {self.model.label} ({self.model.title}); the conversation continues.")
+
+    def cmd_new(self, arg: str) -> None:
+        assert self.session is not None
+        self.session.new()
+        self.pending = []
+        self.screen.ok("New conversation.")
+
+    def cmd_clear(self, arg: str) -> None:
+        self.cmd_new(arg)
+        self.screen.clear()
+        self.welcome()
+
+    def cmd_system(self, arg: str) -> None:
+        assert self.session is not None
+        if not arg:
+            self.screen.line(f"System prompt: {self.session.system or '(none)'}")
+            return
+        self.custom_system = True
+        self.session.system = None if arg.lower() in ("off", "none") else arg
+        self.screen.ok("System prompt removed." if self.session.system is None else "System prompt set.")
+
+    def cmd_temp(self, arg: str) -> None:
+        try:
+            value = float(arg)
+            if not 0 <= value <= 2:
+                raise ValueError
+        except ValueError:
+            self.screen.warn("Give a temperature between 0 and 2, for example /temp 0.7.")
+            return
+        self.overrides["temperature"] = value
+        self.refresh_config()
+        self.screen.ok(f"Temperature {value:g}" + (" (always the most likely word)." if value == 0 else "."))
+
+    def cmd_max(self, arg: str) -> None:
+        try:
+            value = int(arg.replace(",", "").replace("_", ""))
+            if not 16 <= value <= 32768:
+                raise ValueError
+        except ValueError:
+            self.screen.warn("Give a length in tokens between 16 and 32768, for example /max 2048.")
+            return
+        self.max_new_tokens = value
+        self.refresh_config()
+        self.screen.ok(f"Answers can now be up to {value:,} tokens long.")
+
+    def cmd_think(self, arg: str) -> None:
+        assert self.session is not None
+        choice = arg.lower()
+        if choice == "show":
+            turn = self.session.last_answer() or (self.session.turns[-1] if self.session.turns else None)
+            if turn is None or not turn.reasoning:
+                self.screen.note("The last answer has no reasoning to show.")
+                return
+            self.screen.rule("reasoning")
+            self.screen.line(turn.reasoning, "asble.think")
+            self.screen.rule()
+            return
+        if choice not in ("on", "off"):
+            mode = self.session.thinking_mode
+            state = {"none": "this model does not think out loud",
+                     "always": "this model always thinks before it answers"}.get(
+                mode, f"thinking is {'on' if self.session.thinking else 'off'}")
+            self.screen.note(f"Use /think on, /think off or /think show ({state}).")
+            return
+        if not self.session.set_thinking(choice == "on"):
+            self.screen.warn("This model cannot switch its thinking: " + (
+                "it always thinks first." if self.session.thinking_mode == "always" else "it does not think out loud."))
+            return
+        self.refresh_config()
+        self.screen.ok(f"Thinking {choice}.")
+
+    def cmd_file(self, arg: str) -> None:
+        if not arg:
+            names = ", ".join(path.name for path, _ in self.pending) or "none"
+            self.screen.note(f"Attached for the next message: {names}. Attach with /file PATH.")
+            return
+        try:
+            path, block = read_attachment(arg)
+        except (ValueError, OSError) as exc:
+            self.screen.error(str(exc))
+            return
+        self.pending.append((path, block))
+        self.screen.ok(f"Attached {path.name} ({path.stat().st_size / 1024:.1f} KB); it goes with your next message.")
+
+    def cmd_save(self, arg: str) -> None:
+        assert self.session is not None
+        if not self.session.exchanges:
+            self.screen.note("Nothing to save yet.")
+            return
+        target = Path(arg).expanduser() if arg else Path.cwd() / time.strftime("asble-chat-%Y%m%d-%H%M%S.md")
+        if target.is_dir():
+            target = target / time.strftime("asble-chat-%Y%m%d-%H%M%S.md")
+        if target.exists() and not self.screen.confirm(f"{target} exists. Replace it?"):
+            return
+        try:
+            target.write_text(transcript_markdown(self.session), encoding="utf-8")
+        except OSError as exc:
+            self.screen.error(f"Could not save: {exc}")
+            return
+        self.screen.ok(f"Saved the conversation to {target}")
+
+    def _pick_block(self, number: str | None) -> tuple[int, Any] | None:
+        assert self.session is not None
+        turn = self.session.last_answer()
+        blocks = code_blocks(turn.answer) if turn else []
+        if not blocks:
+            self.screen.note("The last answer has no code block.")
+            return None
+        if number is None:
+            if len(blocks) > 1:
+                self.screen.note(f"The last answer has {len(blocks)} code blocks; using the last one "
+                                 f"(give a number from 1 to {len(blocks)} to pick another).")
+            return len(blocks), blocks[-1]
+        index = int(number)
+        if not 1 <= index <= len(blocks):
+            self.screen.warn(f"Pick a block from 1 to {len(blocks)}.")
+            return None
+        return index, blocks[index - 1]
+
+    def cmd_code(self, arg: str) -> None:
+        parts = arg.split(maxsplit=1)
+        number = parts[0] if parts and parts[0].isdigit() else None
+        rest = parts[1] if number is not None and len(parts) > 1 else ("" if number is not None else arg)
+        if not rest:
+            self.screen.warn("Say where to save it: /code [N] PATH (for example /code app.py).")
+            return
+        picked = self._pick_block(number)
+        if picked is None:
+            return
+        index, block = picked
+        target = Path(rest).expanduser()
+        if target.is_dir():
+            self.screen.error(f"{target} is a folder; give a file name.")
+            return
+        if not target.parent.exists():
+            self.screen.error(f"The folder {target.parent} does not exist.")
+            return
+        if target.exists() and not self.screen.confirm(f"{target} exists. Replace it?"):
+            return
+        try:
+            target.write_text(block.code, encoding="utf-8")
+        except OSError as exc:
+            self.screen.error(f"Could not save: {exc}")
+            return
+        self.screen.ok(f"Saved code block {index} ({len(block.code.splitlines())} lines) to {target}. "
+                       "It was not run; read it before you run it.")
+
+    def cmd_copy(self, arg: str) -> None:
+        assert self.session is not None
+        if arg.strip():
+            if not arg.strip().isdigit():
+                self.screen.warn("Use /copy for the whole answer or /copy N for code block N.")
+                return
+            picked = self._pick_block(arg.strip())
+            if picked is None:
+                return
+            text, what = picked[1].code, f"code block {picked[0]}"
+        else:
+            turn = self.session.last_answer()
+            if turn is None:
+                self.screen.note("Nothing to copy yet.")
+                return
+            text, what = turn.answer, "the last answer"
+        if len(text) > MAX_COPY_CHARS or not self.screen.rich:
+            self.screen.warn("Cannot copy here; use /save or /code instead.")
+            return
+        payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        self.screen.console.file.write(f"\x1b]52;c;{payload}\x07")
+        self.screen.console.file.flush()
+        self.screen.ok(f"Copied {what} (if your terminal lets programs set the clipboard; otherwise use /save).")
+
+    def cmd_retry(self, arg: str) -> None:
+        assert self.session is not None
+        turn = self.session.undo()
+        if turn is None:
+            self.screen.note("Nothing to retry yet.")
+            return
+        self.send_again(turn)
+
+    def send_again(self, turn: Turn) -> None:
+        from foundation_model.core.errors import FoundationModelError
+
+        assert self.model is not None and self.session is not None
+        try:
+            with self.screen.reply(self.model.label, show_reasoning=self.options.show_reasoning) as view:
+                again = self.session.ask(turn.user, view, typed=turn.typed)
+                view.finish(footer_text(again, self.session))
+        except FoundationModelError as exc:
+            self.screen.error(str(exc))
+        except KeyboardInterrupt:
+            self.screen.note("■ stopped")
+
+    def cmd_undo(self, arg: str) -> None:
+        assert self.session is not None
+        turn = self.session.undo()
+        if turn is None:
+            self.screen.note("Nothing to undo.")
+        else:
+            preview = turn.typed.strip().splitlines()[0][:60] if turn.typed.strip() else ""
+            self.screen.ok(f"Forgot the last exchange (\"{preview}\").")
+
+    def cmd_stats(self, arg: str) -> None:
+        assert self.session is not None and self.model is not None
+        turn = next((t for t in reversed(self.session.turns) if t.stats.prompt_tokens), None)
+        pairs = [("model", f"{self.model.label} ({self.model.title}), {self.model.precision}"),
+                 ("context", f"{self.session.context_used():,} of {self.session.context:,} tokens used"),
+                 ("exchanges", str(len(self.session.exchanges))),
+                 ("sampling", _sampling_text(self.session.config))]
+        if turn is not None:
+            stats = turn.stats
+            pairs += [("last prompt", f"{stats.prompt_tokens:,} tokens, {stats.reused_tokens:,} reused from the "
+                                      f"previous turn, {stats.read_tokens:,} read at {stats.reading_tokens_per_second:,.0f}/s"),
+                      ("last answer", f"{stats.completion_tokens:,} tokens at {stats.tokens_per_second:.1f}/s"
+                                      + (f", {stats.thinking_seconds:.1f} s of it thinking" if turn.reasoning else ""))]
+        self.screen.panel("Statistics", pairs)
+
+    def cmd_info(self, arg: str) -> None:
+        from foundation_model.app.commands import model_pairs
+
+        assert self.model is not None and self.session is not None
+        pairs = model_pairs(self.model.entry, path=self.model.path, training=self.model.training,
+                            precision=self.model.precision, weights_bytes=self.model.weights_bytes)
+        if self.model.adapter:
+            pairs.append(("adapter", f"{self.model.adapter.get('name')} ({self.model.adapter.get('path')})"))
+        pairs.append(("system prompt", self.session.system or "(none)"))
+        self.screen.panel(f"{self.model.label} · {self.model.title}", pairs,
+                          notes=["Runs on this computer's CPU with Asble's own engine; nothing is sent anywhere."])
+
+
+def _short(tokens: int) -> str:
+    return f"{tokens / 1000:.1f}k" if tokens >= 1000 else str(tokens)
+
+
+def _sampling_text(config: Any) -> str:
+    if config is None:
+        return "-"
+    if config.greedy:
+        return "greedy (always the most likely token)"
+    return (f"temperature {config.temperature:g}, top-p {config.top_p:g}, top-k {config.top_k}, "
+            f"repetition penalty {config.repetition_penalty:g}, up to {config.max_new_tokens:,} tokens")

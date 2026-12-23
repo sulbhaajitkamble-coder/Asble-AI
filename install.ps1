@@ -159,8 +159,8 @@
         Write-Host 'installing PyTorch, CPU build (about 200 MB), from download.pytorch.org ...'
         Invoke-Checked 'installing PyTorch' $vpy @('-m', 'pip', 'install', '--disable-pip-version-check', '--index-url', 'https://download.pytorch.org/whl/cpu', 'torch>=2.4')
     }
-    Write-Host 'installing Asble (with numpy, PyYAML, jsonschema and tokenizers from pypi.org) ...'
-    Invoke-Checked 'installing Asble' $vpy @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', ($Src + '[tokenizers]'))
+    Write-Host 'installing Asble (with numpy, PyYAML, jsonschema, tokenizers, rich and prompt_toolkit from pypi.org) ...'
+    Invoke-Checked 'installing Asble' $vpy @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', ($Src + '[tokenizers,cli]'))
     Invoke-Checked 'installing Asble' $vpy @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', '--force-reinstall', '--no-deps', $Src)
     & $vpy -c 'import torch, foundation_model.chat_cli, foundation_model.interop.base_model'
     if ($LASTEXITCODE -ne 0) {

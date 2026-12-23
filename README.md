@@ -2,16 +2,17 @@
 
 **Asble AI By Maitreya**
 
-An AI assistant that runs on your own computer or server. You talk to
-it in a terminal. It runs on the processor (no graphics card needed), and once it is installed
-it needs no internet connection and no account, and it sends your messages nowhere.
+AI models that run on your own computer or server. You talk to them in a terminal. They run on
+the processor (no graphics card needed), and once a model is downloaded Asble needs no internet
+connection and no account, and it sends your messages nowhere.
 
-Asble runs on **Qwen2.5-1.5B-Instruct**, an open model with 1.5 billion parameters that the Qwen
-team (Alibaba Cloud) trained and publishes under the Apache-2.0 licence. Asble's own code runs
-it, with the weights unchanged. A fine-tune with Asble's own data (Run 2) is training now; it
-will be added here only if its evaluation shows that it helps. This is a small model: it can be
-useful for short questions, simple code and everyday writing, and it makes mistakes, including
-confident ones. It is not comparable with large hosted assistants.
+Asble runs **open models trained by other people**: Qwen (Alibaba Cloud), DeepSeek and Hugging
+Face publish them under the Apache-2.0 or MIT licence, and Asble's own engine runs them on the
+CPU with their weights unchanged. Its catalog has 16, from 135 million to 8 billion parameters,
+for chat, code and step-by-step reasoning. The installer sets up **Qwen2.5-1.5B-Instruct**
+(`medium`); `asble pull` adds the others. These are small models: useful for short questions,
+code and everyday writing, and they make mistakes, including confident ones. They are not
+comparable with large hosted assistants.
 
 ## Install and chat with one command
 
@@ -48,19 +49,92 @@ short conversation).
 
 More detail, options and a manual install: [docs/DEPLOY_VPS.md](docs/DEPLOY_VPS.md).
 
+## Use it
+
+| Command | What it does |
+|---|---|
+| `asble` | chat with your default model |
+| `asble -big` | chat with another model: `-small`, `-medium`, `-big`, `-huge`, `-coder`, `-think`, `-r1` ... (table below); any model name works too, as in `asble -qwen3-8b` |
+| `asble models` | list every model: size, memory, licence, installed or not, and whether it fits this computer |
+| `asble pull big` | download a model; it shows the size, licence and source first and asks before downloading |
+| `asble run "question"` | answer once and exit; `cat app.py \| asble run coder "review this"` adds the file to the question |
+| `asble info big` | where a model comes from: publisher, licence, pinned revision, file hashes |
+| `asble default big` | make plain `asble` start that model |
+| `asble rm big` | delete a downloaded model |
+| `asble doctor` | this computer: processor, memory, disk, and which models fit |
+| `asble bench` | measure how fast the model reads and writes on this computer |
+
+A model that is not downloaded yet is offered when you ask for it (`asble -big` shows its size,
+licence and source and asks first). Nothing is downloaded without a yes.
+
+### The models
+
+| For | Use it with | Model | By | Parameters | Download | Memory to chat¹ | Licence |
+|---|---|---|---|---|---|---|---|
+| Chat | `asble -small` | [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) | Qwen | 0.5 B | 1.0 GB | 1.8 GB (int4: 1.3 GB) | Apache-2.0 |
+| Chat | `asble -medium` | [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct) | Qwen | 1.5 B | 3.1 GB | 4.1 GB (int4: 2.2 GB) | Apache-2.0 |
+| Chat | `asble -big` | [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) | Qwen | 4.0 B | 8.1 GB | 10.0 GB (int4: 4.8 GB) | Apache-2.0 |
+| Chat | `asble -huge` | [Qwen2.5-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct) | Qwen | 7.6 B | 15.2 GB | 16.4 GB (int4: 6.3 GB) | Apache-2.0 |
+| Chat | `asble -tiny` | [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) | Hugging Face | 0.1 B | 0.3 GB | 1.2 GB (int4: 1.0 GB) | Apache-2.0 |
+| Chat | `asble -smollm2-360m` | [SmolLM2-360M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct) | Hugging Face | 0.4 B | 0.7 GB | 1.8 GB (int4: 1.3 GB) | Apache-2.0 |
+| Chat | `asble -smol` | [SmolLM2-1.7B-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct) | Hugging Face | 1.7 B | 3.4 GB | 5.8 GB (int4: 3.5 GB) | Apache-2.0 |
+| Code | `asble -coder-small` | [Qwen2.5-Coder-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct) | Qwen | 0.5 B | 1.0 GB | 1.8 GB (int4: 1.3 GB) | Apache-2.0 |
+| Code | `asble -coder` | [Qwen2.5-Coder-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct) | Qwen | 1.5 B | 3.1 GB | 4.1 GB (int4: 2.2 GB) | Apache-2.0 |
+| Code | `asble -coder-big` | [Qwen2.5-Coder-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct) | Qwen | 7.6 B | 15.2 GB | 16.4 GB (int4: 6.3 GB) | Apache-2.0 |
+| Reasoning | `asble -qwen3-0.6b` | [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) | Qwen | 0.6 B | 1.5 GB | 2.9 GB (int4: 2.2 GB) | Apache-2.0 |
+| Reasoning | `asble -think` | [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B) | Qwen | 1.7 B | 4.1 GB | 5.1 GB (int4: 3.1 GB) | Apache-2.0 |
+| Reasoning | `asble -think-big` | [Qwen3-4B-Thinking-2507](https://huggingface.co/Qwen/Qwen3-4B-Thinking-2507) | Qwen | 4.0 B | 8.1 GB | 10.0 GB (int4: 4.8 GB) | Apache-2.0 |
+| Reasoning | `asble -qwen3-8b` | [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) | Qwen | 8.2 B | 16.4 GB | 18.3 GB (int4: 7.4 GB) | Apache-2.0 |
+| Reasoning | `asble -r1` | [DeepSeek-R1-Distill-Qwen-1.5B](https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B) | DeepSeek | 1.8 B | 3.6 GB | 4.5 GB (int4: 2.3 GB) | MIT |
+| Reasoning | `asble -r1-big` | [DeepSeek-R1-Distill-Qwen-7B](https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-7B) | DeepSeek | 7.6 B | 15.2 GB | 16.4 GB (int4: 6.3 GB) | MIT |
+
+¹ Estimated: the weights plus an 8,192-token conversation and the program itself, in bf16 (full
+precision) and in int4. When a model does not fit this computer's memory in bf16, `asble pull`
+stores it in 8 or 4 bits (int8, int4): it then needs less memory and may answer less well (how
+much has not been measured on a real model yet). `asble models` shows the choice for your computer; `asble pull NAME --precision bf16`
+overrides it. The 7B and 8B models answer slowly on a CPU.
+
+The reasoning models write their thinking before the answer; the chat shows it dimmed while it
+is written and then folds it away (`/think show` shows it again). DeepSeek-R1 and
+Qwen3-4B-Thinking always think first; the other Qwen3 models switch with `/think on` and
+`/think off`.
+
+**What has been tested, and what has not.** `medium` (Qwen2.5-1.5B-Instruct) was downloaded,
+run and evaluated on this project's held-out questions. For the other 15 models, each catalog
+entry was checked against the publisher's own files (pinned revision, file sizes and SHA-256
+hashes, configuration, tokenizer settings, chat template and the name and shape of every
+tensor) without downloading the weights, and the importer was tested on tiny models of each
+architecture, whose output must match a reference implementation. None of the 15 has yet been
+run here with its real weights.
+
 ### In the chat
 
 | Type | To |
 |---|---|
-| a message, then Enter | ask something |
-| `/reset` | forget the conversation |
-| `/info` | see where the weights come from |
-| `/help` | list the commands |
-| `/exit` | quit |
+| a message, then Enter | ask; Alt+Enter, or a line ending in `\`, starts a new line |
+| `/model big` | switch to another model; the conversation continues |
+| `/think on`, `/think off` | thinking on or off (Qwen3 models); `/think show` shows the last reasoning |
+| `/file app.py` | attach a text file to your next message (it stays on this computer) |
+| `/code app.py` | save a code block from the last answer to a file; it is never run |
+| `/copy` | copy the last answer (in terminals that allow it) |
+| `/retry`, `/undo` | answer the last message again; forget the last exchange |
+| `/new` | start a new conversation |
+| `/system TEXT` | change the instructions the model gets first |
+| `/temp 0.3`, `/max 2048` | sampling temperature; longest answer, in tokens |
+| `/save` | save the conversation as a Markdown file |
+| `/stats`, `/info` | speed and context use; where the model comes from |
+| `/models`, `/help`, `/exit` | list models; list commands; quit |
 
-Ctrl-C stops an answer that is being written. `asble --stats` prints the speed after each
-answer, and `asble --help` lists every option. How fast it answers depends on your processor; it
-has not been measured on a VPS yet.
+Up and Down go through earlier messages, Tab completes commands and model names, Ctrl+C stops an
+answer that is being written and Ctrl+D quits. After each answer the chat shows how many tokens
+it read and wrote and how fast; the bar at the bottom shows the model and how much of the
+conversation's context is in use.
+
+Models and settings are kept in `/opt/asble` when Asble was installed with the one-command
+installer and you are root, and otherwise in `~/.local/share/asble` (`ASBLE_HOME` chooses
+another folder); on a server, every user can chat with the models in `/opt/asble`. Models are
+downloaded from huggingface.co; to use a mirror, set `HF_ENDPOINT` to its https address. Every
+file is checked against the SHA-256 pinned in Asble's catalog, whichever server sends it.
 
 ## About this codebase
 
@@ -81,8 +155,9 @@ default**. The rest of this page is for developers.
 > * **`asble-qwen2.5-1.5b-instruct`, trained by the Qwen team.** The open model
 >   Qwen2.5-1.5B-Instruct (Apache-2.0), downloaded with the owner's approval and run by this
 >   repository's own Transformer code. Its weights were trained by the Qwen team (Alibaba
->   Cloud), not by this project, and are unchanged. It is the model behind the `asble`
->   terminal chat.
+>   Cloud), not by this project, and are unchanged. It is the `medium` model of the `asble`
+>   terminal chat, and the one its installers set up. The chat's other catalog models are
+>   imported the same way when you download them (`asble pull`).
 >
 > This project has not finished fine-tuning the 1.5B model yet. Run 2, a LoRA fine-tune on the
 > development machine's CPU, was approved by the owner on 2026-12-23 and is training; it has no final results yet. No tokenizer vocabulary
@@ -115,7 +190,7 @@ approval records and checkpoints refer to them.
 | Worked solutions and chat data for the synthetic tasks, identity conversations, replay of the base model's own replies | Implemented and tested; the Run 2 dataset (11,442 training conversations) was authorised by the owner for Run 2 |
 | Evaluation (perplexity, multiple choice, verified-answer tasks in plain and chat format, likelihood of recorded replies, statistics, honest reports) | Implemented. Results exist for Run 1 and for the imported 1.5B model on the held-out synthetic tasks; no public benchmark has been run |
 | Open-model import (safetensors reader, Qwen2 weight importer, pretrained BPE tokenizer wrapper, ChatML template) | Implemented; on three test prompts the imported 1.5B model matches an independent reference implementation (largest logit difference 7.2e-05, same top token at every position) |
-| Terminal chat (`asble`) and its one-command installers (`install.sh` for Linux, `install.ps1` for Windows) | Implemented. The chat runs the imported model on the CPU. The Linux installer ran end to end on Ubuntu 24.04 with the model already in place; the Windows installer has **not been run on Windows yet** |
+| Terminal chat (`asble`) and its one-command installers (`install.sh` for Linux, `install.ps1` for Windows) | Implemented. The chat runs imported models on the CPU: a catalog of 16 open models (`asble models`), downloaded only on request, each file checked against a pinned SHA-256, stored in bf16, int8 or int4. Only Qwen2.5-1.5B-Instruct has been run with its real weights so far. The Linux installer ran end to end on Ubuntu 24.04 with the model already in place; the Windows installer has **not been run on Windows yet** |
 | LoRA adapters (training, saving, loading, merging; the base checkpoint is never changed) | Implemented and tested; Run 2, approved on 2026-12-23, is their first training with real updates and is **in progress** |
 | Code-execution scoring | Partially implemented: opt-in only, in a best-effort sandbox that is **not a security boundary** |
 | Pre-training / SFT / DPO trainers | Pre-training ran for real once (Run 1). LoRA SFT is running for real for the first time (Run 2, in progress). Full SFT and DPO are implemented and run end to end in dry-run tests with a no-op optimizer, but have **never run with real updates** |
@@ -196,7 +271,9 @@ The last command builds the 0.78M-parameter `debug` model with random weights an
 inference path, not to answer anything.
 
 ```bash
-asble                                       # terminal chat with the imported 1.5B model (once installed)
+asble                                       # terminal chat with the default model (once installed)
+asble models                                # the model catalog; asble pull NAME downloads one (it asks first)
+asble-classic --model DIR                   # the first terminal chat, for this project's own checkpoints
 ```
 
 ```bash
@@ -268,13 +345,15 @@ downloads. It finished in 54 minutes; its results are in
 configs/        model, tokenizer, training (templates), data, evaluation, inference, serving
 src/foundation_model/
   core/         configs, flags, errors, metadata, estimates, devices, precision, init
-  architecture/ attention, positional, normalization, feedforward, experts, layers, model
+  architecture/ attention, positional, normalization, feedforward, experts, layers, model,
+                int8/int4 weight quantization
   tokenizer/    byte-level, BPE and pretrained-BPE tokenizers, special tokens, trainer (locked)
-  interop/      safetensors reader and the Qwen2 weight importer
+  interop/      safetensors reader and the weight importers (Qwen2, Qwen3, Llama family)
   adapters/     LoRA adapters (attach, save, load, merge)
   generation/   sampling, processors, stopping, streaming, engine
   runtime/      checkpoint loader, inference runtime, batching, optimization helpers
-  conversation/ messages, chat templates (incl. ChatML), history, context fitting
+  conversation/ messages, chat templates (ChatML, Qwen3 thinking, DeepSeek-R1), history, context fitting
+  app/          the `asble` terminal app: model catalog, downloads, store, chat, screens
   tools/        tool schemas, registry, permissions, dispatcher, built-in tools
   retrieval/    documents, chunking, BM25/vector/hybrid index, RAG prompts with citations
   safety/       input/output validators, redaction (incl. streaming)
@@ -300,6 +379,7 @@ artifacts/      datasets, run outputs, imported models and reports (large files 
 * [Run 1 completion report](docs/RUN_001_REPORT.md)
 * [Run 2 plan (LoRA fine-tune of the 1.5B model)](docs/RUN_002_PLAN.md)
 * [Running Asble on your own server](docs/DEPLOY_VPS.md)
+* [The `asble` terminal app: design, model catalog, storage](docs/CLI_DESIGN.md)
 * [Hardware report (measured)](docs/HARDWARE_REPORT.md)
 * [Evaluation](docs/EVALUATION.md)
 * [Security](docs/SECURITY.md)

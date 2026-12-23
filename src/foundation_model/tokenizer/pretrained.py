@@ -140,11 +140,24 @@ def _parse_tokenizer_json(raw: bytes) -> tuple[dict[str, Any], dict[str, int], l
         tid, content, special = entry.get("id"), entry.get("content"), entry.get("special")
         if not isinstance(tid, int) or isinstance(tid, bool) or not isinstance(content, str) or not content:
             raise TokenizerError(f"invalid added token {entry!r}")
-        if tid < len(vocab) or tid in seen_ids or content in seen_content or content in vocab:
-            raise TokenizerError(f"added token {content!r} (id {tid}) collides with the vocabulary or another added token")
+        if tid in seen_ids or content in seen_content:
+            raise TokenizerError(f"added token {content!r} (id {tid}) collides with another added token")
+        # Some vocabularies (e.g. SmolLM2) also list their added tokens in the BPE vocabulary,
+        # at the same ID.  That is allowed; any other overlap is not.
+        if (tid < len(vocab) or content in vocab) and vocab.get(content) != tid:
+            raise TokenizerError(f"added token {content!r} (id {tid}) collides with the vocabulary")
         seen_ids.add(tid)
         seen_content.add(content)
         added.append(AddedToken(tid, content, bool(special)))
+    inside = {t.content for t in added if t.content in vocab}
+    if inside:
+        # Ordinary text is encoded without the added tokens; it must not be able to produce one
+        # through the BPE merges either, or user text could forge a control token.
+        merges = model.get("merges") or []
+        for merge in merges:
+            pair = merge.split(" ", 1) if isinstance(merge, str) else merge
+            if isinstance(pair, (list, tuple)) and len(pair) == 2 and "".join(map(str, pair)) in inside:
+                raise TokenizerError(f"a BPE merge produces the added token {''.join(map(str, pair))!r}")
     return data, vocab, sorted(added, key=lambda t: t.id), form
 
 
@@ -268,10 +281,12 @@ class PretrainedBPETokenizer(BaseTokenizer):
         raise TokenizerError(f"tokenizer {self.name!r} has no special token {name!r}")
 
     def is_special(self, token_id: int) -> bool:
+        added = self._added.get(token_id)  # first: some vocabularies keep added tokens inside the vocab
+        if added is not None:
+            return added.special
         if 0 <= token_id < self._num_ordinary:
             return False
-        added = self._added.get(token_id)
-        return added.special if added is not None else 0 <= token_id < self._vocab_size
+        return 0 <= token_id < self._vocab_size  # unused padded rows
 
     def special_content(self, token_id: int) -> str:
         added = self._added.get(token_id)

@@ -1,0 +1,317 @@
+"""The ``asble`` commands other than chat: models, pull, rm, info, default, doctor, bench."""
+
+from __future__ import annotations
+
+import importlib.metadata
+import platform
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+from foundation_model.app.catalog import CATALOG, PRECISIONS, CatalogError, CatalogModel, of_kind, resolve
+from foundation_model.app.pull import PullPlan, plan_pull, pull
+from foundation_model.app.store import InstalledModel, Store
+from foundation_model.app.system import (
+    DEFAULT_CONTEXT,
+    Machine,
+    choose_precision,
+    disk_free,
+    fit,
+    machine,
+    memory_needed,
+)
+
+__all__ = ["bench", "doctor", "info", "model_pairs", "offer_pull", "remove", "set_default", "show_models",
+           "show_plan"]
+
+KIND_TITLES = (("chat", "Chat"), ("code", "Coding"), ("reasoning", "Reasoning: thinks step by step before it answers"))
+
+
+def gb(count: float) -> str:
+    return f"{count / 1e9:.1f} GB" if count >= 1e8 else f"{count / 1e6:.0f} MB"
+
+
+def _publisher(model: CatalogModel) -> str:
+    return model.publisher.split(" (")[0]
+
+
+# ---------------------------------------------------------------------------------- models
+def show_models(screen: Any, store: Store, *, host: Machine | None = None) -> None:
+    host = host or machine()
+    installed = {m.name: m for m in store.installed()}
+    default = store.default_model()
+    fancy = bool(screen.rich)
+    marks = {"yes": "✓" if fancy else "yes", "tight": "tight", "no": "✗" if fancy else "no", "unknown": "?"}
+    styles = [None, "asble.accent", None, "asble.dim", None, None, None, None, "asble.dim"] if fancy else None
+    for kind, title in KIND_TITLES:
+        rows = []
+        for model in of_kind([kind]):
+            copy = installed.get(model.name)
+            precision = copy.precision if copy else (choose_precision(model, host) or "int4")
+            mark = ("●" if fancy else "*") if model.name == default else (("✓" if fancy else "+") if copy else "")
+            verdict = fit(model, precision, host)
+            fits: Any = marks[verdict]
+            if fancy:
+                from rich.text import Text
+
+                fits = Text(fits, style={"yes": "asble.ok", "tight": "asble.warn", "no": "asble.err"}.get(verdict, ""))
+            rows.append([mark, ", ".join(model.aliases), model.name, _publisher(model), f"{model.parameters / 1e9:.1f} B",
+                         gb(model.download_bytes), f"{gb(memory_needed(model, precision))} {precision}", fits,
+                         model.license])
+        kwargs = {"styles": styles} if fancy else {}
+        screen.table(title, ["", "alias", "name", "by", "size", "download", "memory", "fits", "licence"], rows,
+                     **kwargs)
+    default_mark, installed_mark = ("●", "✓") if fancy else ("*", "+")
+    screen.note(f"{default_mark} default · {installed_mark} installed · memory: estimated for a {DEFAULT_CONTEXT:,}-token "
+                f"conversation at the precision shown; this computer has {host.memory_available / 1e9:.1f} GB free.")
+    screen.note("Download one: asble pull NAME · chat with one: asble -NAME (for example asble -big)")
+
+
+# ---------------------------------------------------------------------------------- details
+def model_pairs(entry: CatalogModel | None, *, path: Path | None = None, training: dict[str, Any] | None = None,
+                precision: str | None = None, weights_bytes: int | None = None) -> list[tuple[str, str]]:
+    training = training or {}
+    pairs: list[tuple[str, str]] = []
+    if entry is not None:
+        pairs += [("model", f"{entry.title}" + (f"  (alias: {', '.join(entry.aliases)})" if entry.aliases else "")),
+                  ("trained by", entry.trained_by),
+                  ("licence", f"{entry.license} · {entry.license_url}" + (f"\n{entry.license_note}" if entry.license_note else "")),
+                  ("source", f"{entry.url} at revision {entry.revision[:12]}"),
+                  ("size", f"{entry.parameters / 1e9:.2f} billion parameters · up to {entry.context:,} tokens of context"),
+                  ("good for", entry.summary)]
+        thinking = {"none": "answers directly", "hybrid": "can think step by step first (/think on|off)",
+                    "always": "always thinks step by step first"}[entry.thinking]
+        pairs.append(("style", thinking))
+        sampling = ", ".join(f"{k.replace('_', ' ')} {v:g}" for k, v in entry.sampling.items())
+        pairs.append(("sampling", f"{sampling} (the publisher's recommendation)"))
+    else:
+        pairs += [("weights", str(training.get("source_repo") or "this project's own checkpoint")),
+                  ("trained by", str(training.get("trained_by") or "unknown")),
+                  ("licence", str(training.get("license") or "unknown"))]
+        if training.get("source_revision"):
+            pairs.append(("revision", str(training["source_revision"])[:12]))
+    if path is not None:
+        stored = f"{path}"
+        if precision:
+            stored += f" · {precision}"
+        if weights_bytes:
+            stored += f" · {gb(weights_bytes)}"
+        pairs.append(("stored at", stored))
+    return pairs
+
+
+def info(screen: Any, store: Store, name: str) -> int:
+    try:
+        entry = resolve(name)
+    except CatalogError as exc:
+        copy = store.get(name)
+        if copy is None:
+            screen.error(str(exc))
+            return 2
+        screen.panel(copy.name, model_pairs(None, path=copy.path, precision=copy.precision,
+                                            weights_bytes=copy.weights_bytes))
+        return 0
+    copy = store.get(entry.name)
+    pairs = model_pairs(entry, path=copy.path if copy else None, precision=copy.precision if copy else None,
+                        weights_bytes=copy.weights_bytes if copy else None)
+    if copy is None:
+        pairs.append(("installed", f"no · asble pull {entry.aliases[0] if entry.aliases else entry.name}"))
+    host = machine()
+    memory = " · ".join(f"{p} {gb(memory_needed(entry, p))} ({fit(entry, p, host)})" for p in PRECISIONS)
+    pairs.append(("memory to chat", memory + f"  ·  {gb(host.memory_available)} free now"))
+    files = [f"{f.name}  {gb(f.size)}  sha256 {f.sha256[:16]}..." for f in entry.files]
+    pairs.append(("files", "\n".join(files)))
+    screen.panel(f"{entry.name}", pairs, notes=[
+        "Every file is pinned to this revision and checked against its SHA-256 when it is downloaded.",
+        "The weights are converted to Asble's own format and run by Asble's own engine on this computer."])
+    return 0
+
+
+# ---------------------------------------------------------------------------------- pull
+def show_plan(screen: Any, plan: PullPlan, *, chosen_automatically: bool, mirror: str | None = None) -> None:
+    model = plan.model
+    remaining, total = plan.download_bytes, model.download_bytes
+    download = gb(total) if remaining >= total else f"{gb(remaining)} left of {gb(total)} (resuming)"
+    stored = f"{plan.precision} · {gb(model.weights_bytes[plan.precision])}"
+    if chosen_automatically and plan.precision != "bf16":
+        stored += f" (full precision, bf16, would need {gb(memory_needed(model, 'bf16'))} of memory)"
+    pairs = [("model", f"{model.title}" + (f"  ({', '.join(model.aliases)})" if model.aliases else "")),
+             ("trained by", model.trained_by),
+             ("licence", f"{model.license} · {model.license_url}" + (f"\n{model.license_note}" if model.license_note else "")),
+             ("from", f"{model.url} (revision {model.revision[:12]})" + (f"\nthrough the mirror {mirror}" if mirror else "")),
+             ("download", f"{download} in {len(model.files)} files, each checked against its SHA-256"),
+             ("stored as", stored),
+             ("memory", f"about {gb(plan.memory_needed)} to chat; {gb(plan.memory_available)} free now")]
+    for path, needed, free in plan.disk:
+        pairs.append(("disk", f"{gb(needed)} needed under {path}, {gb(free)} free"))
+    notes = ["The raw download is deleted after conversion unless you pass --keep-download."]
+    if plan.precision == "int4":
+        notes.append("int4 stores weights in 4 bits: it fits in less memory but answers measurably less well than bf16.")
+    screen.panel(f"Download {model.name}", pairs, notes=notes)
+
+
+def offer_pull(screen: Any, store: Store, model: CatalogModel, *, precision: str = "auto", assume_yes: bool = False,
+               keep_download: bool = False) -> InstalledModel | None:
+    """Show what downloading ``model`` involves, ask, then download, verify and convert it."""
+    from foundation_model.app.catalog import HF, hf_endpoint
+    from foundation_model.interop.base_model import FetchError
+
+    try:
+        endpoint = hf_endpoint()
+    except CatalogError as exc:
+        screen.error(str(exc))
+        return None
+    plan = plan_pull(store, model, precision)
+    if plan.already_installed is not None:
+        screen.note(f"{model.name} is already installed ({plan.already_installed.precision}, "
+                    f"{plan.already_installed.path}).")
+        return plan.already_installed
+    show_plan(screen, plan, chosen_automatically=precision == "auto", mirror=None if endpoint == HF else endpoint)
+    problems = plan.problems()
+    if problems:
+        for problem in problems:
+            screen.error(problem)
+        return None
+    if plan.memory_fit == "no":
+        screen.warn(f"{model.name} needs about {gb(plan.memory_needed)} of memory and {gb(plan.memory_available)} is free "
+                    "now: it may not load on this computer.")
+    if not assume_yes:
+        if not screen.interactive:
+            screen.error("Not downloading without a yes: run it in a terminal, or add --yes.")
+            return None
+        host = urllib.parse.urlparse(endpoint).hostname
+        if not screen.confirm(f"Download {gb(plan.download_bytes)} from {host}?"):
+            screen.note("Nothing was downloaded.")
+            return None
+    started = time.monotonic()
+    try:
+        with screen.pull_progress(model.download_bytes) as on_event:
+            installed = pull(plan, approved=True, keep_download=keep_download, on_event=on_event)
+    except KeyboardInterrupt:
+        screen.warn(f"Stopped. What was downloaded is kept: `asble pull {model.name}` resumes.")
+        return None
+    except (FetchError, OSError) as exc:
+        screen.error(f"Could not install {model.name}: {exc}")
+        return None
+    seconds = time.monotonic() - started
+    screen.ok(f"Installed {model.name} ({installed.precision}, {gb(installed.weights_bytes)}) in {seconds / 60:.1f} min "
+              f"at {installed.path}")
+    if store.load_settings().get("default_model") is None and len(store.installed()) == 1:
+        store.set_default(model.name)
+        screen.note(f"{model.name} is now the default: plain `asble` starts it.")
+    return installed
+
+
+def remove(screen: Any, store: Store, name: str, *, assume_yes: bool = False) -> int:
+    copy = store.get(name)
+    if copy is None:
+        screen.error(f"{name} is not installed (asble models lists what is).")
+        return 2
+    if copy.shared:
+        screen.error(f"{copy.name} was installed for everyone in {copy.path.parent}; remove it as its owner "
+                     f"(for example: sudo asble rm {copy.name}).")
+        return 2
+    question = f"Delete {copy.name} ({gb(copy.weights_bytes)}) at {copy.path}?"
+    if not assume_yes and not screen.confirm(question):
+        screen.note("Nothing was deleted.")
+        return 1
+    store.remove(copy)
+    screen.ok(f"Deleted {copy.name}.")
+    return 0
+
+
+def set_default(screen: Any, store: Store, name: str) -> int:
+    copy = store.get(name)
+    if copy is None:
+        screen.error(f"{name} is not installed; download it first with asble pull {name}.")
+        return 2
+    store.set_default(copy.name)
+    screen.ok(f"Plain `asble` now starts {copy.name}.")
+    return 0
+
+
+# ---------------------------------------------------------------------------------- doctor
+def _version(package: str) -> str | None:
+    try:
+        return importlib.metadata.version(package)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def doctor(screen: Any, store: Store) -> int:
+    host = machine()
+    import torch
+
+    pairs = [("system", f"{host.system} · Python {platform.python_version()} · PyTorch {torch.__version__}"),
+             ("processor", f"{host.cpu} · {host.cores} threads" + (f" · {', '.join(host.features)}" if host.features else "")),
+             ("memory", f"{host.memory_total / 1e9:.1f} GB, {host.memory_available / 1e9:.1f} GB free"),
+             ("models folder", f"{store.home} · {disk_free(store.home) / 1e9:.1f} GB free on its disk")]
+    extras = [(name, _version(name)) for name in ("rich", "prompt_toolkit", "tokenizers")]
+    pairs.append(("interface", ", ".join(f"{n} {v}" if v else f"{n} missing" for n, v in extras)))
+    installed = store.installed()
+    if installed:
+        lines = [f"{m.name}: {m.precision}, {gb(m.weights_bytes)}" + (" (installer's folder)" if m.legacy else "")
+                 for m in installed]
+        pairs.append(("installed", "\n".join(lines)))
+    else:
+        pairs.append(("installed", "none yet · asble pull medium"))
+    fitting = [m for m in CATALOG if choose_precision(m, host) is not None]
+    pairs.append(("fits here", f"{len(fitting)} of {len(CATALOG)} catalog models "
+                               f"(largest: {max(fitting, key=lambda m: m.parameters).name if fitting else 'none'})"))
+    notes = []
+    if any(v is None for n, v in extras if n in ("rich", "prompt_toolkit")):
+        notes.append("Install the terminal interface with: pip install 'foundation-model[cli]' "
+                     "(the plain interface works without it).")
+    if _version("tokenizers") is None:
+        notes.append("The tokenizers package is missing; imported models need it.")
+    screen.panel("asble doctor", pairs, notes=notes)
+    return 0
+
+
+# ---------------------------------------------------------------------------------- bench
+BENCH_TEXT = ("The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. "
+              "How vexingly quick daft zebras jump! Sphinx of black quartz, judge my vow. ")
+
+
+def bench(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens: int = 64) -> int:
+    """Reading and writing speed of the loaded model on this computer (measured now)."""
+    from foundation_model.generation.config import GenerationConfig
+
+    runtime = app_open.model.runtime
+    tokenizer = runtime.tokenizer
+    ids = (tokenizer.encode(BENCH_TEXT * (prompt_tokens // 8 + 1)))[:prompt_tokens]
+    config = GenerationConfig(max_new_tokens=new_tokens, do_sample=False, stop_on_eos=False)
+    marks: dict[str, float] = {}
+    with screen.status(f"Measuring {app_open.model.label}: reading {len(ids)} tokens, writing {new_tokens} ..."):
+        started = time.monotonic()
+        written = 0
+        for chunk in runtime.stream_prepared(ids, config, on_prefill=lambda d, t: marks.setdefault("read", time.monotonic())
+                                             if d >= t else None):
+            written = chunk.completion_tokens or written
+        ended = time.monotonic()
+    read_at = marks.get("read", ended)
+    reading = len(ids) / max(read_at - started, 1e-9)
+    writing = written / max(ended - read_at, 1e-9)
+    screen.panel(f"bench · {app_open.model.label}", [
+        ("model", f"{app_open.model.title}, {app_open.model.precision}"),
+        ("reading", f"{reading:,.0f} tokens/s ({len(ids)} tokens in {read_at - started:.2f} s)"),
+        ("writing", f"{writing:,.1f} tokens/s ({written} tokens in {ended - read_at:.2f} s, greedy)"),
+        ("threads", str(_threads()))],
+        notes=["Measured just now on this computer; other programs running at the same time slow it down."])
+    return 0
+
+
+def _threads() -> int:
+    import torch
+
+    return int(torch.get_num_threads())
+
+
+def stdin_text() -> str | None:
+    """Text piped into ``asble run`` (None when stdin is a terminal)."""
+    if sys.stdin is None or sys.stdin.isatty():
+        return None
+    data = sys.stdin.read()
+    return data if data.strip() else None

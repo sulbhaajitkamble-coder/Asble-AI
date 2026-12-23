@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import random
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -142,15 +142,61 @@ class _Row:
     stop_detail: str | None = None
 
 
+@dataclass
+class PromptCache:
+    """The KV cache of one conversation, kept between requests (one prompt at a time).
+
+    A chat re-sends the whole conversation every turn.  Passed to :meth:`GenerationEngine.start`,
+    this keeps the keys and values computed for the previous request and reuses the longest
+    common prefix with the new prompt, so only the new tokens are read.  Results are the
+    same as without it, up to floating-point rounding.
+    """
+
+    cache: KVCache | None = None
+    token_ids: list[int] = field(default_factory=list)  # tokens whose keys/values ``cache`` holds
+    reused_tokens: int = 0  # prompt tokens the last request did not have to read again
+
+    def clear(self) -> None:
+        if self.cache is not None:
+            self.cache.reset()
+        self.cache = None
+        self.token_ids = []
+
+    def memory_bytes(self) -> int:
+        return self.cache.memory_bytes() if self.cache is not None else 0
+
+
+def _common_prefix(a: Sequence[int], b: Sequence[int]) -> int:
+    n = min(len(a), len(b))
+    i = 0
+    while i < n and a[i] == b[i]:
+        i += 1
+    return i
+
+
 class DecodeSession:
     """State of one batched decoding run.  Advance with :meth:`step` until :attr:`done`."""
 
     def __init__(
-        self, engine: GenerationEngine, prompts: Sequence[Sequence[int]], configs: Sequence[GenerationConfig]
+        self,
+        engine: GenerationEngine,
+        prompts: Sequence[Sequence[int]],
+        configs: Sequence[GenerationConfig],
+        *,
+        prompt_cache: PromptCache | None = None,
+        prefill_chunk: int | None = None,
+        on_prefill: Callable[[int, int], None] | None = None,
     ) -> None:
         if len(configs) != len(prompts):
             raise GenerationError("need exactly one GenerationConfig per prompt")
+        if prompt_cache is not None and (len(prompts) != 1 or engine.options.cache != "dynamic"):
+            raise GenerationError("a PromptCache works with one prompt at a time and the dynamic KV cache")
+        if prefill_chunk is not None and prefill_chunk < 1:
+            raise GenerationError("prefill_chunk must be >= 1")
         self.engine = engine
+        self._prompt_cache = prompt_cache
+        self._fed: list[int] | None = None  # every token whose keys/values are in the cache (one prompt only)
+        self._consistent = True  # False while a model call is in flight (an interrupted call leaves a bad cache)
         self.configs = list(configs)
         self.config = self.configs[0]  # shared (batch-key) settings
         self.started = time.monotonic()
@@ -195,14 +241,47 @@ class DecodeSession:
         max_prompt = max(len(p) for p in live_prompts)
         self._cache_len = max_prompt
         capacity = min(engine.max_seq_len, max_prompt + max(self.configs[i].max_new_tokens for i in self._active))
-        self._cache = engine.allocate_cache(batch, capacity)
+        reuse = 0
+        held = self._prompt_cache
+        if held is not None:
+            prompt = live_prompts[0]
+            if held.cache is not None:
+                reuse = min(_common_prefix(held.token_ids, prompt), len(prompt) - 1)  # read >= 1 token for logits
+            if reuse > 0:
+                assert held.cache is not None
+                held.cache.crop(reuse)
+                self._cache = held.cache
+            else:
+                held.clear()
+                self._cache = engine.allocate_cache(batch, capacity)
+            held.cache, held.token_ids, held.reused_tokens = None, [], reuse  # this session owns it until close()
+            self._fed = list(prompt[:reuse])  # grows as the rest of the prompt is read
+        else:
+            self._cache = engine.allocate_cache(batch, capacity)
         ids = torch.full((batch, max_prompt), engine.tokenizer.pad_id, dtype=torch.long)
         mask = torch.zeros((batch, max_prompt), dtype=torch.long)
         for i, prompt in enumerate(live_prompts):
             ids[i, max_prompt - len(prompt) :] = torch.tensor(list(prompt), dtype=torch.long)
             mask[i, max_prompt - len(prompt) :] = 1
         self._mask = mask.to(device)
-        self._next_logits = engine.forward(ids.to(device), self._mask, self._cache, self)
+        # One prompt is read in chunks (with progress); a padded batch is read in one call.
+        chunk = (prefill_chunk or max_prompt) if batch == 1 else max_prompt
+        total = max_prompt - reuse
+        try:
+            start = reuse
+            while start < max_prompt:
+                end = min(max_prompt, start + chunk)
+                self._consistent = False
+                self._next_logits = engine.forward(ids[:, start:end].to(device), self._mask[:, :end], self._cache, self)
+                self._consistent = True
+                if self._fed is not None:
+                    self._fed.extend(live_prompts[0][start:end])
+                start = end
+                if on_prefill is not None:
+                    on_prefill(end - reuse, total)
+        except BaseException:
+            self.close()
+            raise
 
     # ----------------------------------------------------------------------------------
     @property
@@ -279,7 +358,11 @@ class DecodeSession:
             tokens = tokens.index_select(0, keep_idx)
             self._active = [self._active[p] for p in keep]
         self._mask = torch.cat([self._mask, torch.ones_like(self._mask[:, :1])], dim=1)
+        self._consistent = False
         self._next_logits = self.engine.forward(tokens.view(-1, 1), self._mask, self._cache, self)
+        self._consistent = True
+        if self._fed is not None:
+            self._fed.append(int(tokens[0]))
         self._cache_len += 1
         return events
 
@@ -324,9 +407,15 @@ class DecodeSession:
         return out
 
     def close(self) -> None:
-        """Release the KV cache."""
+        """Release the KV cache (or hand it back to the :class:`PromptCache`, when one was given)."""
         if self._cache is not None:
-            self._cache.reset()
+            held = self._prompt_cache
+            if held is not None and self._consistent and self._fed is not None:
+                held.cache, held.token_ids = self._cache, list(self._fed)
+            else:
+                self._cache.reset()
+                if held is not None:
+                    held.clear()
             self._cache = None
 
 
@@ -438,6 +527,10 @@ class GenerationEngine:
         self,
         prompts: Sequence[Sequence[int]],
         config: GenerationConfig | Sequence[GenerationConfig] | None = None,
+        *,
+        prompt_cache: PromptCache | None = None,
+        prefill_chunk: int | None = None,
+        on_prefill: Callable[[int, int], None] | None = None,
     ) -> DecodeSession:
         """Begin decoding ``prompts``.
 
@@ -455,7 +548,8 @@ class GenerationEngine:
                 raise GenerationError("need exactly one GenerationConfig per prompt")
             if len({c.batch_key() for c in configs}) > 1:
                 raise GenerationError("rows with different sampling settings cannot share a batch")
-        return DecodeSession(self, checked, configs)
+        return DecodeSession(self, checked, configs, prompt_cache=prompt_cache, prefill_chunk=prefill_chunk,
+                             on_prefill=on_prefill)
 
     def generate_batch(
         self,
@@ -474,7 +568,15 @@ class GenerationEngine:
     def generate_text(self, prompt: str, config: GenerationConfig | None = None, *, add_bos: bool | None = None) -> GenerationResult:
         return self.generate(self.tokenizer.encode(prompt, add_bos=add_bos), config)
 
-    def stream(self, prompt_ids: Sequence[int], config: GenerationConfig | None = None) -> Iterator[StreamChunk]:
+    def stream(
+        self,
+        prompt_ids: Sequence[int],
+        config: GenerationConfig | None = None,
+        *,
+        prompt_cache: PromptCache | None = None,
+        prefill_chunk: int | None = None,
+        on_prefill: Callable[[int, int], None] | None = None,
+    ) -> Iterator[StreamChunk]:
         """Yield text deltas for one prompt as tokens are generated.
 
         The first chunk carries the weights-status warning when the model is untrained;
@@ -483,7 +585,8 @@ class GenerationEngine:
         the next chunk, so the chunks' ``token_ids`` concatenate to exactly the
         ``token_ids`` that :meth:`generate` returns (terminating stop tokens excluded).
         """
-        session = self.start([prompt_ids], config)
+        session = self.start([prompt_ids], config, prompt_cache=prompt_cache, prefill_chunk=prefill_chunk,
+                             on_prefill=on_prefill)
         warning = self.weights_status.warning
         row = session.rows[0]
         pending: list[int] = []

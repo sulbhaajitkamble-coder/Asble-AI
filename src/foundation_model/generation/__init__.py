@@ -19,6 +19,7 @@ _LAZY = {
     "DecodeSession": "foundation_model.generation.engine",
     "EngineOptions": "foundation_model.generation.engine",
     "TokenEvent": "foundation_model.generation.engine",
+    "PromptCache": "foundation_model.generation.engine",
     "build_processors": "foundation_model.generation.sampling",
     "sample_next_tokens": "foundation_model.generation.sampling",
 }

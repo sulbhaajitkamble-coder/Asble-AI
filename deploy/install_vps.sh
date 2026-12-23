@@ -21,6 +21,7 @@
 #   4. with --adapter DIR, copies a LoRA adapter into PREFIX/adapter (it never replaces a
 #      different adapter that is already there);
 #   5. installs the `asble` command in /usr/local/bin (or --bin-dir) and asks one short question.
+#      `asble pull NAME` adds other models later (asble models lists them); it asks first.
 #
 # Other options: --skip-test (no test question), --help.  The script refuses to touch a PREFIX or
 # an `asble` command that it did not create.  The chat runs entirely on this server.  If memory
@@ -119,8 +120,8 @@ else
   echo "installing PyTorch, CPU build (about 200 MB), from download.pytorch.org ..."
   "$PY" -m pip install --quiet --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu "torch>=2.4"
 fi
-echo "installing Asble from $REPO_DIR (with numpy, PyYAML, jsonschema and tokenizers from pypi.org) ..."
-"$PY" -m pip install --quiet --disable-pip-version-check "${REPO_DIR}[tokenizers]"
+echo "installing Asble from $REPO_DIR (with numpy, PyYAML, jsonschema, tokenizers, rich and prompt_toolkit from pypi.org) ..."
+"$PY" -m pip install --quiet --disable-pip-version-check "${REPO_DIR}[tokenizers,cli]"
 "$PY" -m pip install --quiet --disable-pip-version-check --force-reinstall --no-deps "$REPO_DIR"  # this checkout's code
 FM_CONFIG_DIR="$REPO_DIR/configs" "$VENV/bin/fm" info >/dev/null \
   || die "the package was installed but does not start; see: FM_CONFIG_DIR=$REPO_DIR/configs $VENV/bin/fm info"
@@ -161,7 +162,7 @@ if [ -n "$ADAPTER_SRC" ]; then
     echo "adapter installed in $ADAPTER"
   fi
 elif [ -f "$ADAPTER/adapter_config.json" ]; then
-  echo "keeping the adapter in $ADAPTER (asble uses it; asble --no-adapter answers without it)"
+  echo "keeping the adapter in $ADAPTER (asble uses it with this base model; asble --no-adapter answers without it)"
 else
   echo "no adapter: asble answers with the base model as published"
 fi
@@ -169,11 +170,11 @@ fi
 step "5/5 the asble command"
 cat > "$LAUNCHER.new" <<EOF
 #!/bin/sh
-# Asble terminal chat, $LAUNCHER_TAG from $REPO_DIR
-# If memory runs out, the kernel stops the chat before other programs on this server.
+# Asble, $LAUNCHER_TAG from $REPO_DIR
+# The models in $PREFIX can be used by every user of this server; root also downloads into it.
+# If memory runs out, the kernel stops Asble before other programs on this server.
 echo 1000 > /proc/self/oom_score_adj 2>/dev/null || true
-export ASBLE_MODEL="\${ASBLE_MODEL:-$MODEL}"
-if [ -z "\${ASBLE_ADAPTER:-}" ] && [ -f "$ADAPTER/adapter_config.json" ]; then export ASBLE_ADAPTER="$ADAPTER"; fi
+export ASBLE_SHARED_HOME="\${ASBLE_SHARED_HOME:-$PREFIX}"
 exec "$VENV/bin/asble" "\$@"
 EOF
 chmod 755 "$LAUNCHER.new"
@@ -181,7 +182,7 @@ mv "$LAUNCHER.new" "$LAUNCHER"
 echo "installed $LAUNCHER"
 if [ "$RUN_TEST" = 1 ]; then
   echo "asking one short question (loading the model takes a little while) ..."
-  printf 'In one sentence, who are you?\n' | "$LAUNCHER" --greedy --max-new-tokens 48 --stats
+  "$LAUNCHER" run --greedy --max-new-tokens 48 --stats "In one sentence, who are you?" < /dev/null
 fi
 echo
-echo "Done.  Start a conversation with:  asble        (asble --help lists the options)"
+echo "Done.  Start a conversation with:  asble        (asble models lists the other models; asble --help the options)"
