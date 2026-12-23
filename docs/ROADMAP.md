@@ -12,14 +12,17 @@ approval process in [TRAINING_GUIDE.md](TRAINING_GUIDE.md).
 * **Open-model support:** a safetensors weight importer, a tokenizer wrapper for `tokenizer.json`,
   the ChatML template and LoRA adapters. Qwen2.5-1.5B-Instruct was downloaded with the owner's
   approval and imported; it runs the `asble` terminal chat.
+* **Run 2** (approved, finished): LoRA fine-tuning of the imported model on this CPU. On the
+  held-out synthetic tasks, 61.1% → 70.7% (direct) and 78.0% → 93.3% (step by step); see
+  [RUN_002_REPORT.md](RUN_002_REPORT.md).
 
 ## Next
 
-1. **Run 2 (approved on 2026-12-23, training).** LoRA fine-tuning of the imported model on this CPU, about 4.4
-   hours with a 5.5-hour limit; see [RUN_002_PLAN.md](RUN_002_PLAN.md).
-2. **Deployment to the owner's VPS.** It needs a private Git repository, which the owner is
-   creating, and SSH access set up by the owner. The 1.5B model in bfloat16 needs about 3.5 GB
-   of the server's 8 GB.
+1. **Publishing the Run 2 adapter (owner decision).** It passed the plan's checks, but in chat
+   it can still invent details about itself.
+2. **Deployment to the owner's VPS.** The install commands are in
+   [DEPLOY_VPS.md](DEPLOY_VPS.md); the owner runs them on the server. The 1.5B model in bfloat16
+   needs about 3.5 GB of the server's 8 GB.
 3. **A terminal coding assistant** on top of the chat, with an allowlist of tools, approval
    before any command runs, and no automatic execution of generated shell commands.
 4. **Rented-GPU fine-tuning of a larger open model (owner approval for every spend).** A 7B
@@ -60,8 +63,8 @@ approval process in [TRAINING_GUIDE.md](TRAINING_GUIDE.md).
 
 ## Post-training (owner approval)
 
-* SFT and DPO runs on owner-supplied conversation and preference data (Run 2 is the first
-  proposed SFT run, on locally generated data).
+* SFT and DPO runs on owner-supplied conversation and preference data (Run 2 was the first
+  SFT run: LoRA, on locally generated data).
 * Online RL: a rollout engine, reward models or verifiers, and a value model. Today only the
   clipped policy loss exists.
 

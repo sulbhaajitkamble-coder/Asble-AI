@@ -160,8 +160,12 @@ default**. The rest of this page is for developers.
 >   terminal chat, and the one its installers set up. The chat's other catalog models are
 >   imported the same way when you download them (`asble pull`).
 >
-> This project has not finished fine-tuning the 1.5B model yet. Run 2, a LoRA fine-tune on the
-> development machine's CPU, was approved by the owner on 2026-12-23 and is training; it has no final results yet. No tokenizer vocabulary
+> Run 2, a LoRA fine-tune of the 1.5B model on the development machine's CPU, finished on
+> 2026-12-23. It stopped at its 5.5-hour limit, after 83% of the planned steps. On this project's
+> held-out synthetic tasks it raised accuracy from 61.1% to 70.7% (direct answers) and from 78.0%
+> to 93.3% (step by step), with no drift on general requests. In chat spot checks it can still
+> invent details about itself. Its adapter is not published yet, so the chat runs the base
+> model; see the [Run 2 report](docs/RUN_002_REPORT.md). No tokenizer vocabulary
 > has been learned here. The tests check the *software* (shapes, masks, numerics, guards,
 > protocols) on synthetic tensors and tiny models. They say nothing about intelligence or
 > quality, and this project makes no comparison with GPT, Claude, Gemini or any other model.
@@ -192,9 +196,9 @@ approval records and checkpoints refer to them.
 | Evaluation (perplexity, multiple choice, verified-answer tasks in plain and chat format, likelihood of recorded replies, statistics, honest reports) | Implemented. Results exist for Run 1 and for the imported 1.5B model on the held-out synthetic tasks; no public benchmark has been run |
 | Open-model import (safetensors reader, Qwen2 weight importer, pretrained BPE tokenizer wrapper, ChatML template) | Implemented; on three test prompts the imported 1.5B model matches an independent reference implementation (largest logit difference 7.2e-05, same top token at every position) |
 | Terminal chat (`asble`) and its one-command installers (`install.sh` for Linux, `install.ps1` for Windows) | Implemented. The chat runs imported models on the CPU: a catalog of 16 open models (`asble models`), downloaded only on request, each file checked against a pinned SHA-256, stored in bf16, int8 or int4. Only Qwen2.5-1.5B-Instruct has been run with its real weights so far. The Linux installer ran end to end on Ubuntu 24.04 with the model already in place; the Windows installer has **not been run on Windows yet** |
-| LoRA adapters (training, saving, loading, merging; the base checkpoint is never changed) | Implemented and tested; Run 2, approved on 2026-12-23, is their first training with real updates and is **in progress** |
+| LoRA adapters (training, saving, loading, merging; the base checkpoint is never changed) | Implemented and tested. Run 2 (2026-12-23) was their first training with real updates; see the [report](docs/RUN_002_REPORT.md). Its adapter is not published yet |
 | Code-execution scoring | Partially implemented: opt-in only, in a best-effort sandbox that is **not a security boundary** |
-| Pre-training / SFT / DPO trainers | Pre-training ran for real once (Run 1). LoRA SFT is running for real for the first time (Run 2, in progress). Full SFT and DPO are implemented and run end to end in dry-run tests with a no-op optimizer, but have **never run with real updates** |
+| Pre-training / SFT / DPO trainers | Pre-training ran for real once (Run 1). LoRA SFT ran for real once (Run 2). Full SFT and DPO are implemented and run end to end in dry-run tests with a no-op optimizer, but have **never run with real updates** |
 | Training controls (health monitor, stop command, resource budgets, preflight, protected `original`/`best` checkpoints, checkpoint tools) | Implemented, tested and used in Run 1 |
 | Online RL, multimodal encoders | Interface only |
 
@@ -379,6 +383,7 @@ artifacts/      datasets, run outputs, imported models and reports (large files 
 * [Training plan: approaches, model review, tokenizer findings, Run 1 proposal](docs/TRAINING_PLAN.md)
 * [Run 1 completion report](docs/RUN_001_REPORT.md)
 * [Run 2 plan (LoRA fine-tune of the 1.5B model)](docs/RUN_002_PLAN.md)
+* [Run 2 completion report](docs/RUN_002_REPORT.md)
 * [Running Asble on your own server](docs/DEPLOY_VPS.md)
 * [The `asble` terminal app: design, model catalog, storage](docs/CLI_DESIGN.md)
 * [Hardware report (measured)](docs/HARDWARE_REPORT.md)

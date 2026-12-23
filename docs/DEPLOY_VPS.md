@@ -7,8 +7,8 @@ you close it, the conversation is gone.
 
 **What you get.** Asble runs on **Qwen2.5-1.5B-Instruct**, an open model with 1.5 billion
 parameters. The Qwen team at Alibaba Cloud trained it and publishes it under the Apache-2.0
-licence. This project imports it unchanged. Run 2's LoRA adapter can be added on top once it has
-been evaluated (see "Adding the fine-tuned adapter" below).
+licence. This project imports it unchanged. Run 2's LoRA adapter has been evaluated but is not
+published yet (see "Adding the fine-tuned adapter" below).
 
 This is a small model. It can be useful for short questions, simple code and everyday writing.
 It also makes mistakes, including confident ones, and it is not comparable with large hosted
@@ -182,10 +182,12 @@ Useful options:
 
 ## Adding the fine-tuned adapter
 
-Run 2 trains a LoRA adapter (66 MB) on this project's data. It will be added **only if its
-evaluation shows that it helps**; [RUN_002_PLAN.md](RUN_002_PLAN.md) explains how it is judged.
-If it is shipped, the repository will contain it and this section will give the command that
-installs it. `asble` then uses it automatically, and `asble --no-adapter` answers without it.
+Run 2 trained a LoRA adapter (66 MB) on this project's data. Its evaluation
+([RUN_002_REPORT.md](RUN_002_REPORT.md)) found that it helps on the synthetic tasks and does
+not drift on general requests, but in chat it can still invent details about itself. It is
+**not published yet**: the owner decides whether it ships. If it does, this section will give
+the command that installs it. `asble` then uses it automatically, and `asble --no-adapter`
+answers without it.
 
 ## Updating and removing
 

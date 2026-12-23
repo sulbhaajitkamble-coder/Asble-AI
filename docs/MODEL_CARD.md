@@ -90,18 +90,29 @@ writing or coding ability, which have not been measured here.
 
 The full report is [RUN_001_REPORT.md](RUN_001_REPORT.md).
 
-## Fine-tuning in progress (Run 2)
+## Fine-tuning (Run 2)
 
-Run 2 trains a LoRA adapter for `asble-qwen2.5-1.5b-instruct` on the development machine's
-CPU. Its data is:
+Run 2 trained a LoRA adapter for `asble-qwen2.5-1.5b-instruct` on the development machine's
+CPU. The base weights are unchanged. The adapter is **not published yet**, so the published
+chat runs the base model described above.
 
-* worked solutions for the synthetic tasks;
-* conversations about its identity;
-* the base model's own replies to general prompts, to limit drift.
+* **Data:** 11,442 training conversations, all made locally: worked solutions and direct
+  answers for the synthetic tasks, conversations about its identity, and the base model's own
+  replies to general prompts, to limit drift.
+* **Compute:** 5.5 hours on 4 CPU cores, at no cost. It stopped at its time limit after 591 of
+  715 steps. The best checkpoint (step 260) is the one evaluated.
+* **Results, same test set and settings as above:**
 
-The base weights stay unchanged. Run 2 was **approved by the owner on 2026-12-23 and is training**; it has no final results
-yet. When it finishes, this card
-will report its data, compute and measured results.
+  | Format | Questions | Base model | With the adapter |
+  |---|---|---|---|
+  | direct | 750 | 61.1% (strict 54.7%) | 70.7% (strict 70.7%) |
+  | reasoning | 300 | 78.0% (strict 57.0%) | 93.3% (strict 93.3%) |
+
+* **Drift:** none found on 46 held-out general prompts.
+* **Limitations:** the gains are on the task kinds it was trained on. In chat spot checks it
+  still invented details about itself and got 17 × 23 wrong.
+
+The full report is [RUN_002_REPORT.md](RUN_002_REPORT.md).
 
 ## Licence of this project's own work
 

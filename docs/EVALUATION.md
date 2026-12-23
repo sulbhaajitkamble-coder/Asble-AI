@@ -10,6 +10,8 @@ AI system has been made.
 | `asble-small` after Run 1 | Q/A | 4,500 | 63.7% | `eval_tasks_run-001_final_step3600.json` |
 | `asble-qwen2.5-1.5b-instruct` (imported, not fine-tuned) | chat, direct | 750 | 61.1% (strict 54.7%) | `eval_chat_direct_qwen2.5-1.5b-instruct_baseline.json` |
 | `asble-qwen2.5-1.5b-instruct` (imported, not fine-tuned) | chat, reasoning | 300 | 78.0% (strict 57.0%) | `eval_chat_reasoning_qwen2.5-1.5b-instruct_baseline.json` |
+| the same with the Run 2 adapter (step 260) | chat, direct | 750 | 70.7% (strict 70.7%) | `eval_chat_direct_run-002.json` |
+| the same with the Run 2 adapter (step 260) | chat, reasoning | 300 | 93.3% (strict 93.3%) | `eval_chat_reasoning_run-002.json` |
 
 The 4.5M-parameter model answers bare "Q: ... A:" prompts. The chat model gets each question
 as a chat turn, with the Asble system prompt. The two formats differ, so their numbers are not

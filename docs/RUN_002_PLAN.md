@@ -1,8 +1,9 @@
-# Run 2 plan: `run-002-asble-lora` (approved, training)
+# Run 2 plan: `run-002-asble-lora` (approved, finished)
 
 Run 2 fine-tunes the model behind the `asble` chat with LoRA, on this container's CPU, at no
-cost and with no downloads. **The owner approved it in chat on 2026-12-23, and training started
-at 10:41 UTC. It has no final results yet.** This document covers:
+cost and with no downloads. **The owner approved it in chat on 2026-12-23. Training ran from 10:41
+to 16:12 UTC and stopped at its 5.5-hour limit. The results are in
+[RUN_002_REPORT.md](RUN_002_REPORT.md).** This document covers:
 
 * what the run does and how long it should take;
 * what it is expected to change, and what it is not;

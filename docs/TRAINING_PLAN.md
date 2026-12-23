@@ -9,7 +9,7 @@
 >   downloaded instead of the 0.5B model recommended below. Its prerequisites (importer,
 >   tokenizer wrapper, ChatML, LoRA, chat-format tasks) are now built and tested, and the
 >   import matches an independent reference implementation.
-> * **Run 2**, Stage 1's first fine-tuning run, is described in [RUN_002_PLAN.md](RUN_002_PLAN.md).
+> * **Run 2**, Stage 1's first fine-tuning run, is described in [RUN_002_PLAN.md](RUN_002_PLAN.md); its results are in [RUN_002_REPORT.md](RUN_002_REPORT.md).
 >   The owner approved it on 2026-12-23, and it is training.
 >
 > The sections below are kept as written. Where they say something is not built yet, the
