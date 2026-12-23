@@ -1,0 +1,81 @@
+# PROPOSED RUN 1 — NOT APPROVED.  Nothing runs from this file on its own.
+#
+# What it is: pre-training FROM SCRATCH of the `small` profile (4,509,312 parameters, byte-level
+# tokenizer) on the locally generated synthetic verifiable dataset (15 tasks, 900,000 training
+# examples, no third-party text).  CPU only, in this container: no downloads, no paid resources.
+#
+# Purpose: validate the training pipeline end to end on real optimizer updates and measure
+# whether the model learns narrow, checkable skills — accuracy against independently recomputed
+# answers, compared with the untrained `original` checkpoint.  It will NOT produce a language
+# model or an assistant: the data contains no natural language beyond fixed question templates.
+#
+# Before it can start, the owner must (docs/TRAINING_PLAN.md, section "How to approve Run 1"):
+#   1. review the dataset manifests and set license.reviewed / reviewed_by / authorized_for_training;
+#   2. pass `fm train validate`;
+#   3. sign an approval record whose statement names this run and this file's sha256;
+#   4. set TRAINING_ENABLED=true for the one command, with --i-approve-training and --confirm-run-id.
+# Any edit to this file changes its sha256 and invalidates an approval made for the old one.
+template: false
+run_id: run-001-small-synthetic
+stage: pretraining
+description: >-
+  From-scratch pre-training of the 4.5M-parameter `small` model on locally generated synthetic
+  verifiable tasks (CPU, ~1 hour, ~29.5M tokens) to validate the pipeline and measure narrow skill learning.
+model: small
+tokenizer: byte_level
+output_dir: artifacts/runs/run-001-small-synthetic
+seed: 1234
+max_steps: 3600               # 3600 x 8192 tokens = 29.5M tokens (0.62 epochs: no example repeats)
+seq_len: 256
+micro_batch_size: 16
+gradient_accumulation_steps: 2  # 16 x 256 x 2 = 8192 tokens per optimizer step
+precision: bf16               # measured ~1.5x faster than fp32 on this CPU (AMX); fp32 master weights
+grad_clip: 1.0
+z_loss_weight: 0.0
+eval_every_steps: 300         # 12 evaluations on the whole validation split
+eval_max_batches: 40
+log_every_steps: 10
+max_nonfinite_steps: 3
+resume_from: null             # from scratch; an interrupted run resumes from its own latest checkpoint
+optimizer:
+  name: adamw
+  learning_rate: 1.0e-3
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.1
+scheduler:
+  type: cosine
+  warmup_steps: 200
+  min_lr_ratio: 0.1
+checkpoint:
+  every_steps: 600
+  keep_last: 2                # plus the protected `original` (step 0) and `best` (lowest validation loss)
+  save_optimizer: true        # needed for exact resume (~54 MB per checkpoint)
+  save_original: true
+  track_best: true
+distributed:
+  strategy: none
+  world_size: 1
+hardware_budget:
+  device_type: cpu
+  accelerator_model: ""
+  max_devices: 1
+  max_nodes: 1
+  max_wall_clock_hours: 1.5   # hard stop with a checkpoint, even if max_steps is not reached
+  max_device_hours: 1.5
+  max_cost_usd: 0             # local container hardware; nothing is rented or bought
+  local_hardware: true
+  max_threads: 4
+  max_memory_gib: 6           # graceful stop with a checkpoint above this RSS (measured need: < 1 GiB)
+monitor:
+  grad_norm_explode: 100.0
+  grad_norm_vanish: 1.0e-7
+  loss_spike_factor: 2.0
+  loss_window: 50
+  stop_after_explosions: 25
+data:
+  train_manifest: artifacts/datasets/synthetic-verifiable-v1-seed1234/train.manifest.yaml
+  validation_manifest: artifacts/datasets/synthetic-verifiable-v1-seed1234/validation.manifest.yaml
+  format: jsonl
+  text_field: text
+  shuffle_buffer: 10000

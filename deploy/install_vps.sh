@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Install Asble on a Linux server for CPU-only use: the `asble` terminal chat, the base model it
+# runs on and, optionally, a LoRA adapter fine-tuned by this project.  The one-command installer
+# (install.sh at the top of the repository) downloads the code and runs this script for you.  To
+# run it yourself, as root, from a checkout of this repository:
+#
+#   sudo bash deploy/install_vps.sh --download-base-model      first install
+#   sudo bash deploy/install_vps.sh --adapter DIR              add a LoRA adapter
+#   sudo bash deploy/install_vps.sh                            update the code (after git pull)
+#
+# Steps (each one is skipped when it is already done, so running the script again is safe):
+#   1. checks the machine: Linux, Python 3.10 or newer, memory and free disk space;
+#   2. creates a Python environment in PREFIX/venv (PREFIX is /opt/asble unless --prefix says
+#      otherwise) and installs PyTorch (CPU build, from download.pytorch.org) and this package
+#      with its dependencies (from pypi.org).  On Debian or Ubuntu it first installs the
+#      python3-venv system package if Python cannot create the environment without it;
+#   3. sets up the model in PREFIX/model.  Only with --download-base-model does it download the
+#      pinned Qwen2.5-1.5B-Instruct (about 3.1 GB from huggingface.co, Apache-2.0 licence) and
+#      import it.  A model that is already there is checked against the pinned hashes and is
+#      never replaced;
+#   4. with --adapter DIR, copies a LoRA adapter into PREFIX/adapter (it never replaces a
+#      different adapter that is already there);
+#   5. installs the `asble` command in /usr/local/bin (or --bin-dir) and asks one short question.
+#
+# Other options: --skip-test (no test question), --help.  The script refuses to touch a PREFIX or
+# an `asble` command that it did not create.  The chat runs entirely on this server.  If memory
+# runs out, the kernel stops Asble (the installer or the chat) before other programs.
+set -euo pipefail
+
+PREFIX=/opt/asble
+BIN_DIR=/usr/local/bin
+DOWNLOAD_BASE=0
+ADAPTER_SRC=""
+RUN_TEST=1
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MARKER_NAME=".installed-by-asble-install-vps"
+LAUNCHER_TAG="installed by deploy/install_vps.sh"
+
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; }
+die() { echo "error: $*" >&2; exit 1; }
+step() { echo; echo "== $*"; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --download-base-model) DOWNLOAD_BASE=1 ;;
+    --adapter) [ $# -ge 2 ] || die "--adapter needs a directory"; ADAPTER_SRC="$2"; shift ;;
+    --prefix) [ $# -ge 2 ] || die "--prefix needs a directory"; PREFIX="$2"; shift ;;
+    --bin-dir) [ $# -ge 2 ] || die "--bin-dir needs a directory"; BIN_DIR="$2"; shift ;;
+    --skip-test) RUN_TEST=0 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+  shift
+done
+case "$PREFIX" in /*) ;; *) die "--prefix must be an absolute path" ;; esac
+case "$BIN_DIR" in /*) ;; *) die "--bin-dir must be an absolute path" ;; esac
+VENV="$PREFIX/venv"
+MODEL="$PREFIX/model"
+ADAPTER="$PREFIX/adapter"
+LAUNCHER="$BIN_DIR/asble"
+
+# If memory runs out, the kernel should stop this installer (and the chat, see the launcher) rather
+# than another program on the server; raising one's own score needs no privileges.
+echo 1000 > /proc/self/oom_score_adj 2>/dev/null || true
+
+step "1/5 checking this machine"
+[ "$(uname -s)" = Linux ] || die "this installer is for Linux"
+[ -f "$REPO_DIR/pyproject.toml" ] && [ -d "$REPO_DIR/src/foundation_model" ] \
+  || die "run it from a checkout of the repository ($REPO_DIR does not look like one)"
+if [ -e "$PREFIX" ] && [ ! -f "$PREFIX/$MARKER_NAME" ] && [ -n "$(ls -A "$PREFIX" 2>/dev/null)" ]; then
+  die "$PREFIX already holds files that this script did not install; nothing was changed (use --prefix for another place)"
+fi
+if [ -e "$LAUNCHER" ] && ! grep -qF "$LAUNCHER_TAG" "$LAUNCHER" 2>/dev/null; then
+  die "$LAUNCHER already exists and was not installed by this script; nothing was changed (use --bin-dir)"
+fi
+mkdir -p "$PREFIX" "$BIN_DIR" 2>/dev/null || true
+[ -w "$PREFIX" ] && [ -w "$BIN_DIR" ] || die "cannot write to $PREFIX and $BIN_DIR: run with sudo, or pass --prefix and --bin-dir you own"
+touch "$PREFIX/$MARKER_NAME"
+command -v python3 >/dev/null || die "python3 is not installed (on Debian or Ubuntu: apt-get install -y python3)"
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
+  || die "Python 3.10 or newer is needed; this is $(python3 -V 2>&1)"
+mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+avail_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+cpu=$(awk -F': ' '/^model name/ {print $2; exit}' /proc/cpuinfo)
+bf16=no
+grep -qwE 'avx512_bf16|amx_bf16' /proc/cpuinfo && bf16=yes
+echo "memory $((mem_kb / 1024)) MiB, of which $((avail_kb / 1024)) MiB is free now; $(nproc) CPU cores (${cpu:-unknown model}; bfloat16 instructions: $bf16)"
+echo "$(python3 -V 2>&1) on $(uname -m)"
+[ "$mem_kb" -ge $((4 * 1024 * 1024)) ] || die "at least 4 GiB of memory is needed (the model alone takes about 3.1 GB)"
+[ "$mem_kb" -ge $((6 * 1024 * 1024)) ] || echo "warning: under 6 GiB of memory; long conversations may not fit"
+if [ "$avail_kb" -lt $((4 * 1024 * 1024)) ]; then
+  echo "warning: only $((avail_kb / 1024)) MiB of memory is free right now, and the chat needs about 4 GiB while it"
+  echo "         runs.  Other programs on this server (a game server, for example) use the rest; the chat may"
+  echo "         not start until some of them stop.  The installation itself needs less."
+fi
+need_gb=2
+if [ ! -f "$MODEL/metadata.json" ] && [ "$DOWNLOAD_BASE" = 1 ]; then need_gb=9; fi
+free_gb=$(df -Pk "$PREFIX" | awk 'NR==2 {print int($4 / 1024 / 1024)}')
+echo "free disk space under $PREFIX: $free_gb GiB (this step needs about $need_gb GiB)"
+[ "$free_gb" -ge "$need_gb" ] || die "not enough free disk space under $PREFIX"
+
+step "2/5 Python environment in $VENV"
+if [ ! -x "$VENV/bin/python" ]; then
+  if ! python3 -m venv "$VENV" >/dev/null 2>&1; then
+    rm -rf "$VENV"
+    command -v apt-get >/dev/null || die "python3 cannot create a virtual environment; install your system's python3-venv package"
+    echo "installing the python3-venv system package (Python needs it to create the environment)"
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv
+    python3 -m venv "$VENV"
+  fi
+fi
+PY="$VENV/bin/python"
+"$PY" -m pip install --quiet --disable-pip-version-check --upgrade pip
+if "$PY" -c 'import torch' >/dev/null 2>&1; then
+  echo "PyTorch $("$PY" -c 'import torch; print(torch.__version__)') is already installed"
+else
+  echo "installing PyTorch, CPU build (about 200 MB), from download.pytorch.org ..."
+  "$PY" -m pip install --quiet --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu "torch>=2.4"
+fi
+echo "installing Asble from $REPO_DIR (with numpy, PyYAML, jsonschema and tokenizers from pypi.org) ..."
+"$PY" -m pip install --quiet --disable-pip-version-check "${REPO_DIR}[tokenizers]"
+"$PY" -m pip install --quiet --disable-pip-version-check --force-reinstall --no-deps "$REPO_DIR"  # this checkout's code
+FM_CONFIG_DIR="$REPO_DIR/configs" "$VENV/bin/fm" info >/dev/null \
+  || die "the package was installed but does not start; see: FM_CONFIG_DIR=$REPO_DIR/configs $VENV/bin/fm info"
+
+step "3/5 model in $MODEL"
+if [ -f "$MODEL/metadata.json" ]; then
+  echo "checking the installed model against the pinned hashes (this reads 3.1 GB) ..."
+  if ! report=$("$VENV/bin/fm" model verify-base "$MODEL"); then
+    echo "$report"
+    die "$MODEL is not exactly the pinned base model; it was left untouched"
+  fi
+  echo "model verified: Qwen2.5-1.5B-Instruct, byte-identical to the import that was evaluated"
+elif [ "$DOWNLOAD_BASE" = 1 ]; then
+  "$VENV/bin/fm" model fetch-base --download-dir "$PREFIX/download" --out "$MODEL" --i-approve-download --remove-download
+else
+  echo "No model is installed yet.  Run this script again with --download-base-model to download the"
+  echo "pinned Qwen2.5-1.5B-Instruct (about 3.1 GB from huggingface.co, Apache-2.0 licence) and import it."
+  exit 3
+fi
+
+step "4/5 LoRA adapter"
+if [ -n "$ADAPTER_SRC" ]; then
+  [ -f "$ADAPTER_SRC/adapter_config.json" ] && [ -f "$ADAPTER_SRC/adapter.safetensors" ] \
+    || die "$ADAPTER_SRC is not an adapter directory (it needs adapter_config.json and adapter.safetensors)"
+  if [ -e "$ADAPTER" ]; then
+    if cmp -s "$ADAPTER_SRC/adapter.safetensors" "$ADAPTER/adapter.safetensors" \
+        && cmp -s "$ADAPTER_SRC/adapter_config.json" "$ADAPTER/adapter_config.json"; then
+      echo "this adapter is already installed in $ADAPTER"
+    else
+      die "a different adapter is installed in $ADAPTER; move it away first (nothing was replaced)"
+    fi
+  else
+    rm -rf "$ADAPTER.partial"
+    mkdir "$ADAPTER.partial"
+    cp "$ADAPTER_SRC/adapter.safetensors" "$ADAPTER_SRC/adapter_config.json" "$ADAPTER.partial/"
+    if [ -f "$ADAPTER_SRC/training_progress.json" ]; then cp "$ADAPTER_SRC/training_progress.json" "$ADAPTER.partial/"; fi
+    mv "$ADAPTER.partial" "$ADAPTER"
+    echo "adapter installed in $ADAPTER"
+  fi
+elif [ -f "$ADAPTER/adapter_config.json" ]; then
+  echo "keeping the adapter in $ADAPTER (asble uses it; asble --no-adapter answers without it)"
+else
+  echo "no adapter: asble answers with the base model as published"
+fi
+
+step "5/5 the asble command"
+cat > "$LAUNCHER.new" <<EOF
+#!/bin/sh
+# Asble terminal chat, $LAUNCHER_TAG from $REPO_DIR
+# If memory runs out, the kernel stops the chat before other programs on this server.
+echo 1000 > /proc/self/oom_score_adj 2>/dev/null || true
+export ASBLE_MODEL="\${ASBLE_MODEL:-$MODEL}"
+if [ -z "\${ASBLE_ADAPTER:-}" ] && [ -f "$ADAPTER/adapter_config.json" ]; then export ASBLE_ADAPTER="$ADAPTER"; fi
+exec "$VENV/bin/asble" "\$@"
+EOF
+chmod 755 "$LAUNCHER.new"
+mv "$LAUNCHER.new" "$LAUNCHER"
+echo "installed $LAUNCHER"
+if [ "$RUN_TEST" = 1 ]; then
+  echo "asking one short question (loading the model takes a little while) ..."
+  printf 'In one sentence, who are you?\n' | "$LAUNCHER" --greedy --max-new-tokens 48 --stats
+fi
+echo
+echo "Done.  Start a conversation with:  asble        (asble --help lists the options)"

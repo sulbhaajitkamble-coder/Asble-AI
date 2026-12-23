@@ -1,0 +1,13 @@
+# RESEARCH-MoE: the research model with 8-expert top-2 sparse FFNs (analysis / future use).
+extends: research.yaml
+name: research_moe
+description: Sparse variant of the research profile (8 experts, top-2).
+moe:
+  enabled: true
+  num_experts: 8
+  top_k: 2
+  expert_intermediate_size: 1024
+  num_shared_experts: 1
+  capacity_factor: 1.25
+  balancing: aux_free
+  first_dense_layers: 1

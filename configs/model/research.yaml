@@ -1,0 +1,37 @@
+# RESEARCH profile: ~100M parameters, a realistic small-scale research model.
+# Fits comfortably in CPU memory for inference experiments; training it would require an
+# approved training run (see docs/TRAINING_GUIDE.md).  Random weights until trained.
+name: research
+description: ~100M-parameter configuration for small-scale research experiments.
+vocab_size: 32768          # matches the 32k BPE tokenizer profile
+hidden_size: 768
+num_layers: 12
+max_seq_len: 4096
+attention:
+  num_heads: 12
+  num_kv_heads: 4
+  head_dim: 64
+  backend: auto
+  qk_norm: true
+  pattern: alternating     # local (window 1024) / global interleaving
+  sliding_window: 1024
+  global_every: 2
+rope:
+  theta: 500000.0
+ffn:
+  type: swiglu
+  intermediate_size: 2048
+moe:
+  enabled: false           # see research_moe for a sparse variant
+  num_experts: 8
+  top_k: 2
+norm:
+  type: rmsnorm
+  eps: 1.0e-6
+init:
+  std: 0.02
+  residual_scaling: depth
+output:
+  tie_word_embeddings: true
+  final_logit_softcap: 30.0
+dtype: bfloat16

@@ -1,0 +1,3 @@
+# The default tokenizer profile is the byte-level tokenizer (no trained BPE exists yet).
+extends: byte_level.yaml
+name: default

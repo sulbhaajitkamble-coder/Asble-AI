@@ -1,0 +1,27 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+# Large or private artifacts are never committed.
+artifacts/checkpoints/*
+!artifacts/checkpoints/.gitkeep
+artifacts/tokenizer/*
+!artifacts/tokenizer/.gitkeep
+artifacts/reports/*
+!artifacts/reports/.gitkeep
+artifacts/datasets/*
+!artifacts/datasets/.gitkeep
+artifacts/runs/*
+!artifacts/runs/.gitkeep
+artifacts/models/*
+!artifacts/models/.gitkeep
+*.partial/
+/data/
+/runs/
+*.pt
+*.safetensors
+*.bin

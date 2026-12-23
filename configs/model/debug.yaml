@@ -1,0 +1,32 @@
+# DEBUG profile: a tiny model for unit tests and CPU smoke checks.
+# ~0.8M parameters.  Exercises GQA, QK-norm and alternating local/global attention.
+# Random initialization only — it has never been trained and produces meaningless text.
+name: debug
+description: Tiny CPU-friendly configuration for tests and code-path validation.
+vocab_size: 320            # 64 reserved special tokens + 256 byte tokens (byte-level tokenizer)
+hidden_size: 128
+num_layers: 4
+max_seq_len: 512
+attention:
+  num_heads: 4
+  num_kv_heads: 2          # grouped-query attention (2 query heads per kv head)
+  head_dim: 32
+  backend: auto
+  qk_norm: true
+  pattern: alternating     # layers: local, global, local, global
+  sliding_window: 64
+  global_every: 2
+rope:
+  theta: 10000.0
+ffn:
+  type: swiglu
+  intermediate_size: 352
+norm:
+  type: rmsnorm
+  eps: 1.0e-6
+init:
+  std: 0.02
+  residual_scaling: depth
+output:
+  tie_word_embeddings: true
+dtype: float32

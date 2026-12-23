@@ -1,0 +1,110 @@
+# Model card: Asble
+
+Asble is the name of the models this project serves. Three kinds of weights exist, and the
+code labels each one with its `weights_status` and its origin.
+
+| Served model id | Weights trained by | Parameters | What it is |
+|---|---|---|---|
+| `asble-qwen2.5-1.5b-instruct` | **the Qwen team (Alibaba Cloud)**: the open model Qwen2.5-1.5B-Instruct, Apache-2.0 | 1.54B | Imported without changing any weight value. This is the model the `asble` terminal chat runs. |
+| `asble-small` | **this project** (Run 1) | 4.5M | Trained from scratch on synthetic tasks only. It cannot hold a conversation. |
+| every other profile | nobody | | Random weights (`random_init`): the output is noise. The CLI prints an **UNTRAINED MODEL** banner and API responses carry a warning. |
+
+No comparison with GPT, Claude, Gemini or any other model has been made. Nothing below
+supports one.
+
+## `asble-qwen2.5-1.5b-instruct`
+
+### Origin
+
+* **Weights:** Qwen/Qwen2.5-1.5B-Instruct at revision
+  `989aa7980e4cf806f80c7fef2b1adb7bc71aa306`, downloaded from huggingface.co on 2026-12-23
+  with the owner's approval. The SHA-256 of the published `model.safetensors` is
+  `dd924a11b4c220f3…`.
+* **Trained by:** the Qwen team (Alibaba Cloud). This project has not trained or fine-tuned
+  these weights.
+* **Licence:** Apache-2.0. The licence text and a notice of the changes are stored with the
+  checkpoint (`LICENSE`, `NOTICE.asble.txt`).
+* **Changes made for this engine:** tensors renamed, query/key/value and gate/up projections
+  concatenated, and a zero attention output bias added (43,008 zeros). No weight value
+  changed. The weights are stored in bfloat16; their SHA-256 begins `2f632b7c4e04e072`.
+
+### Architecture and inference
+
+* Decoder-only Transformer: 28 layers, hidden size 1,536, 12 query heads and 2 key/value heads
+  (head size 128), SwiGLU feed-forward layers of 8,960, RMSNorm, RoPE (theta 1,000,000), tied
+  input and output embeddings. 1,543,714,304 parameters as published.
+* Tokenizer: the model's own byte-level BPE vocabulary (151,936 rows), with the ChatML chat
+  format.
+* It runs on this repository's own Transformer code. No external model library is used. On
+  three test prompts, its logits matched an independent reference implementation to within
+  7.2e-05, and the top token agreed at every position.
+* The terminal chat adds a system prompt that names it Asble and states where its weights
+  come from.
+
+### Evaluation (measured on 2026-12-23)
+
+* **Test set:** the held-out split of this project's 15 synthetic tasks (arithmetic, string
+  and logic tasks). Questions are generated locally, and their answers are recomputed by
+  independent verifiers.
+* **Settings:** greedy decoding with the Asble system prompt, in two formats:
+  * *direct*: "Reply with only the final answer";
+  * *reasoning*: "Work it out step by step, then write the final answer on the last line".
+* **Scoring:**
+  * *Accuracy* reads the answer leniently: "x = -3" counts as -3, and a comma-separated
+    list counts as the list.
+  * *Strict* requires exactly the requested format.
+
+| Format | Questions | Accuracy | 95% interval | Strict | Report |
+|---|---|---|---|---|---|
+| direct | 750 (50 per task) | 61.1% | 57.5% to 64.5% | 54.7% | `artifacts/reports/eval_chat_direct_qwen2.5-1.5b-instruct_baseline.json` |
+| reasoning | 300 (20 per task) | 78.0% | 73.0% to 82.3% | 57.0% | `artifacts/reports/eval_chat_reasoning_qwen2.5-1.5b-instruct_baseline.json` |
+
+Per task, in reasoning format:
+
+* **Strong (90% or more):** modulo, program tracing, parity, linear equations, addition,
+  multiplication, boolean logic, sorting.
+* **Weak:** reversing a word (10%), counting a letter (25%), subtraction (55%) and Devanagari
+  digits (70%).
+* **Format:** answers in the requested form are rare for comparison (20%), linear equations
+  (10%) and sorting (0%). For example, it writes "x = -3" or a comma-separated list.
+
+These tasks measure narrow skills. They say little about the model's general knowledge,
+writing or coding ability, which have not been measured here.
+
+### Limitations
+
+* **Size.** It is a small model (1.5B parameters) running on a CPU. It makes factual errors,
+  loses track in long multi-step problems and can state wrong answers confidently.
+* **Knowledge.** It knows only what was in its training data (the model was released in
+  2024). It cannot browse the web.
+* **Languages.** It is most reliable in English.
+* **Safety.** No safety evaluation has been done by this project.
+
+## `asble-small` (Run 1)
+
+* **Training:** 4,509,312 parameters, pre-trained from scratch by this project on 29.5M tokens
+  of locally generated synthetic task text. It ran for 54 minutes on this container's CPU.
+* **Results:** final training loss 0.478 and validation loss 0.480. It answers 63.7% of 4,500
+  held-out task questions correctly, against 0.0% for its starting weights.
+* **Limitations:** it understands only the 15 fixed question formats.
+
+The full report is [RUN_001_REPORT.md](RUN_001_REPORT.md).
+
+## Planned fine-tuning (not done)
+
+Run 2 would train a LoRA adapter for `asble-qwen2.5-1.5b-instruct` on this CPU. Its data
+would be:
+
+* worked solutions for the synthetic tasks;
+* conversations about its identity;
+* the base model's own replies to general prompts, to limit drift.
+
+The base weights stay unchanged. Run 2 was **approved by the owner on 2026-12-23 and is training**; it has no results
+yet. When it finishes, this card
+will report its data, compute and measured results.
+
+## Licence of this project's own work
+
+The project's code is under the MIT licence (see `LICENSE`), and so are its `asble-small`
+weights. The imported Qwen weights remain under Apache-2.0, and so do any adapters or merged
+weights derived from them.

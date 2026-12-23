@@ -1,0 +1,86 @@
+# Evaluation
+
+All results so far are on this project's own synthetic tasks, whose test questions are held out
+from every training set. **No public benchmark has been run**, and no comparison with any other
+AI system has been made.
+
+| Model | Format | Questions | Accuracy | Report (`artifacts/reports/`) |
+|---|---|---|---|---|
+| `asble-small`, random weights | Q/A | 4,500 | 0.0% | `eval_tasks_run-001_untrained_baseline.json` |
+| `asble-small` after Run 1 | Q/A | 4,500 | 63.7% | `eval_tasks_run-001_final_step3600.json` |
+| `asble-qwen2.5-1.5b-instruct` (imported, not fine-tuned) | chat, direct | 750 | 61.1% (strict 54.7%) | `eval_chat_direct_qwen2.5-1.5b-instruct_baseline.json` |
+| `asble-qwen2.5-1.5b-instruct` (imported, not fine-tuned) | chat, reasoning | 300 | 78.0% (strict 57.0%) | `eval_chat_reasoning_qwen2.5-1.5b-instruct_baseline.json` |
+
+The 4.5M-parameter model answers bare "Q: ... A:" prompts. The chat model gets each question
+as a chat turn, with the Asble system prompt. The two formats differ, so their numbers are not
+directly comparable.
+
+## What exists (`evaluation/`)
+
+| Component | What it does | Tested with |
+|---|---|---|
+| `perplexity.py` | Strided sliding-window perplexity: every token after the first is scored once. `stride < window` is required so windows overlap. Reports token-weighted perplexity and a bootstrap 95% interval over documents. | a model with exactly uniform predictions scores the vocabulary size; strided scoring equals manually computed windows and scores each token once; single-window NLL equals the training loss |
+| `benchmarks.py` | Multiple-choice scoring by (length-normalised) continuation log-likelihood; generation tasks scored by exact match or by final number (fractions handled exactly); local JSONL loaders. | hand-written toy examples |
+| `statistics.py` | Wilson score intervals for accuracies and bootstrap intervals for any metric. | known reference values |
+| `report.py` | `EvaluationReport` with `MetricResult` items in JSON and Markdown. It records the model config hash, **weights status**, checkpoint, tokenizer fingerprint, dataset identity, hardware and software. A metric can only carry a value if its status is `completed`; `not_run` and `failed` items have no value, so nothing can be pre-filled. | unit tests |
+| `tokenizer_eval.py` | Bytes per token, tokens per word, exact round-trip on caller-supplied text. | the built-in smoke samples (a software check, not a corpus) |
+| `verified_tasks.py` | Scores generated answers on the synthetic tasks (`data/synthetic.py`). Each answer is checked by recomputing it from the question text, never against a stored string. Greedy decoding; the first output line is the answer. Reports per-task and per-level accuracy, Wilson 95% intervals, the majority-answer baseline and macro averages. | a scripted engine with known outputs; a report on an untrained model |
+| `verified_tasks.py`, chat format | Asks each question as a chat turn with an instruction: *direct* ("Reply with only the final answer") or *reasoning* ("Work it out step by step, then write the final answer on the last line in the form 'Answer: <answer>'"). Greedy decoding, stopping at the end of the assistant turn. Two readings of each reply: **strict** (exactly the requested form) and **normalized** (the headline): it takes the text after the last `Answer:` line, unwraps `\boxed{}` or bold, reads `x = -3` as `-3` and a list with commas as the list, and gives no credit when two different answers appear. | unit cases for both readings; a tiny imported chat model end to end |
+| `reply_likelihood.py` | Mean negative log-likelihood per token of recorded assistant replies, by teacher forcing. Comparing a fine-tuned model with its base on the base model's own replies to held-out prompts measures drift. | an untrained adapter leaves it unchanged; a changed adapter moves it |
+| `sandbox.py` | `run_python`: runs a program in a separate process with CPU, memory, file-size and open-file limits, a scrubbed environment, a temporary directory, a timeout and no network (`unshare -n`) where the kernel allows. It refuses unless the caller passes `allow_code_execution=True`. **Best effort, not a security boundary.** | time, CPU, memory and output limits; environment scrubbing; refusal without opt-in |
+| `data/contamination.py` | Flags training documents that share long word n-grams (13 by default) with evaluation examples. Applied by the preparation pipeline when `PipelineConfig.contamination_texts` is given; the `fm data prepare` command does not take evaluation files yet. | synthetic overlaps |
+
+**Code execution.** `run_code_execution_task` runs `prompt + completion + tests` for each
+example in the sandbox above and scores pass@1. It refuses unless the caller opts in
+explicitly, and nothing runs generated code automatically. Generated shell commands are
+never executed. The sandbox is not a security boundary: run code benchmarks only in a
+disposable container like this one. No benchmark datasets are bundled or downloaded; tasks
+read local JSONL files that the owner supplies.
+
+The suggested `reasoning_tests.py` / `code_tests.py` layout became task types in
+`benchmarks.py` (reasoning → multiple choice and numeric generation tasks; code → the refused
+execution task). See [ARCHITECTURE.md](ARCHITECTURE.md) for the full mapping.
+
+## Commands
+
+```bash
+fm eval tokenizer --tokenizer byte_level --file local.txt
+```
+
+Verified-answer evaluation on the synthetic test split, for a checkpoint or, as a baseline,
+for a random-weight model:
+
+```bash
+fm eval tasks --checkpoint artifacts/runs/<run>/checkpoints/<step> --test artifacts/datasets/synthetic-verifiable-v1-seed1234/test.jsonl --out report.json
+```
+
+```bash
+fm eval tasks --random-init --model-config small --init-seed 1234 --test artifacts/datasets/synthetic-verifiable-v1-seed1234/test.jsonl --out baseline.json
+```
+
+Chat-format evaluation of a chat checkpoint, optionally with a LoRA adapter:
+
+```bash
+fm eval tasks --checkpoint artifacts/models/qwen2.5-1.5b-instruct --chat reasoning --limit-per-task 20 --batch-size 16 --test artifacts/datasets/synthetic-verifiable-v1-seed1234/test.jsonl --out report.json
+```
+
+```bash
+fm eval replies --checkpoint artifacts/models/qwen2.5-1.5b-instruct --adapter <adapter dir> --records <replay_heldout.jsonl> --out drift.json
+```
+
+```bash
+fm eval perplexity --checkpoint artifacts/checkpoints/<run> --data local.jsonl --max-docs 100 --window 1024 --out report.json
+```
+
+Perplexity has not been run on any checkpoint yet. A random-weight checkpoint would be
+labelled `random_init` in the report, with a warning.
+
+## Rules for reporting results (owner checklist)
+
+1. Report only metrics produced by an executed run, with the saved report file.
+2. State the checkpoint, its weights status and training record, the dataset name, version
+   and split, the number of examples, and the interval.
+3. Run the contamination check between the training data and every evaluation set first.
+4. Compare models only on the same data, prompts and settings, run by the same code.
+5. A random-weight model has no capability to report; its perplexity is only a
+   software-correctness check.

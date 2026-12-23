@@ -1,0 +1,23 @@
+# TEMPLATE — tokenizer-training run configuration.  NOT RUNNABLE AS-IS.
+#
+# Learns the merges of a BPE profile (configs/tokenizer/bpe_*.yaml) from a local, licensed
+# and authorized corpus.  Requires TOKENIZER_TRAINING_ENABLED=true plus the full approval
+# procedure in docs/TRAINING_GUIDE.md.  Run with `fm tokenizer train --config <run yaml> ...`.
+template: true
+run_id: ""
+stage: tokenizer
+description: ""
+tokenizer_profile: bpe_32k   # which profile to learn
+output_dir: ""               # empty: the profile's artifact_dir
+hardware_budget:
+  device_type: unspecified
+  max_devices: 0
+  max_nodes: 1
+  max_wall_clock_hours: 0
+  max_device_hours: 0
+  max_cost_usd: null
+  local_hardware: true
+data:
+  train_manifest: null       # local corpus manifest
+  format: jsonl              # jsonl | text
+  max_documents: null

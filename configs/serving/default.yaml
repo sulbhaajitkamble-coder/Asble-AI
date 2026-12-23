@@ -1,0 +1,16 @@
+# API server defaults (see foundation_model.serving.settings.ServerSettings).
+host: 127.0.0.1            # loopback only; other hosts require an API key
+port: 8000
+api_key_env: FM_API_KEY    # name of the environment variable holding the key
+require_auth: null         # null: required exactly when binding beyond loopback
+max_request_bytes: 1048576
+max_prompt_chars: 100000
+max_new_tokens_limit: 1024
+default_max_new_tokens: 128
+max_batch_prompts: 8
+max_messages: 256
+max_concurrent_requests: 8
+generation_time_limit_seconds: 120
+allowed_origins: []        # CORS disabled
+allowed_hosts: []          # Host-header names; empty = loopback names on a loopback server
+enable_docs: true

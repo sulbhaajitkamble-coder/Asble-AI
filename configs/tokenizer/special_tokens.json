@@ -1,0 +1,518 @@
+{
+  "format_version": 1,
+  "reserved_ids": 64,
+  "tokens": [
+    {
+      "id": 0,
+      "name": "pad",
+      "content": "<|pad|>",
+      "category": "control",
+      "generatable": false,
+      "description": "Padding; never attended and never generated."
+    },
+    {
+      "id": 1,
+      "name": "bos",
+      "content": "<|bos|>",
+      "category": "control",
+      "generatable": false,
+      "description": "Beginning of sequence."
+    },
+    {
+      "id": 2,
+      "name": "eos",
+      "content": "<|eos|>",
+      "category": "control",
+      "generatable": true,
+      "description": "End of sequence (document end / generation stop)."
+    },
+    {
+      "id": 3,
+      "name": "unk",
+      "content": "<|unk|>",
+      "category": "control",
+      "generatable": false,
+      "description": "Unknown token; byte-level tokenizers never need it."
+    },
+    {
+      "id": 4,
+      "name": "system",
+      "content": "<|system|>",
+      "category": "chat",
+      "generatable": false,
+      "description": "Starts a system message."
+    },
+    {
+      "id": 5,
+      "name": "user",
+      "content": "<|user|>",
+      "category": "chat",
+      "generatable": false,
+      "description": "Starts a user message."
+    },
+    {
+      "id": 6,
+      "name": "assistant",
+      "content": "<|assistant|>",
+      "category": "chat",
+      "generatable": false,
+      "description": "Starts an assistant message."
+    },
+    {
+      "id": 7,
+      "name": "tool",
+      "content": "<|tool|>",
+      "category": "chat",
+      "generatable": false,
+      "description": "Starts a tool (function) message."
+    },
+    {
+      "id": 8,
+      "name": "end_of_message",
+      "content": "<|end_of_message|>",
+      "category": "chat",
+      "generatable": true,
+      "description": "Ends any message."
+    },
+    {
+      "id": 9,
+      "name": "end_of_turn",
+      "content": "<|end_of_turn|>",
+      "category": "chat",
+      "generatable": true,
+      "description": "Ends the assistant's turn (chat stop token)."
+    },
+    {
+      "id": 10,
+      "name": "tool_call",
+      "content": "<|tool_call|>",
+      "category": "tool",
+      "generatable": true,
+      "description": "Opens a structured tool-call request emitted by the model."
+    },
+    {
+      "id": 11,
+      "name": "tool_call_end",
+      "content": "<|/tool_call|>",
+      "category": "tool",
+      "generatable": true,
+      "description": "Closes a tool-call request."
+    },
+    {
+      "id": 12,
+      "name": "tool_result",
+      "content": "<|tool_result|>",
+      "category": "tool",
+      "generatable": false,
+      "description": "Opens a tool result (inserted by the runtime only)."
+    },
+    {
+      "id": 13,
+      "name": "tool_result_end",
+      "content": "<|/tool_result|>",
+      "category": "tool",
+      "generatable": false,
+      "description": "Closes a tool result."
+    },
+    {
+      "id": 14,
+      "name": "reasoning",
+      "content": "<|reasoning|>",
+      "category": "reasoning",
+      "generatable": true,
+      "description": "Opens a reasoning-channel segment."
+    },
+    {
+      "id": 15,
+      "name": "reasoning_end",
+      "content": "<|/reasoning|>",
+      "category": "reasoning",
+      "generatable": true,
+      "description": "Closes a reasoning-channel segment."
+    },
+    {
+      "id": 16,
+      "name": "channel",
+      "content": "<|channel|>",
+      "category": "reasoning",
+      "generatable": true,
+      "description": "Separates channel metadata (e.g. channel name) from content."
+    },
+    {
+      "id": 17,
+      "name": "untrusted",
+      "content": "<|untrusted|>",
+      "category": "boundary",
+      "generatable": false,
+      "description": "Opens a region of untrusted content (retrieved text, tool output)."
+    },
+    {
+      "id": 18,
+      "name": "untrusted_end",
+      "content": "<|/untrusted|>",
+      "category": "boundary",
+      "generatable": false,
+      "description": "Closes an untrusted region."
+    },
+    {
+      "id": 19,
+      "name": "image",
+      "content": "<|image|>",
+      "category": "multimodal",
+      "generatable": false,
+      "description": "Image placeholder (interface only; text-only model)."
+    },
+    {
+      "id": 20,
+      "name": "audio",
+      "content": "<|audio|>",
+      "category": "multimodal",
+      "generatable": false,
+      "description": "Audio placeholder (interface only; text-only model)."
+    },
+    {
+      "id": 21,
+      "name": "video_frame",
+      "content": "<|video_frame|>",
+      "category": "multimodal",
+      "generatable": false,
+      "description": "Video-frame placeholder (interface only)."
+    },
+    {
+      "id": 22,
+      "name": "image_start",
+      "content": "<|image_start|>",
+      "category": "multimodal",
+      "generatable": false,
+      "description": "Opens an image embedding span (interface only)."
+    },
+    {
+      "id": 23,
+      "name": "image_end",
+      "content": "<|image_end|>",
+      "category": "multimodal",
+      "generatable": false,
+      "description": "Closes an image embedding span (interface only)."
+    },
+    {
+      "id": 24,
+      "name": "audio_start",
+      "content": "<|audio_start|>",
+      "category": "multimodal",
+      "generatable": false,
+      "description": "Opens an audio embedding span (interface only)."
+    },
+    {
+      "id": 25,
+      "name": "audio_end",
+      "content": "<|audio_end|>",
+      "category": "multimodal",
+      "generatable": false,
+      "description": "Closes an audio embedding span (interface only)."
+    },
+    {
+      "id": 26,
+      "name": "video_start",
+      "content": "<|video_start|>",
+      "category": "multimodal",
+      "generatable": false,
+      "description": "Opens a video span (interface only)."
+    },
+    {
+      "id": 27,
+      "name": "video_end",
+      "content": "<|video_end|>",
+      "category": "multimodal",
+      "generatable": false,
+      "description": "Closes a video span (interface only)."
+    },
+    {
+      "id": 28,
+      "name": "fim_prefix",
+      "content": "<|fim_prefix|>",
+      "category": "fim",
+      "generatable": false,
+      "description": "Fill-in-the-middle: prefix marker."
+    },
+    {
+      "id": 29,
+      "name": "fim_middle",
+      "content": "<|fim_middle|>",
+      "category": "fim",
+      "generatable": false,
+      "description": "Fill-in-the-middle: middle marker (generation follows)."
+    },
+    {
+      "id": 30,
+      "name": "fim_suffix",
+      "content": "<|fim_suffix|>",
+      "category": "fim",
+      "generatable": false,
+      "description": "Fill-in-the-middle: suffix marker."
+    },
+    {
+      "id": 31,
+      "name": "reserved_special_31",
+      "content": "<|reserved_special_31|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 32,
+      "name": "reserved_special_32",
+      "content": "<|reserved_special_32|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 33,
+      "name": "reserved_special_33",
+      "content": "<|reserved_special_33|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 34,
+      "name": "reserved_special_34",
+      "content": "<|reserved_special_34|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 35,
+      "name": "reserved_special_35",
+      "content": "<|reserved_special_35|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 36,
+      "name": "reserved_special_36",
+      "content": "<|reserved_special_36|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 37,
+      "name": "reserved_special_37",
+      "content": "<|reserved_special_37|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 38,
+      "name": "reserved_special_38",
+      "content": "<|reserved_special_38|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 39,
+      "name": "reserved_special_39",
+      "content": "<|reserved_special_39|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 40,
+      "name": "reserved_special_40",
+      "content": "<|reserved_special_40|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 41,
+      "name": "reserved_special_41",
+      "content": "<|reserved_special_41|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 42,
+      "name": "reserved_special_42",
+      "content": "<|reserved_special_42|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 43,
+      "name": "reserved_special_43",
+      "content": "<|reserved_special_43|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 44,
+      "name": "reserved_special_44",
+      "content": "<|reserved_special_44|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 45,
+      "name": "reserved_special_45",
+      "content": "<|reserved_special_45|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 46,
+      "name": "reserved_special_46",
+      "content": "<|reserved_special_46|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 47,
+      "name": "reserved_special_47",
+      "content": "<|reserved_special_47|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 48,
+      "name": "reserved_special_48",
+      "content": "<|reserved_special_48|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 49,
+      "name": "reserved_special_49",
+      "content": "<|reserved_special_49|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 50,
+      "name": "reserved_special_50",
+      "content": "<|reserved_special_50|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 51,
+      "name": "reserved_special_51",
+      "content": "<|reserved_special_51|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 52,
+      "name": "reserved_special_52",
+      "content": "<|reserved_special_52|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 53,
+      "name": "reserved_special_53",
+      "content": "<|reserved_special_53|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 54,
+      "name": "reserved_special_54",
+      "content": "<|reserved_special_54|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 55,
+      "name": "reserved_special_55",
+      "content": "<|reserved_special_55|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 56,
+      "name": "reserved_special_56",
+      "content": "<|reserved_special_56|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 57,
+      "name": "reserved_special_57",
+      "content": "<|reserved_special_57|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 58,
+      "name": "reserved_special_58",
+      "content": "<|reserved_special_58|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 59,
+      "name": "reserved_special_59",
+      "content": "<|reserved_special_59|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 60,
+      "name": "reserved_special_60",
+      "content": "<|reserved_special_60|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 61,
+      "name": "reserved_special_61",
+      "content": "<|reserved_special_61|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 62,
+      "name": "reserved_special_62",
+      "content": "<|reserved_special_62|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    },
+    {
+      "id": 63,
+      "name": "reserved_special_63",
+      "content": "<|reserved_special_63|>",
+      "category": "reserved",
+      "generatable": false,
+      "description": "Reserved for future use."
+    }
+  ]
+}

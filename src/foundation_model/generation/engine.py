@@ -1,0 +1,509 @@
+"""Batched autoregressive decoding with a KV cache.
+
+Flow for a batch of prompts::
+
+    left-pad prompts -> prefill (one forward pass over every prompt token; logits are
+    projected for the last position only) -> loop: process scores -> sample -> stop
+    checks -> drop finished rows from the batch -> one-token forward pass with the cache
+
+Each call returns per-row :class:`GenerationResult` objects that carry the model's weights
+status, and an explicit warning whenever the weights are not trained, so output from a
+random-weight network can never pass for an assistant's answer.
+
+Design notes
+------------
+* **Batching** — prompts are left-padded; positions are derived from the padding mask, so
+  a row produces the same logits as it would alone (up to floating-point rounding).
+* **Row compaction** — when rows finish, they are removed from the cache and from every
+  per-row tensor, so finished rows cost nothing.
+* **Reproducibility** — every row has its own RNG seeded from its config's ``seed`` (or
+  from the OS entropy pool when no seed is given; the seed used is reported), so a row's
+  samples never depend on its batch neighbours.
+* **Context limit** — evaluated on the padded batch length.  The batch scheduler groups
+  prompts of similar length, which keeps padding small.
+* **Memory** — the KV-cache size is estimated before allocation and refused if it would
+  exceed the free memory; an out-of-memory error during decoding frees the cache and is
+  re-raised as :class:`GenerationMemoryError`.
+"""
+
+from __future__ import annotations
+
+import random
+import time
+from collections.abc import Iterator, Sequence
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+import torch
+
+from foundation_model.architecture.attention.kv_cache import DynamicKVCache, KVCache, StaticKVCache
+from foundation_model.core.device import available_device_memory
+from foundation_model.core.errors import ContextLengthError, GenerationError, GenerationMemoryError, ResourceLimitError
+from foundation_model.core.estimates import format_bytes, kv_cache_bytes
+from foundation_model.core.metadata import WeightsStatus
+from foundation_model.core.precision import dtype_name
+from foundation_model.generation.config import GenerationConfig
+from foundation_model.generation.processors import DecodingState
+from foundation_model.generation.sampling import build_processors, make_generators, sample_next_tokens
+from foundation_model.generation.stopping import FinishReason
+from foundation_model.generation.streaming import StreamChunk, TextAccumulator
+from foundation_model.tokenizer.interface import BaseTokenizer
+
+_SEED_SOURCE = random.SystemRandom()
+_OOM_TYPES: tuple[type[BaseException], ...] = tuple(
+    t for t in (getattr(torch, "OutOfMemoryError", None), getattr(torch.cuda, "OutOfMemoryError", None)) if t is not None
+)
+_OOM_MESSAGES = ("out of memory", "can't allocate memory", "not enough memory")
+
+
+def is_out_of_memory(exc: BaseException) -> bool:
+    """True for accelerator OOM errors, Python ``MemoryError`` and allocator failures."""
+    if _OOM_TYPES and isinstance(exc, _OOM_TYPES):
+        return True
+    if isinstance(exc, MemoryError):
+        return True
+    return isinstance(exc, RuntimeError) and any(m in str(exc).lower() for m in _OOM_MESSAGES)
+
+
+@dataclass
+class EngineOptions:
+    """Engine-level settings (independent of per-request sampling settings)."""
+
+    cache: str = "dynamic"  # "dynamic" (grows) or "static" (pre-allocated)
+    max_batch_size: int = 32
+    memory_safety_fraction: float = 0.9
+
+    def validate(self) -> EngineOptions:
+        if self.cache not in ("dynamic", "static"):
+            raise GenerationError("EngineOptions.cache must be 'dynamic' or 'static'")
+        if self.max_batch_size < 1:
+            raise GenerationError("max_batch_size must be >= 1")
+        if not 0.0 < self.memory_safety_fraction <= 1.0:
+            raise GenerationError("memory_safety_fraction must be in (0, 1]")
+        return self
+
+
+@dataclass
+class GenerationResult:
+    """Output of one sequence.
+
+    ``token_ids`` are the generated tokens, excluding a terminating stop token;
+    ``completion_tokens`` counts every sampled token (including that stop token).
+    ``text`` is the decoded output, cut before the first stop sequence.
+    ``logprobs`` are log-probabilities of the chosen tokens under the final (processed)
+    sampling distribution.
+    """
+
+    token_ids: list[int]
+    text: str
+    finish_reason: FinishReason
+    prompt_tokens: int
+    completion_tokens: int
+    seed: int
+    weights_status: str
+    warning: str | None = None
+    stop_detail: str | None = None
+    logprobs: list[float] | None = None
+    elapsed_seconds: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["finish_reason"] = self.finish_reason.value
+        return data
+
+
+@dataclass
+class TokenEvent:
+    """One sampled token for one row.
+
+    ``is_stop_token`` marks a terminating stop token: it ends the row and, like in
+    :class:`GenerationResult`, is not part of the generated ``token_ids``.  ``token_id`` is
+    ``-1`` for events that carry no token (e.g. a time limit ending every row).
+    """
+
+    row: int
+    token_id: int
+    text_delta: str
+    finish_reason: FinishReason | None = None
+    logprob: float | None = None
+    is_stop_token: bool = False
+
+
+@dataclass
+class _Row:
+    index: int
+    prompt_len: int
+    seed: int
+    text: TextAccumulator
+    tokens: list[int] = field(default_factory=list)
+    logprobs: list[float] = field(default_factory=list)
+    sampled: int = 0
+    finish_reason: FinishReason | None = None
+    stop_detail: str | None = None
+
+
+class DecodeSession:
+    """State of one batched decoding run.  Advance with :meth:`step` until :attr:`done`."""
+
+    def __init__(
+        self, engine: GenerationEngine, prompts: Sequence[Sequence[int]], configs: Sequence[GenerationConfig]
+    ) -> None:
+        if len(configs) != len(prompts):
+            raise GenerationError("need exactly one GenerationConfig per prompt")
+        self.engine = engine
+        self.configs = list(configs)
+        self.config = self.configs[0]  # shared (batch-key) settings
+        self.started = time.monotonic()
+        self._stop_ids = engine.stop_token_ids(self.config)
+        self._want_logprobs = any(c.return_logprobs for c in self.configs)
+        seeds = [c.seed if c.seed is not None else _SEED_SOURCE.getrandbits(63) for c in self.configs]
+        self.rows = [
+            _Row(i, len(p), seeds[i], TextAccumulator(engine.tokenizer, c.stop_sequences, skip_special=c.skip_special_tokens))
+            for i, (p, c) in enumerate(zip(prompts, self.configs, strict=True))
+        ]
+        for row, cfg in zip(self.rows, self.configs, strict=True):
+            if cfg.max_new_tokens == 0:
+                row.finish_reason = FinishReason.LENGTH
+        # Batch positions map to self._active[pos]; rows with nothing to generate never enter.
+        self._active = [row.index for row in self.rows if row.finish_reason is None]
+        self._cache: KVCache | None = None
+        self._next_logits: torch.Tensor | None = None
+        self._generators: list[torch.Generator] | None = None
+        self._cache_len = 0
+        if not self._active:
+            return
+
+        live_prompts = [prompts[i] for i in self._active]
+        device = engine.device
+        if not self.config.greedy:
+            self._generators = make_generators([seeds[i] for i in self._active], device)
+        self._processors = build_processors(
+            self.config,
+            vocab_size=engine.vocab_size,
+            device=device,
+            suppress_ids=engine.suppress_ids,
+            stop_ids=self._stop_ids,
+        )
+        self._state = DecodingState.create(
+            live_prompts,
+            engine.vocab_size,
+            device,
+            track_seen=self.config.repetition_penalty != 1.0,
+            track_counts=bool(self.config.presence_penalty or self.config.frequency_penalty),
+        )
+        batch = len(live_prompts)
+        max_prompt = max(len(p) for p in live_prompts)
+        self._cache_len = max_prompt
+        capacity = min(engine.max_seq_len, max_prompt + max(self.configs[i].max_new_tokens for i in self._active))
+        self._cache = engine.allocate_cache(batch, capacity)
+        ids = torch.full((batch, max_prompt), engine.tokenizer.pad_id, dtype=torch.long)
+        mask = torch.zeros((batch, max_prompt), dtype=torch.long)
+        for i, prompt in enumerate(live_prompts):
+            ids[i, max_prompt - len(prompt) :] = torch.tensor(list(prompt), dtype=torch.long)
+            mask[i, max_prompt - len(prompt) :] = 1
+        self._mask = mask.to(device)
+        self._next_logits = engine.forward(ids.to(device), self._mask, self._cache, self)
+
+    # ----------------------------------------------------------------------------------
+    @property
+    def done(self) -> bool:
+        return not self._active
+
+    def elapsed(self) -> float:
+        return time.monotonic() - self.started
+
+    def step(self) -> list[TokenEvent]:
+        """Sample one token for every active row and advance the model by one position."""
+        if self.done:
+            return []
+        if self.config.max_time_seconds is not None and self.elapsed() > self.config.max_time_seconds:
+            return self._finish_all(FinishReason.TIME_LIMIT)
+        assert self._next_logits is not None
+        scores = self._processors(self._next_logits, self._state)
+        tokens = sample_next_tokens(scores, greedy=self.config.greedy, generators=self._generators)
+        chosen_logprobs: list[float] | None = None
+        if self._want_logprobs:
+            chosen_logprobs = torch.log_softmax(scores, dim=-1).gather(1, tokens[:, None]).squeeze(1).tolist()
+        self._state.update(tokens)
+
+        events: list[TokenEvent] = []
+        keep: list[int] = []
+        context_full = self._cache_len + 1 > self.engine.max_seq_len
+        for pos, (row_index, token) in enumerate(zip(self._active, tokens.tolist(), strict=True)):
+            row = self.rows[row_index]
+            row_config = self.configs[row_index]
+            row.sampled += 1
+            logprob = chosen_logprobs[pos] if chosen_logprobs is not None and row_config.return_logprobs else None
+            finish: FinishReason | None = None
+            if token in self._stop_ids:
+                finish = FinishReason.STOP
+                row.stop_detail = f"stop_token:{token}"
+                delta = row.text.finish()
+            else:
+                row.tokens.append(token)
+                if logprob is not None:
+                    row.logprobs.append(logprob)
+                delta = row.text.push(token)
+                if row.text.stopped:
+                    finish = FinishReason.STOP
+                    row.stop_detail = "stop_sequence"
+                elif row.sampled >= row_config.max_new_tokens:
+                    finish = FinishReason.LENGTH
+                elif context_full:
+                    finish = FinishReason.CONTEXT_LENGTH
+                if finish is not None and finish is not FinishReason.STOP:
+                    delta += row.text.finish()
+            if finish is not None:
+                row.finish_reason = finish
+            else:
+                keep.append(pos)
+            events.append(TokenEvent(row_index, token, delta, finish, logprob, is_stop_token=token in self._stop_ids))
+
+        if not keep:
+            self._active = []
+            self.close()
+            return events
+
+        if len(keep) < len(self._active):
+            # Drop finished rows from the cache and from every per-row tensor.
+            keep_idx = torch.tensor(keep, dtype=torch.long, device=self.engine.device)
+            assert self._cache is not None
+            self._cache.reorder(keep_idx)
+            self._mask = self._mask.index_select(0, keep_idx)
+            if self._state.seen is not None:
+                self._state.seen = self._state.seen.index_select(0, keep_idx)
+            if self._state.generated_counts is not None:
+                self._state.generated_counts = self._state.generated_counts.index_select(0, keep_idx)
+            if self._generators is not None:
+                self._generators = [self._generators[p] for p in keep]
+            tokens = tokens.index_select(0, keep_idx)
+            self._active = [self._active[p] for p in keep]
+        self._mask = torch.cat([self._mask, torch.ones_like(self._mask[:, :1])], dim=1)
+        self._next_logits = self.engine.forward(tokens.view(-1, 1), self._mask, self._cache, self)
+        self._cache_len += 1
+        return events
+
+    def _finish_all(self, reason: FinishReason) -> list[TokenEvent]:
+        events = []
+        for row_index in self._active:
+            row = self.rows[row_index]
+            row.finish_reason = reason
+            events.append(TokenEvent(row_index, -1, row.text.finish(), reason))
+        self._active = []
+        self.close()
+        return events
+
+    def run(self) -> list[GenerationResult]:
+        while not self.done:
+            self.step()
+        return self.results()
+
+    def results(self) -> list[GenerationResult]:
+        if not self.done:
+            raise GenerationError("results() called before decoding finished")
+        status = self.engine.weights_status
+        elapsed = self.elapsed()
+        out = []
+        for row in self.rows:
+            row.text.finish()
+            out.append(
+                GenerationResult(
+                    token_ids=list(row.tokens),
+                    text=row.text.text,
+                    finish_reason=row.finish_reason or FinishReason.LENGTH,
+                    prompt_tokens=row.prompt_len,
+                    completion_tokens=row.sampled,
+                    seed=row.seed,
+                    weights_status=status.value,
+                    warning=status.warning,
+                    stop_detail=row.stop_detail,
+                    logprobs=list(row.logprobs) if self.configs[row.index].return_logprobs else None,
+                    elapsed_seconds=elapsed,
+                )
+            )
+        return out
+
+    def close(self) -> None:
+        """Release the KV cache."""
+        if self._cache is not None:
+            self._cache.reset()
+            self._cache = None
+
+
+class GenerationEngine:
+    """Text generation over a causal LM and a tokenizer.
+
+    The model must expose ``.config`` (:class:`~foundation_model.core.config.ModelConfig`),
+    accept ``(input_ids, attention_mask=, kv_cache=, logits_to_keep=)`` and return an object
+    with ``.logits``.  :class:`~foundation_model.architecture.FoundationLM` satisfies this.
+    The engine puts the model in eval mode.
+    """
+
+    def __init__(self, model: torch.nn.Module, tokenizer: BaseTokenizer, options: EngineOptions | None = None) -> None:
+        config = getattr(model, "config", None)
+        if config is None:
+            raise GenerationError("the model must expose a .config attribute")
+        if tokenizer.vocab_size > config.vocab_size:
+            raise GenerationError(
+                f"tokenizer vocabulary ({tokenizer.vocab_size}) is larger than the model's embedding table "
+                f"({config.vocab_size}); they are incompatible"
+            )
+        self.model = model.eval()
+        self.tokenizer = tokenizer
+        self.options = (options or EngineOptions()).validate()
+        self.model_config = config
+        self.vocab_size = int(config.vocab_size)
+        self.max_seq_len = int(config.max_seq_len)
+        try:
+            parameter = next(model.parameters())
+            self.device, self.dtype = parameter.device, parameter.dtype
+        except StopIteration as exc:
+            raise GenerationError("the model has no parameters") from exc
+        if self.device.type == "meta":
+            raise GenerationError("the model is on the meta device (no weights); load or initialize it first")
+        # Padded vocabulary rows (ids the tokenizer cannot decode) and non-generatable
+        # special tokens can never be sampled.
+        self.suppress_ids = sorted(set(tokenizer.non_generatable_ids()) | set(range(tokenizer.vocab_size, self.vocab_size)))
+
+    # ----------------------------------------------------------------------------------
+    @property
+    def weights_status(self) -> WeightsStatus:
+        return WeightsStatus.parse(getattr(self.model, "weights_status", None))
+
+    def stop_token_ids(self, config: GenerationConfig) -> frozenset[int]:
+        ids = set(config.stop_token_ids)
+        if config.stop_on_eos:
+            ids.add(self.tokenizer.eos_id)
+        bad = [i for i in ids if i >= self.tokenizer.vocab_size]
+        if bad:
+            raise GenerationError(f"stop_token_ids outside the vocabulary: {bad}")
+        return frozenset(ids)
+
+    def validate_prompts(self, prompts: Sequence[Sequence[int]]) -> list[list[int]]:
+        if not prompts:
+            raise GenerationError("no prompts given")
+        if len(prompts) > self.options.max_batch_size:
+            raise ResourceLimitError(f"batch of {len(prompts)} exceeds max_batch_size={self.options.max_batch_size}")
+        checked = []
+        for i, prompt in enumerate(prompts):
+            ids = self.tokenizer.validate_ids(prompt)
+            if not ids:
+                raise GenerationError(f"prompt {i} is empty; encode it with a BOS token")
+            if len(ids) > self.max_seq_len:
+                raise ContextLengthError(
+                    f"prompt {i} has {len(ids)} tokens; the model's context window is {self.max_seq_len}"
+                )
+            checked.append(ids)
+        return checked
+
+    def estimate_cache_bytes(self, batch_size: int, length: int) -> int:
+        return kv_cache_bytes(self.model_config, batch_size, length, dtype_name(self.dtype))
+
+    def allocate_cache(self, batch_size: int, capacity: int) -> KVCache:
+        needed = self.estimate_cache_bytes(batch_size, capacity)
+        free = available_device_memory(self.device)
+        if free is not None and needed > free * self.options.memory_safety_fraction:
+            raise ResourceLimitError(
+                f"KV cache for batch {batch_size} x {capacity} positions needs {format_bytes(needed)}, "
+                f"but only {format_bytes(free)} is free; reduce the batch size or max_new_tokens"
+            )
+        cfg = self.model_config
+        if self.options.cache == "static":
+            return StaticKVCache(
+                cfg.num_layers, batch_size, cfg.num_kv_heads, cfg.head_dim, capacity, dtype=self.dtype, device=self.device
+            )
+        return DynamicKVCache(cfg.num_layers)
+
+    def forward(
+        self, input_ids: torch.Tensor, attention_mask: torch.Tensor, cache: KVCache | None, session: DecodeSession
+    ) -> torch.Tensor:
+        """One model call; returns float32 logits ``(B, V)`` for the last position."""
+        try:
+            with torch.inference_mode():
+                out = self.model(input_ids, attention_mask=attention_mask, kv_cache=cache, logits_to_keep=1)
+        except BaseException as exc:
+            if is_out_of_memory(exc):
+                session.close()
+                if self.device.type == "cuda":
+                    torch.cuda.empty_cache()
+                raise GenerationMemoryError(
+                    f"out of memory during generation (batch {input_ids.shape[0]}, cached {session._cache_len}); "
+                    "reduce the batch size, prompt length or max_new_tokens"
+                ) from exc
+            raise
+        return out.logits[:, -1, :].float()
+
+    # ----------------------------------------------------------------------------------
+    def start(
+        self,
+        prompts: Sequence[Sequence[int]],
+        config: GenerationConfig | Sequence[GenerationConfig] | None = None,
+    ) -> DecodeSession:
+        """Begin decoding ``prompts``.
+
+        ``config`` is one config shared by every row, or one per row.  Per-row configs must
+        agree on :meth:`GenerationConfig.batch_key`; length limits, stop sequences, seeds,
+        logprobs and special-token display may differ.  A row's output depends only on
+        its own prompt and config, never on the other rows of the batch.
+        """
+        checked = self.validate_prompts(prompts)
+        if config is None or isinstance(config, GenerationConfig):
+            configs = [(config or GenerationConfig()).validate()] * len(checked)
+        else:
+            configs = [c.validate() for c in config]
+            if len(configs) != len(checked):
+                raise GenerationError("need exactly one GenerationConfig per prompt")
+            if len({c.batch_key() for c in configs}) > 1:
+                raise GenerationError("rows with different sampling settings cannot share a batch")
+        return DecodeSession(self, checked, configs)
+
+    def generate_batch(
+        self,
+        prompts: Sequence[Sequence[int]],
+        config: GenerationConfig | Sequence[GenerationConfig] | None = None,
+    ) -> list[GenerationResult]:
+        session = self.start(prompts, config)
+        try:
+            return session.run()
+        finally:
+            session.close()
+
+    def generate(self, prompt_ids: Sequence[int], config: GenerationConfig | None = None) -> GenerationResult:
+        return self.generate_batch([prompt_ids], config)[0]
+
+    def generate_text(self, prompt: str, config: GenerationConfig | None = None, *, add_bos: bool | None = None) -> GenerationResult:
+        return self.generate(self.tokenizer.encode(prompt, add_bos=add_bos), config)
+
+    def stream(self, prompt_ids: Sequence[int], config: GenerationConfig | None = None) -> Iterator[StreamChunk]:
+        """Yield text deltas for one prompt as tokens are generated.
+
+        The first chunk carries the weights-status warning when the model is untrained;
+        the last chunk carries the finish reason and token counts.  A token that completes
+        no visible text yet (e.g. the first byte of a multi-byte character) is carried by
+        the next chunk, so the chunks' ``token_ids`` concatenate to exactly the
+        ``token_ids`` that :meth:`generate` returns (terminating stop tokens excluded).
+        """
+        session = self.start([prompt_ids], config)
+        warning = self.weights_status.warning
+        row = session.rows[0]
+        pending: list[int] = []
+        try:
+            if warning:
+                yield StreamChunk(text="", warning=warning, prompt_tokens=row.prompt_len)
+            while not session.done:
+                for event in session.step():
+                    if event.token_id >= 0 and not event.is_stop_token:
+                        pending.append(event.token_id)
+                    if event.text_delta or event.finish_reason is not None:
+                        yield StreamChunk(
+                            text=event.text_delta,
+                            token_ids=pending,
+                            finish_reason=event.finish_reason.value if event.finish_reason else None,
+                            prompt_tokens=row.prompt_len,
+                            completion_tokens=row.sampled,
+                        )
+                        pending = []
+            if row.sampled == 0 and row.finish_reason is FinishReason.LENGTH:
+                yield StreamChunk(text="", finish_reason=FinishReason.LENGTH.value, prompt_tokens=row.prompt_len)
+        finally:
+            session.close()

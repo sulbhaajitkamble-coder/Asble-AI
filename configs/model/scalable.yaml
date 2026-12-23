@@ -1,0 +1,33 @@
+# SCALABLE profile: ~8B parameters (Llama-3-8B-class dimensions, original implementation).
+# NEVER instantiated automatically: FoundationLM refuses to allocate models above
+# 2B parameters unless allow_large_allocation=True is passed explicitly.  Use the meta
+# device, `fm params --model scalable` or `python scripts/inspect_model.py --model scalable`
+# to inspect it without allocating memory.
+name: scalable
+description: ~8B-parameter configuration for future multi-GPU training.
+vocab_size: 128256
+hidden_size: 4096
+num_layers: 32
+max_seq_len: 8192
+attention:
+  num_heads: 32
+  num_kv_heads: 8
+  head_dim: 128
+  backend: auto
+  qk_norm: true
+  pattern: global
+rope:
+  theta: 500000.0
+ffn:
+  type: swiglu
+  intermediate_size: 14336
+norm:
+  type: rmsnorm
+  eps: 1.0e-5
+init:
+  std: 0.02
+  residual_scaling: depth
+output:
+  tie_word_embeddings: false
+dtype: bfloat16
+gradient_checkpointing: true

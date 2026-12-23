@@ -1,0 +1,6 @@
+# DEFAULT training configuration = the pre-training TEMPLATE (configs/training/pretraining.yaml).
+#
+# Provided so `--config default` resolves, matching the repository layout in the project
+# brief.  It inherits `template: true`, so the approval gate refuses it: no run can start
+# from this file.  Copy a stage template to a new run file and follow docs/TRAINING_GUIDE.md.
+extends: pretraining.yaml

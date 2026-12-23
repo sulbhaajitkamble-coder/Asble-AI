@@ -1,0 +1,8 @@
+# Evaluation defaults.  Benchmarks load LOCAL files only; nothing is downloaded and no score
+# is ever reported for a task that was not executed.
+perplexity:
+  window: null             # null: the model's max_seq_len
+  stride: null             # null: window // 2
+  max_docs: 100
+tasks: []                  # e.g. {name: my-mc, type: multiple_choice, path: data/eval/mc.jsonl}
+bootstrap_resamples: 1000

@@ -1,0 +1,174 @@
+# Implementation status
+
+Labels:
+
+* **IMPLEMENTED**: complete, and exercised by the test suite in this environment (CPU, random
+  or synthetic weights) or by a real run.
+* **PARTIALLY IMPLEMENTED**: works with the limits noted, or the code is complete but has never
+  been executed end to end.
+* **INTERFACE ONLY**: protocols, placeholders or isolated pieces without the system around them.
+* **NOT IMPLEMENTED**: absent.
+
+"Tested" means unit or integration tests on synthetic inputs. Two sets of trained weights exist
+(see [MODEL_CARD.md](MODEL_CARD.md)):
+
+* `asble-small`, trained by this project in Run 1 ([RUN_001_REPORT.md](RUN_001_REPORT.md));
+* the imported Qwen2.5-1.5B-Instruct, trained by the Qwen team.
+
+Where a feature has been used with them, the notes say so.
+
+## Model architecture
+
+| Feature | Status | Notes |
+|---|---|---|
+| Decoder-only Transformer, pre-norm and sandwich-norm residual blocks | IMPLEMENTED | |
+| Grouped-query attention, multi-head and multi-query as special cases | IMPLEMENTED | |
+| SDPA and reference math attention backends (agreement tested) | IMPLEMENTED | |
+| Causal, padding and sliding-window masks | IMPLEMENTED | |
+| Local/global layer schedules (alternating, explicit) | IMPLEMENTED | |
+| QK-norm, attention-logit soft-capping | IMPLEMENTED | |
+| RoPE (half-split and interleaved, partial rotary) | IMPLEMENTED | |
+| RoPE scaling: linear, NTK, YaRN, Llama-3 style | IMPLEMENTED | reference tests only; long-context behaviour untested |
+| RMSNorm, LayerNorm | IMPLEMENTED | |
+| SwiGLU, GeGLU, ReGLU, plain MLP | IMPLEMENTED | |
+| Mixture of experts: top-k router (softmax or sigmoid), capacity and drops, shared experts, dense-first layers | IMPLEMENTED | experts run in a loop; no grouped-GEMM kernels |
+| Load balancing: auxiliary loss, z-loss, auxiliary-loss-free bias | IMPLEMENTED | the bias update is tested directly; it has never run inside training |
+| Tied or untied output head, logit scale, final soft-cap | IMPLEMENTED | |
+| Initialisation (normal, small-init, depth scaling, seeded without touching the global RNG) | IMPLEMENTED | |
+| Gradient checkpointing | IMPLEMENTED | identical gradients tested |
+| Dynamic and static KV caches (crop, reorder) | IMPLEMENTED | |
+| KV-cache trimming for local layers, paged or quantised KV memory | NOT IMPLEMENTED | |
+| Analytic parameter, memory and FLOP estimates | IMPLEMENTED | parameter counts equal meta-device builds; memory and FLOP figures are not measured |
+| Allocation guard (refuses > 2B parameters unless allowed) | IMPLEMENTED | |
+| Fused or custom kernels (FlashAttention beyond SDPA, Triton) | NOT IMPLEMENTED | |
+| Tensor, pipeline, sequence or expert parallelism | NOT IMPLEMENTED | |
+
+## Tokenizer
+
+| Feature | Status | Notes |
+|---|---|---|
+| Byte-level tokenizer, lossless, canonical ID layout | IMPLEMENTED | |
+| 64 special tokens with a pinned manifest; special tokens never produced from text | IMPLEMENTED | |
+| Normalisation (none, NFC, NFKC), post-processing, padding, incremental UTF-8 decoding | IMPLEMENTED | |
+| Byte-level BPE encoding (HF `tokenizers` fast path and pure-Python reference) | IMPLEMENTED | tested with hand-written merges |
+| Unicode-aware pre-tokeniser (keeps combining marks with letters) | IMPLEMENTED | |
+| Trained BPE vocabularies (16k–128k) | NOT IMPLEMENTED | none trained by this project; the profiles refuse to load |
+| Pretrained byte-level BPE tokenizers from `tokenizer.json` (`PretrainedBPETokenizer`) | IMPLEMENTED | used with the imported Qwen tokenizer (151,936 rows); round-trip and special-token tests |
+| BPE training (`fm tokenizer train`) | PARTIALLY IMPLEMENTED | code complete; locked; never run |
+| Tokenizer save/load with fingerprint | IMPLEMENTED | |
+
+## Inference and serving
+
+| Feature | Status | Notes |
+|---|---|---|
+| Batched KV-cached generation with left padding | IMPLEMENTED | |
+| Greedy, temperature, top-k, top-p, min-p, repetition/presence/frequency penalties, per-row seeds | IMPLEMENTED | |
+| Stop tokens, stop sequences (never leaked while streaming), length, context and time limits | IMPLEMENTED | |
+| Streaming text deltas | IMPLEMENTED | |
+| Out-of-memory handling (`GenerationMemoryError`, HTTP 503) and pre-decode memory check | IMPLEMENTED | OOM simulated in tests; no real accelerator here |
+| Batch scheduler for concurrent requests | PARTIALLY IMPLEMENTED | tested, but not used by the server, which serialises generation |
+| Safe local checkpoint loading (hash, `weights_only`, path containment, labels) | IMPLEMENTED | |
+| safetensors reader and writer (no pickle), Qwen2-format weight importer with pinned hashes, licence and provenance | IMPLEMENTED | imported Qwen2.5-1.5B-Instruct. On three prompts its logits match an independent reference implementation within 7.2e-05, with the same top token everywhere |
+| ChatML chat template (Qwen format) | IMPLEMENTED | used by the terminal chat, the chat evaluation and the SFT data path |
+| Terminal chat (`asble`, `fm chat`) with an optional LoRA adapter | IMPLEMENTED | runs the imported model on this CPU; labels untrained weights |
+| Pinned base-model set-up on another machine (`fm model fetch-base`, `fm model verify-base`) | IMPLEMENTED | downloads only with `--i-approve-download`; four files from one pinned revision, each checked by size and SHA-256; resumable; the import must be byte-identical to this project's (weights, configuration and tokenizer hashes). 10 tests on a loopback server, including a broken transfer that resumes and an end-to-end import identical to a direct one. Not yet run against huggingface.co (the real 3.1 GB download) |
+| Server installer (`deploy/install_vps.sh`, guide in DEPLOY_VPS.md) | WRITTEN, NOT YET RUN | venv, CPU PyTorch, package, pinned model, optional adapter, `asble` command; refuses to touch files it did not install. Syntax-checked only; it has not been run on a server or end to end here |
+| Random-weight labelling in CLI, API and reports | IMPLEMENTED | |
+| Model name **Asble**: served ids `asble-<profile>`; the API accepts the id or `Asble` (`core/identity.py`) | IMPLEMENTED | tested |
+| Local API: completions, chat, tokenize, status, streaming (SSE) | IMPLEMENTED | in-process tests, plus one live `fm serve` run on loopback probed over HTTP; never deployed to a network |
+| API key auth, Host check, CORS, security headers, limits, rejection of unsupported request fields | IMPLEMENTED | |
+| Tool calling through the API | NOT IMPLEMENTED | `tools` is rejected with 400 |
+| `torch.compile`, profiler, decode-throughput helper | PARTIALLY IMPLEMENTED | profiler and throughput helper tested; `torch.compile` not exercised |
+| Speculative decoding, beam search, prefix caching | NOT IMPLEMENTED | |
+| Device selection and hardware description (CPU, CUDA, MPS) | PARTIALLY IMPLEMENTED | only the CPU path has run here |
+
+## Conversation, tools, retrieval, safety
+
+| Feature | Status | Notes |
+|---|---|---|
+| Messages, validation, token-level chat template with assistant mask | IMPLEMENTED | |
+| Tool-call and reasoning-span parsing | IMPLEMENTED | |
+| Context-window fitting (drops oldest turns, keeps the system message) | IMPLEMENTED | |
+| Conversation store (bounded, optional local JSONL) | IMPLEMENTED | plain storage, not learned memory |
+| Tool registry, JSON-schema validation, allowlist, sensitive-call approval, timeouts, call limits | IMPLEMENTED | in-process |
+| Built-in tools: calculator, current time, text statistics, document search | IMPLEMENTED | |
+| Shell, code-execution, network or file-write tools | NOT IMPLEMENTED | deliberately absent |
+| Tool use as model *reasoning* | NOT IMPLEMENTED | needs a trained model |
+| Local document loading (.txt, .md, .rst, .jsonl) and chunking with offsets | IMPLEMENTED | |
+| BM25, hashing-vector and hybrid retrieval | IMPLEMENTED | the vector index is lexical, not semantic |
+| Learned embedding model | INTERFACE ONLY | `Embedder` protocol |
+| Retrieval-augmented prompts with citations and citation checking | IMPLEMENTED | |
+| Input validation, secret and PII detection, redaction (whole and streamed) | IMPLEMENTED | pattern heuristics, see [SECURITY.md](SECURITY.md) |
+| Prompt-injection detection | PARTIALLY IMPLEMENTED | heuristics available, not applied automatically |
+| Learned safety classifier | NOT IMPLEMENTED | |
+
+## Data
+
+| Feature | Status | Notes |
+|---|---|---|
+| Dataset manifests with licence and provenance fields, hash checks | IMPLEMENTED | |
+| Readers: text, jsonl, csv, conversations, preferences, token shards | IMPLEMENTED | |
+| Parquet reader | PARTIALLY IMPLEMENTED | needs the optional `pyarrow`, which is not installed here; untested |
+| Quality filters, exact and near-duplicate removal, contamination check, document splits | IMPLEMENTED | tiny synthetic files; the near-duplicate index is in memory |
+| Tokenised uint32 shards and packing | IMPLEMENTED | |
+| Preparation pipeline (`fm data prepare --confirm`) | IMPLEMENTED | refuses unauthorised manifests; never run on real data |
+| Locked dataset downloader | PARTIALLY IMPLEMENTED | refusal paths tested; a download has never been performed |
+| Synthetic verifiable tasks (`fm data synth`): 15 tasks, independent verifiers, hash splits with commutative keys, overlap report | IMPLEMENTED | generated the Run 1 dataset (900,000 / 3,000 / 4,500 examples, zero split overlap), which the owner authorised for Run 1 |
+| Worked solutions for every synthetic task (`data/worked_solutions.py`) | IMPLEMENTED | each final answer is checked against the task's verifier; 26,800 random questions agreed |
+| Chat fine-tuning dataset builder (`scripts/build_chat_dataset.py`): worked solutions, direct answers, identity conversations, replay, instruction rewordings | IMPLEMENTED | tested; manifests are written unauthorised |
+| Replay generation from a base chat model (`scripts/generate_replay.py`), with held-out prompts | IMPLEMENTED | inference only; replies cut off at the length limit are dropped |
+| Weighted manifest mixtures (`data.mixture`) and a record shuffle buffer (`data.shuffle_buffer`) | IMPLEMENTED | the shuffle buffer was used in Run 1; mixtures are unit-tested only |
+| Web scraping | NOT IMPLEMENTED | deliberately absent |
+
+## Training
+
+| Feature | Status | Notes |
+|---|---|---|
+| Five safety flags, approval gate, approval records, validation reports | IMPLEMENTED | every refusal path tested; nothing can be granted under the test harness |
+| Training configs (templates), readiness and static validation (`fm train validate`) | IMPLEMENTED | |
+| Pre-training loop | IMPLEMENTED | Run 1: 3,600 real optimizer steps, 29.5M tokens, 54 minutes, no health warnings. Dry-run tests also cover stop, memory limit and resume |
+| Supervised fine-tuning (assistant-only loss), full or LoRA | PARTIALLY IMPLEMENTED | run end to end only in dry-run tests with a no-op optimizer (weights stay identical); Run 2 (LoRA, approved on 2026-12-23) is the first run with real updates and is in progress; its preflight ran LoRA forward and backward passes on the real data, with the weights unchanged |
+| Masked right-padding of record batches to a multiple of N tokens (`data.pad_to_multiple_of`) | IMPLEMENTED | unit-tested: same loss and target-token count; left out of the configuration hash when unset, so older approval records stay valid; measured 16% faster on this CPU on 20 Run 2 conversations |
+| Gradient accumulation weighted per target token (conversations of different lengths) | IMPLEMENTED | unit-tested: equals the mean over all target tokens; identical to plain averaging for fixed-length windows |
+| LoRA adapters (`adapters/`): forward hooks on a frozen base, save/load with the base's SHA-256, merge, activation checkpointing | IMPLEMENTED | 16 tests, including equivalence to W + s·B·A and refusal of a wrong base; speed measured on the imported model (121–149 tokens/s forward and backward) |
+| Preference optimisation (DPO) | PARTIALLY IMPLEMENTED | dry-run tests only; never executed with real updates |
+| Online RL (PPO-style) | INTERFACE ONLY | clipped loss only; no rollouts, rewards or value model |
+| AdamW groups, LR schedules (cosine, linear, constant, WSD), mixed precision, clipping | IMPLEMENTED | AdamW, cosine schedule, bf16 autocast and clipping used in Run 1; the other schedules are unit-tested |
+| Training checkpoints (model, optimiser, RNG, rotation, resume) | IMPLEMENTED | saving and rotation used in Run 1; resume exercised in dry runs only |
+| Protected `original` and `best` checkpoints; `fm checkpoint list/validate/compare/export` | IMPLEMENTED | rotation never removes them and overwriting them is refused; tested |
+| Health monitor (non-finite loss, exploding or vanishing gradients, loss spikes), metrics and warnings logs, `fm train monitor` | IMPLEMENTED | used in Run 1 (no warnings raised); tested on synthetic values and in dry runs |
+| Graceful stop (`fm train stop`, SIGINT/SIGTERM), wall-clock, device-hour and memory budgets, out-of-memory and data-error stops | PARTIALLY IMPLEMENTED | tested in dry runs; Run 1 ended at its step count without needing them |
+| Preflight (`fm train preflight`): measured forward/backward passes with no optimizer, run estimates | IMPLEMENTED | run on the Run 1 config (10,309 tokens/s, weights unchanged) and on the Run 2 LoRA config with the real data (1.63 s per conversation on the first pass, 1.39 s on the repeat; weights unchanged). It times the same micro-batches twice, because the CPU sets up kernels once per tensor shape |
+| DDP / FSDP2 | PARTIALLY IMPLEMENTED | wrappers only; never run (no multi-device hardware) |
+| Cost metering, data-mixing schedules (weights that change during a run) | NOT IMPLEMENTED | |
+
+## Evaluation
+
+| Feature | Status | Notes |
+|---|---|---|
+| Strided perplexity with bootstrap intervals | IMPLEMENTED | software-tested; never run on a trained model |
+| Multiple-choice and generation tasks (exact, numeric) on local JSONL | IMPLEMENTED | no benchmark data bundled |
+| Wilson and bootstrap intervals | IMPLEMENTED | |
+| Reports that cannot hold unexecuted results | IMPLEMENTED | |
+| Tokenizer metrics | IMPLEMENTED | |
+| Verified-answer evaluation on the synthetic tasks (`fm eval tasks`) | IMPLEMENTED | answers recomputed from the question text; per-task accuracy, Wilson intervals, majority baseline. Run on Run 1's checkpoints |
+| Chat-format task evaluation (`fm eval tasks --chat direct\|reasoning`), strict and lenient answer reading, optional adapter | IMPLEMENTED | baseline of the imported model: 61.1% direct (750 questions), 78.0% reasoning (300) |
+| Likelihood of recorded replies (`fm eval replies`): drift measure for fine-tuning | IMPLEMENTED | tested on a tiny model; an untrained adapter changes nothing |
+| Code-execution tasks (`run_code_execution_task`) | PARTIALLY IMPLEMENTED | runs code only with explicit opt-in, in a best-effort sandbox (separate process, resource limits, scrubbed environment, no network through `unshare` where available, timeout). **Not a security boundary**: use disposable containers. No code benchmark data bundled |
+| Evaluation results of trained models | IMPLEMENTED | `asble-small` after Run 1: 63.7% on 4,500 held-out questions (its step-0 weights: 0.0%). The imported model: see the chat-format row. Public benchmarks: none run |
+
+## Multimodal
+
+| Feature | Status | Notes |
+|---|---|---|
+| Reserved modality tokens, encoder protocol, projector and embedding splice | INTERFACE ONLY | tensor plumbing is tested; there is no encoder |
+| Image, audio or video understanding | NOT IMPLEMENTED | the model is text-only |
+
+## Tooling
+
+| Feature | Status | Notes |
+|---|---|---|
+| `fm` CLI (info, params, tokenize, detokenize, generate, chat, serve, data, eval, train, tokenizer, checkpoint) | IMPLEMENTED | includes `data synth`, `eval tasks` (plain and chat format), `eval replies`, `train preflight/stop/monitor` and `checkpoint list/validate/compare/export` |
+| Scripts: `count_parameters`, `inspect_model`, `inspect_tokenizer`, `architecture_diagram`, `run_tests`, `training_status`, `benchmark_throughput`, `measure_tokenizer`, `generate_replay`, `build_chat_dataset` | IMPLEMENTED | run by hand |
+| Editable install (`pip install -e .`) | IMPLEMENTED | checked offline in a fresh virtual environment; the test suite itself runs with `PYTHONPATH=src` |
+| Regular wheel install | PARTIALLY IMPLEMENTED | the wheel builds and installs, but `configs/` is not packaged: set `FM_CONFIG_DIR` |

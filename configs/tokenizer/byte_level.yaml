@@ -1,0 +1,9 @@
+# Byte-level tokenizer: 64 reserved special tokens + 256 byte tokens = 320 IDs.
+# Needs no training and is exactly lossless (normalization: none).  Default for DEBUG.
+name: byte_level
+description: Lossless training-free byte tokenizer (development / fallback).
+type: byte_level
+vocab_size: 320
+normalization: none
+add_bos: true
+add_eos: false

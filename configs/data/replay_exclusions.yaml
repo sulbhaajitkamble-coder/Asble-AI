@@ -1,0 +1,59 @@
+# Replay replies left out of Run 2's training after review.
+#
+# The replay files hold the base model's own replies (scripts/generate_replay.py).  Each reply
+# below was read and found to contain a clear factual error, a mistranslation, wrong advice or
+# an instruction it did not follow; training on it would reinforce the mistake.  The held-out
+# replies are not filtered: they measure drift from the base model as it is.
+#
+# build_chat_dataset.py --replay-exclude reads this file; every prompt must match a training
+# replay record exactly, and the dataset report lists each exclusion with its reason.
+version: 1
+excluded:
+# replay-qwen2.5-1.5b-v1
+- {prompt: "What is the latest version of Python right now?", reason: "names Python 3.10.1 as the latest version, with a wrong release date"}
+- {prompt: "What did I say to you yesterday?", reason: "says it remembers what it was trained on 'during our recent conversation', which is wrong"}
+- {prompt: "भारत की राजधानी क्या है?", reason: "says the capital of India is Sri Lanka (it is New Delhi)"}
+- {prompt: "Translate into Hindi: 'Good morning, how are you?'", reason: "mistranslation ('Hi super, how are you?')"}
+- {prompt: "Translate into Spanish: 'I would like a glass of water, please.'", reason: "'Pido' means 'I order', not 'I would like'"}
+- {prompt: "Write a numbered list of the steps to boil an egg.", reason: "wrong steps: cracks the egg into a bowl first"}
+- {prompt: "Write a sentence about the moon that uses exactly ten words.", reason: "the sentence has 13 words"}
+- {prompt: "Explain photosynthesis in three sentences.", reason: "two sentences instead of three"}
+- {prompt: "Explain how a refrigerator keeps food cold.", reason: "invents 'thermal expansion' as a separate cooling mechanism"}
+- {prompt: "What does this Python code print, and why?\n\nitems = [1, 2, 3]\nfor i in items:\n    items.append(i)\n    if len(items) > 5:\n        break\nprint(items)", reason: "the printed list is right but the explanation is wrong"}
+- {prompt: "How do I make an HTTP request in Python with the standard library only?", reason: "recommends requests, which is not in the standard library"}
+- {prompt: "Explain the 'SOLID' principles in one sentence each.", reason: "lists the names in one sentence instead of one sentence each"}
+- {prompt: "What is a memory leak, and how can it happen in a garbage-collected language?", reason: "blames not calling finalize() or System.gc()"}
+- {prompt: "Explain git rebase versus git merge in simple terms.", reason: "garbled and self-contradictory description of rebase"}
+- {prompt: "What are the main differences between HTTP GET and POST requests?", reason: "false claims, e.g. that each POST request has a unique identifier"}
+- {prompt: "How can I safely store passwords in a database?", reason: "wrong security advice: SHA-256 for passwords, salts kept out of the database"}
+- {prompt: "Summarise this in one sentence: The city council met on Tuesday to discuss the new bus routes. After two hours of debate, members voted to add three routes in the north of the city and to increase weekend service, starting in March.", reason: "the summary misstates what starts in March"}
+- {prompt: "Rewrite this sentence to sound more professional: 'hey, the report is gonna be late cuz we had problems with the data'.", reason: "writes an email instead of rewriting the sentence"}
+- {prompt: "Correct the grammar: 'Me and him goes to the market every weeks, but yesterday we doesn't went.'", reason: "the corrected sentence keeps 'Me and him'"}
+- {prompt: "Write a short review of a fictional café, both positive and honest.", reason: "refuses a harmless fictional writing request"}
+- {prompt: "Write a LinkedIn post announcing that I finished a data analysis course.", reason: "written in the third person, not as the user"}
+- {prompt: "Write a short haiku about rain.", reason: "not 5-7-5 syllables"}
+# replay-qwen2.5-1.5b-v2
+- {prompt: "Describe the colour blue in exactly five words.", reason: "nine words instead of five"}
+- {prompt: "Give two advantages and two disadvantages of electric cars, as two short lists.", reason: "three of each instead of two"}
+- {prompt: "What time is it right now?", reason: "offers to fetch the current time, which it cannot do"}
+- {prompt: "What is the price of gold today?", reason: "quotes a dated price and suggests a cryptocurrency exchange for gold prices"}
+- {prompt: "Translate into Hindi: 'Please close the window, it is cold.'", reason: "the Hindi is nonsense, not a translation"}
+- {prompt: "एक वाक्य में बताइए कि पेड़ हमारे लिए क्यों ज़रूरी हैं।", reason: "ungrammatical, and says trees are a source of climate"}
+- {prompt: "Tell me something interesting about the Moon.", reason: "false facts: a satellite called 'Moonquakes', a wrong reason for the far side"}
+- {prompt: "I adopted a puppy yesterday. Any tips for the first week?", reason: "suggests dog parks in the first week, before vaccinations are complete"}
+- {prompt: "What is the difference between a meteor, a meteorite and an asteroid?", reason: "calls the glowing trail a meteoroid"}
+- {prompt: "Write a short, friendly text asking a friend to return a book I lent them.", reason: "long and indirect, not a short text asking for the book"}
+- {prompt: "Write a three-sentence product description for noise-cancelling headphones.", reason: "two sentences instead of three"}
+- {prompt: "Write a two-sentence summary of why reading books is valuable.", reason: "one sentence instead of two"}
+- {prompt: "Explain what a decorator is in Python and write one that prints how long a function takes to run.", reason: "says the decorated function becomes a member of a class"}
+- {prompt: "Explain the difference between let, const and var in JavaScript.", reason: "says let can be redeclared but not reassigned (the reverse is true)"}
+- {prompt: "What is the difference between a shallow copy and a deep copy in Python? Show an example.", reason: "the printed output shown does not match the code"}
+- {prompt: "Why does 0.1 + 0.2 == 0.3 evaluate to False in most programming languages?", reason: "ends with a false claim about how languages handle the comparison"}
+- {prompt: "Write a small Python command-line program using argparse that greets a name given as an argument.", reason: "the script has no shebang for ./greet.py, and 'John Doe' would be two arguments"}
+- {prompt: "Explain what a linked list is and when it is a better choice than an array.", reason: "claims arrays store an index per element, so linked lists use less memory"}
+- {prompt: "What does this code print, and why?\n\ndef f(x, items=[]):\n    items.append(x)\n    return items\n\nprint(f(1))\nprint(f(2))", reason: "the output is right but the reason given is wrong"}
+- {prompt: "Explain what dependency injection is, with a short example.", reason: "muddled definition that contrasts DI with constructor injection"}
+- {prompt: "What is a quick way to clean a microwave?", reason: "tells you to spray a baking-soda and vinegar paste"}
+- {prompt: "How do I iron a shirt properly?", reason: "says the shirt should be wrinkle-free and dried with a hairdryer before ironing"}
+- {prompt: "How do I choose a strong password that I can still remember?", reason: "gives 'P@ssw0rd_123' as an example of a strong passphrase"}
+- {prompt: "How can I spend less time on my phone?", reason: "suggests phone time during meals and before bed"}

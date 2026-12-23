@@ -1,0 +1,12 @@
+# SCALABLE-MoE: 8 experts, top-2 routing on the scalable backbone (~47B total, ~13B active).
+# Configuration for analytic sizing only; never allocated automatically.
+extends: scalable.yaml
+name: scalable_moe
+description: Sparse 8x top-2 variant of the scalable profile (sizing / future work).
+moe:
+  enabled: true
+  num_experts: 8
+  top_k: 2
+  expert_intermediate_size: 14336
+  capacity_factor: 1.25
+  balancing: aux_loss

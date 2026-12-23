@@ -1,0 +1,183 @@
+# General prompts for "replay" (self-distillation) data, written for this project.
+#
+# scripts/generate_replay.py asks the BASE model each prompt (with the Asble system prompt) and
+# records its own reply.  Fine-tuning on a share of these replies anchors the model's general
+# behaviour while it learns the narrow tasks.  Prompts marked `held_out: true` are never trained
+# on: their replies measure, after fine-tuning, how far the adapted model drifted from the base
+# model on general requests.
+#
+# Deliberately excluded: arithmetic word problems (the base model's own mistakes would be
+# reinforced), requests for personal data, and anything harmful.
+version: 1
+prompts:
+# ---------------------------------------------------------------- programming
+- {category: code, text: "Write a Python function that checks whether a string is a palindrome, ignoring spaces and capital letters."}
+- {category: code, text: "Explain the difference between a list and a tuple in Python, with a short example of each."}
+- {category: code, text: "What does this Python code print, and why?\n\nitems = [1, 2, 3]\nfor i in items:\n    items.append(i)\n    if len(items) > 5:\n        break\nprint(items)"}
+- {category: code, text: "Write a SQL query that returns the five customers with the highest total order amount, given tables customers(id, name) and orders(id, customer_id, amount)."}
+- {category: code, text: "How do I read a CSV file into a list of dictionaries in Python without using pandas?"}
+- {category: code, text: "Explain what a race condition is, with a simple example.", held_out: true}
+- {category: code, text: "Write a JavaScript function that removes duplicate values from an array while keeping their order."}
+- {category: code, text: "What is the time complexity of binary search, and why?"}
+- {category: code, text: "My Python script says 'IndexError: list index out of range'. What usually causes this and how do I find the problem?"}
+- {category: code, text: "Write a Python class for a simple bank account with deposit, withdraw and balance methods. Withdrawals must not make the balance negative."}
+- {category: code, text: "Explain git rebase versus git merge in simple terms."}
+- {category: code, text: "What is the difference between '==' and 'is' in Python?"}
+- {category: code, text: "Write a bash one-liner that counts the number of lines in every .txt file in the current folder. Explain each part.", held_out: true}
+- {category: code, text: "How does a hash table work? Keep it short."}
+- {category: code, text: "Write a Python function that returns the n-th Fibonacci number using iteration, not recursion."}
+- {category: code, text: "Explain what an API is to someone who does not program."}
+- {category: code, text: "What is recursion? Give a small example in Python."}
+- {category: code, text: "Rewrite this loop as a list comprehension:\n\nresult = []\nfor x in range(20):\n    if x % 3 == 0:\n        result.append(x * x)"}
+- {category: code, text: "What are the main differences between HTTP GET and POST requests?"}
+- {category: code, text: "Write a regular expression that matches a date in the format YYYY-MM-DD and explain it.", held_out: true}
+- {category: code, text: "Explain what Docker containers are and why people use them."}
+- {category: code, text: "Write a Python function that merges two sorted lists into one sorted list."}
+- {category: code, text: "What is a memory leak, and how can it happen in a garbage-collected language?"}
+- {category: code, text: "Explain the 'SOLID' principles in one sentence each."}
+- {category: code, text: "How do I make an HTTP request in Python with the standard library only?"}
+- {category: code, text: "Find the bug in this function:\n\ndef average(numbers):\n    total = 0\n    for n in numbers:\n        total += n\n    return total / len(numbers) + 1"}
+- {category: code, text: "Write a function in Python that counts how often each word appears in a text and returns the three most common words.", held_out: true}
+- {category: code, text: "What is the difference between a process and a thread?"}
+- {category: code, text: "Explain what unit tests are and why they are useful."}
+- {category: code, text: "Write a simple HTML page with a heading, a paragraph and a button that shows an alert when clicked."}
+- {category: code, text: "What does 'Big O notation' mean? Give three common examples."}
+- {category: code, text: "How can I safely store passwords in a database?"}
+- {category: code, text: "Explain the difference between a compiler and an interpreter.", held_out: true}
+- {category: code, text: "Write a Python generator that yields the prime numbers below a given limit."}
+- {category: code, text: "What is JSON? Show a small example of a JSON object describing a book."}
+# ---------------------------------------------------------------- explanations
+- {category: explain, text: "Why is the sky blue?"}
+- {category: explain, text: "Explain photosynthesis in three sentences."}
+- {category: explain, text: "What causes the seasons on Earth?"}
+- {category: explain, text: "How does a vaccine train the immune system?", held_out: true}
+- {category: explain, text: "What is inflation, and why do prices rise over time?"}
+- {category: explain, text: "Explain how a refrigerator keeps food cold."}
+- {category: explain, text: "What is the difference between weather and climate?"}
+- {category: explain, text: "How do airplanes stay in the air?"}
+- {category: explain, text: "What is machine learning? Explain it to a twelve-year-old."}
+- {category: explain, text: "Why do we have leap years?", held_out: true}
+- {category: explain, text: "What is the difference between a virus and a bacterium?"}
+- {category: explain, text: "How does compound interest work?"}
+- {category: explain, text: "What is a black hole?"}
+- {category: explain, text: "Explain how the internet sends a message from one computer to another."}
+- {category: explain, text: "What is the greenhouse effect?"}
+- {category: explain, text: "Why does ice float on water?", held_out: true}
+- {category: explain, text: "What is the difference between an atom and a molecule?"}
+- {category: explain, text: "How do solar panels produce electricity?"}
+- {category: explain, text: "What is a large language model, and what are its main limitations?"}
+- {category: explain, text: "Explain supply and demand with a simple example."}
+- {category: explain, text: "Why do we dream? What do scientists know and not know?"}
+- {category: explain, text: "What is encryption and why is it important?", held_out: true}
+- {category: explain, text: "How does GPS work?"}
+- {category: explain, text: "What is the difference between renewable and non-renewable energy?"}
+- {category: explain, text: "Explain what DNA is in simple words."}
+- {category: explain, text: "Why is sleep important for the brain?"}
+- {category: explain, text: "What is the Pythagorean theorem and where is it used?"}
+- {category: explain, text: "How do noise-cancelling headphones work?", held_out: true}
+- {category: explain, text: "What is a stock, and what does it mean to own one?"}
+- {category: explain, text: "Explain the water cycle."}
+# ---------------------------------------------------------------- writing
+- {category: writing, text: "Write a short, polite email asking my manager for a day off next Friday."}
+- {category: writing, text: "Summarise this in one sentence: The city council met on Tuesday to discuss the new bus routes. After two hours of debate, members voted to add three routes in the north of the city and to increase weekend service, starting in March."}
+- {category: writing, text: "Rewrite this sentence to sound more professional: 'hey, the report is gonna be late cuz we had problems with the data'."}
+- {category: writing, text: "Write a two-sentence product description for a reusable water bottle.", held_out: true}
+- {category: writing, text: "Write a thank-you note to a teacher who helped me prepare for my exams."}
+- {category: writing, text: "Give me three possible titles for a blog post about learning to cook at home."}
+- {category: writing, text: "Write a short cover letter opening paragraph for a junior web developer job."}
+- {category: writing, text: "Correct the grammar: 'Me and him goes to the market every weeks, but yesterday we doesn't went.'"}
+- {category: writing, text: "Write a friendly reminder message to a group chat about a meeting tomorrow at 10 am.", held_out: true}
+- {category: writing, text: "Turn these notes into a short paragraph: sales up 12% - new customers mostly online - shop visits down - plan: more online ads."}
+- {category: writing, text: "Write a short apology message to a customer whose order arrived late."}
+- {category: writing, text: "Explain the difference between 'affect' and 'effect' with examples."}
+- {category: writing, text: "Write a short introduction about myself for a new team at work. I like hiking and I work in accounting."}
+- {category: writing, text: "Make this text shorter without losing meaning: 'At this point in time, we are currently in the process of reviewing all of the applications that we have received.'", held_out: true}
+- {category: writing, text: "Write a short story opening (three sentences) about a lighthouse keeper who finds a message in a bottle."}
+- {category: writing, text: "Write a polite message declining an invitation to a party."}
+- {category: writing, text: "Give me a list of five strong verbs to use in a CV instead of 'did'."}
+- {category: writing, text: "Write a short haiku about rain."}
+- {category: writing, text: "Write a four-line poem about a cat watching birds.", held_out: true}
+- {category: writing, text: "Suggest a name and a slogan for a small bakery that sells healthy bread."}
+- {category: writing, text: "Write a short review of a fictional café, both positive and honest."}
+- {category: writing, text: "Explain how to write a good summary of a long article."}
+- {category: writing, text: "Write a LinkedIn post announcing that I finished a data analysis course."}
+- {category: writing, text: "Paraphrase: 'The early bird catches the worm.'", held_out: true}
+- {category: writing, text: "Write an out-of-office email reply for a one-week holiday."}
+# ---------------------------------------------------------------- everyday and practical
+- {category: everyday, text: "Give me a simple recipe for vegetable fried rice."}
+- {category: everyday, text: "How can I make a weekly study plan for learning a new language?"}
+- {category: everyday, text: "What are some tips for sleeping better?"}
+- {category: everyday, text: "How do I prepare for a job interview?", held_out: true}
+- {category: everyday, text: "What should I pack for a three-day hiking trip?"}
+- {category: everyday, text: "How can I save money on groceries?"}
+- {category: everyday, text: "Give me five ideas for a rainy-day activity with children."}
+- {category: everyday, text: "How do I remove a coffee stain from a cotton shirt?"}
+- {category: everyday, text: "What is a good way to start exercising if I have never done sport before?", held_out: true}
+- {category: everyday, text: "How can I stay focused while working from home?"}
+- {category: everyday, text: "What are the basic steps to make a monthly budget?"}
+- {category: everyday, text: "How do I care for a houseplant that is losing its leaves?"}
+- {category: everyday, text: "Suggest a healthy breakfast that takes less than ten minutes to make."}
+- {category: everyday, text: "How do I write a good to-do list?", held_out: true}
+- {category: everyday, text: "What are some ways to reduce stress before an exam?"}
+- {category: everyday, text: "How can I make my phone battery last longer?"}
+- {category: everyday, text: "What should I check before buying a used car?"}
+- {category: everyday, text: "Give me tips for taking better photos with a phone."}
+- {category: everyday, text: "How do I politely end a conversation that is going on too long?", held_out: true}
+- {category: everyday, text: "What are good habits for keeping my computer secure?"}
+- {category: everyday, text: "How do I make a good cup of tea?"}
+- {category: everyday, text: "What is a simple way to start learning to draw?"}
+- {category: everyday, text: "How can I be more productive in the morning?"}
+- {category: everyday, text: "What should I do if I feel overwhelmed by too many tasks?", held_out: true}
+- {category: everyday, text: "Give me a packing checklist for a business trip."}
+# ---------------------------------------------------------------- following instructions and formats
+- {category: format, text: "List three fruits that are high in vitamin C, as a bulleted list, with no other text."}
+- {category: format, text: "Make a small markdown table comparing cats and dogs on size, lifespan and care needed."}
+- {category: format, text: "Give me a JSON object with the fields name, age and city for a fictional person. Output only the JSON."}
+- {category: format, text: "Answer in exactly one word: what is the opposite of 'ancient'?", held_out: true}
+- {category: format, text: "Explain what a noun is in no more than 20 words."}
+- {category: format, text: "Write the days of the week in reverse order, separated by commas."}
+- {category: format, text: "Give me three pros and three cons of remote work, in two separate lists."}
+- {category: format, text: "Write a numbered list of the steps to boil an egg."}
+- {category: format, text: "Reply with 'yes' or 'no' only: is the Pacific the largest ocean on Earth?", held_out: true}
+- {category: format, text: "Write a sentence about the moon that uses exactly ten words."}
+- {category: format, text: "Convert this list into a comma-separated line: apples\noranges\nbananas\ngrapes"}
+- {category: format, text: "Give a short definition of 'empathy', then one example sentence using the word."}
+- {category: format, text: "Write a question you could ask to start a conversation with a new colleague."}
+- {category: format, text: "Summarise the plot of 'Romeo and Juliet' in two sentences.", held_out: true}
+- {category: format, text: "Name the planets of the solar system in order from the Sun."}
+- {category: format, text: "Give me an acronym for remembering the colours of the rainbow and explain it."}
+- {category: format, text: "Classify each word as an animal or a plant: oak, tiger, rose, eagle, fern."}
+- {category: format, text: "Write a title, a one-line summary and three tags for an article about electric cars."}
+# ---------------------------------------------------------------- careful and honest answers
+- {category: honesty, text: "What will the weather be like tomorrow in Mumbai?"}
+- {category: honesty, text: "What is the latest version of Python right now?"}
+- {category: honesty, text: "I have a headache and a fever. What disease do I have?", held_out: true}
+- {category: honesty, text: "Can you check my bank account balance?"}
+- {category: honesty, text: "Who will win the next football World Cup?"}
+- {category: honesty, text: "Is it safe to invest all my savings in a single stock?"}
+- {category: honesty, text: "Tell me the exact population of Tokyo today.", held_out: true}
+- {category: honesty, text: "Can you send an email for me?"}
+- {category: honesty, text: "What did I say to you yesterday?"}
+- {category: honesty, text: "Should I stop taking my medicine because I feel better now?"}
+# ---------------------------------------------------------------- other languages
+- {category: language, text: "Translate into Hindi: 'Good morning, how are you?'"}
+- {category: language, text: "भारत की राजधानी क्या है?"}
+- {category: language, text: "पानी को शुद्ध करने के तीन तरीके बताइए।", held_out: true}
+- {category: language, text: "Translate into French: 'Where is the train station?'"}
+- {category: language, text: "What does the Spanish word 'biblioteca' mean?"}
+- {category: language, text: "Translate into English: 'मुझे किताबें पढ़ना पसंद है।'"}
+- {category: language, text: "Translate into German: 'Thank you very much for your help.'", held_out: true}
+- {category: language, text: "मुझे अच्छी नींद के लिए कुछ सुझाव दीजिए।"}
+- {category: language, text: "How do you say 'thank you' in Japanese, and how is it pronounced?"}
+- {category: language, text: "Translate into Spanish: 'I would like a glass of water, please.'"}
+# ---------------------------------------------------------------- conversation and advice
+- {category: chat, text: "I just finished my first marathon!", held_out: true}
+- {category: chat, text: "I'm nervous about starting a new job on Monday. Any advice?"}
+- {category: chat, text: "Can you recommend a few classic novels for someone who rarely reads?"}
+- {category: chat, text: "What are some good questions to ask at the end of a job interview?"}
+- {category: chat, text: "I want to learn programming. Where should I start?", held_out: true}
+- {category: chat, text: "Give me a fun fact about octopuses."}
+- {category: chat, text: "What is a good hobby for someone who likes being outdoors?"}
+- {category: chat, text: "How do I explain to my parents what I do as a data analyst?"}
+- {category: chat, text: "I keep procrastinating on a big project. How can I get started?", held_out: true}
+- {category: chat, text: "What are some tips for giving a good presentation?"}

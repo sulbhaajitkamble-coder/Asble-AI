@@ -1,0 +1,55 @@
+# TEMPLATE — preference optimization (DPO) run configuration.  NOT RUNNABLE AS-IS.
+#
+# The approval gate refuses templates (template: true).  To prepare a future run, the owner
+# copies this file to a new run config (e.g. runs/my-run.yaml), sets template: false, fills
+# in run_id, output_dir, max_steps, the hardware budget and a local dataset manifest, then
+# follows docs/TRAINING_GUIDE.md (validation report + signed approval + explicit flags).
+template: true
+run_id: ""
+stage: preference
+description: ""
+model: debug                 # model profile under configs/model/
+tokenizer: byte_level        # or a trained BPE profile / saved tokenizer directory
+output_dir: ""
+seed: 1234
+max_steps: 0
+seq_len: 512
+micro_batch_size: 8
+gradient_accumulation_steps: 4
+precision: bf16              # fp32 | bf16 | fp16 (fp16 requires CUDA)
+grad_clip: 1.0
+z_loss_weight: 0.0
+dpo_beta: 0.1               # requires RL_ENABLED=true as well as TRAINING_ENABLED=true
+eval_every_steps: 500
+eval_max_batches: 50
+log_every_steps: 10
+resume_from: null          # REQUIRED: the SFT checkpoint (policy start + frozen reference)
+optimizer:
+  name: adamw
+  learning_rate: 5.0e-7
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.1
+scheduler:
+  type: cosine               # cosine | linear | constant | wsd
+  warmup_steps: 50
+  min_lr_ratio: 0.1
+checkpoint:
+  every_steps: 1000
+  keep_last: 3
+distributed:
+  strategy: none             # none | ddp | fsdp2 (requires DISTRIBUTED_TRAINING_ENABLED=true)
+  world_size: 1
+hardware_budget:
+  device_type: unspecified   # cpu | cuda | mps — must be set explicitly
+  accelerator_model: ""
+  max_devices: 0
+  max_nodes: 1
+  max_wall_clock_hours: 0
+  max_device_hours: 0
+  max_cost_usd: null         # must be set; 0 only for local hardware
+  local_hardware: true
+data:
+  train_manifest: null       # local manifest (configs/data/manifest.example.yaml shows the format)
+  validation_manifest: null
+  format: preferences        # JSONL: {"prompt": ..., "chosen": ..., "rejected": ...}

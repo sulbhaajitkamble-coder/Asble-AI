@@ -1,0 +1,140 @@
+"""Hardware discovery and device selection.
+
+``describe_system`` works without PyTorch.  Functions that return ``torch.device`` objects
+import torch lazily.  Nothing here launches work on an accelerator.
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:  # pragma: no cover
+    import torch
+
+
+def _read_meminfo() -> dict[str, int]:
+    info: dict[str, int] = {}
+    meminfo = Path("/proc/meminfo")
+    if not meminfo.exists():
+        return info
+    for line in meminfo.read_text().splitlines():
+        key, _, rest = line.partition(":")
+        parts = rest.split()
+        if parts and parts[0].isdigit():
+            factor = 1024 if len(parts) > 1 and parts[1].lower() == "kb" else 1
+            info[key.strip()] = int(parts[0]) * factor
+    return info
+
+
+def system_memory() -> tuple[int | None, int | None]:
+    """Return ``(total_bytes, available_bytes)`` of host RAM when discoverable."""
+    info = _read_meminfo()
+    if info:
+        return info.get("MemTotal"), info.get("MemAvailable", info.get("MemFree"))
+    try:  # pragma: no cover - non-Linux fallback
+        pages, page_size = os.sysconf("SC_PHYS_PAGES"), os.sysconf("SC_PAGE_SIZE")
+        return pages * page_size, None
+    except (ValueError, OSError, AttributeError):  # pragma: no cover
+        return None, None
+
+
+def _cpu_model() -> str:
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.exists():
+        for line in cpuinfo.read_text().splitlines():
+            if line.lower().startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    return platform.processor() or "unknown"
+
+
+def describe_system() -> dict[str, Any]:
+    """Torch-free description of the host."""
+    total, available = system_memory()
+    return {
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "machine": platform.machine(),
+        "cpu_model": _cpu_model(),
+        "logical_cpus": os.cpu_count(),
+        "ram_total_bytes": total,
+        "ram_available_bytes": available,
+    }
+
+
+def torch_available() -> bool:
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def describe_accelerators() -> dict[str, Any]:
+    """Describe PyTorch and visible accelerators without allocating on them."""
+    if not torch_available():
+        return {"torch": "not-installed", "cuda_available": False, "mps_available": False, "devices": []}
+    import torch
+
+    data: dict[str, Any] = {
+        "torch": str(torch.__version__),
+        "cuda_available": bool(torch.cuda.is_available()),
+        "cuda_version": getattr(torch.version, "cuda", None),
+        "mps_available": bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()),
+        "num_threads": torch.get_num_threads(),
+        "devices": [],
+    }
+    if data["cuda_available"]:
+        for index in range(torch.cuda.device_count()):
+            props = torch.cuda.get_device_properties(index)
+            data["devices"].append(
+                {
+                    "index": index,
+                    "name": props.name,
+                    "total_memory_bytes": int(props.total_memory),
+                    "compute_capability": f"{props.major}.{props.minor}",
+                }
+            )
+        data["bf16_supported"] = bool(torch.cuda.is_bf16_supported())
+    return data
+
+
+def describe_hardware() -> dict[str, Any]:
+    """Combined host + accelerator description (used in reports and ``fm info``)."""
+    return {"system": describe_system(), "accelerators": describe_accelerators()}
+
+
+def resolve_device(spec: str | None = "auto") -> torch.device:
+    """Resolve ``auto``/``cpu``/``cuda``/``cuda:N``/``mps`` into a validated ``torch.device``."""
+    import torch
+
+    spec = (spec or "auto").strip().lower()
+    if spec == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+    device = torch.device(spec)
+    if device.type == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA was requested but is not available on this machine")
+        if device.index is not None and device.index >= torch.cuda.device_count():
+            raise RuntimeError(f"CUDA device {device.index} requested but only {torch.cuda.device_count()} visible")
+    if device.type == "mps" and not (getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()):
+        raise RuntimeError("MPS was requested but is not available on this machine")
+    return device
+
+
+def available_device_memory(device: torch.device) -> int | None:
+    """Free memory on ``device`` in bytes, if it can be determined."""
+    import torch
+
+    if device.type == "cuda":
+        free, _total = torch.cuda.mem_get_info(device)
+        return int(free)
+    if device.type == "cpu":
+        return system_memory()[1]
+    return None

@@ -1,0 +1,16 @@
+# DEBUG-MoE: the debug model with sparse mixture-of-experts FFNs (for tests).
+extends: debug.yaml
+name: debug_moe
+description: Tiny mixture-of-experts configuration for MoE code-path tests.
+moe:
+  enabled: true
+  num_experts: 4
+  top_k: 2
+  expert_intermediate_size: 128
+  num_shared_experts: 1
+  capacity_factor: 1.25
+  eval_capacity_factor: null   # dropless at evaluation / inference
+  min_capacity: 2
+  balancing: aux_loss
+  first_dense_layers: 1
+  layer_interval: 1

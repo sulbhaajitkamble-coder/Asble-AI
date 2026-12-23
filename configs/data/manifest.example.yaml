@@ -1,0 +1,28 @@
+# EXAMPLE dataset manifest (format reference only — the listed file does not exist).
+#
+# Manifests describe user-supplied or explicitly authorized local data.  Nothing in this
+# project downloads or scrapes data.  A manifest is usable for training only after the owner
+# reviews the license (license.reviewed: true, reviewed_by) AND authorizes training use
+# (provenance.authorized_for_training: true).
+format_version: 1
+name: example-corpus
+version: "0.0.0"
+description: Example only.
+text_field: text
+license:
+  spdx: unknown
+  reviewed: false
+  reviewed_by: ""
+  notes: ""
+provenance:
+  source: user-supplied
+  collected_at: ""
+  authorized_for_training: false
+  contains_personal_data: unknown
+files:
+  - path: data/example/part-0000.jsonl
+    format: jsonl
+    sha256: null
+    num_records: null
+    languages: [en, hi, mr]
+    domain: general

@@ -1,0 +1,30 @@
+# SMALL profile: a ~4.5M-parameter (4,509,312) byte-level model for CPU validation runs.
+# Sized so that a bounded training run on 4 CPU cores finishes in about an hour.
+# Untrained unless a checkpoint says otherwise (see the checkpoint's weights_status).
+name: small
+description: Small CPU-trainable configuration for pipeline-validation and algorithmic-task runs.
+vocab_size: 320            # byte-level tokenizer: 64 special tokens + 256 bytes
+hidden_size: 256
+num_layers: 6
+max_seq_len: 512
+attention:
+  num_heads: 8
+  num_kv_heads: 4          # grouped-query attention
+  head_dim: 32
+  backend: auto
+  qk_norm: true
+  pattern: global
+rope:
+  theta: 10000.0
+ffn:
+  type: swiglu
+  intermediate_size: 704
+norm:
+  type: rmsnorm
+  eps: 1.0e-6
+init:
+  std: 0.02
+  residual_scaling: depth
+output:
+  tie_word_embeddings: true
+dtype: float32
