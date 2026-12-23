@@ -112,7 +112,7 @@ tokens at once; generating uses PyTorch's CPU kernels for quantized weights
 (`_weight_int8pack_mm`, `_weight_int4pack_mm_for_cpu`). The precision is chosen at pull
 time from the machine's memory (`--precision auto|bf16|int8|int4`): the most exact precision
 whose estimated need (weights, an 8,192-token conversation and 700 MiB for the program) fits in
-60% of the free memory, else 85% ("tight"). The tests check the quantized layers against
+85% of the free memory. Above 60% it is marked "tight", and the download plan warns before asking. The tests check the quantized layers against
 dequantized references; the effect on answer quality has not been measured on a real model yet.
 
 ## Import pipeline

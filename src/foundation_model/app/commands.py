@@ -177,6 +177,11 @@ def offer_pull(screen: Any, store: Store, model: CatalogModel, *, precision: str
     if plan.memory_fit == "no":
         screen.warn(f"{model.name} needs about {gb(plan.memory_needed)} of memory and {gb(plan.memory_available)} is free "
                     "now: it may not load on this computer.")
+    elif plan.memory_fit == "tight":
+        smaller = {"bf16": "int8", "int8": "int4"}.get(plan.precision)
+        hint = f", or download a smaller copy with --precision {smaller}" if smaller else ""
+        screen.warn(f"{model.name} needs about {gb(plan.memory_needed)} of the {gb(plan.memory_available)} free now: "
+                    f"close other programs before chatting with it{hint}.")
     if not assume_yes:
         if not screen.interactive:
             screen.error("Not downloading without a yes: run it in a terminal, or add --yes.")

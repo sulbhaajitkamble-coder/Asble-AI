@@ -219,6 +219,16 @@ def test_pull_asks_first_and_never_downloads_without_a_yes(capsys: pytest.Captur
     monkeypatch.setenv("HF_ENDPOINT", "http://mirror.example")
     assert main(["--home", str(home), "pull", "tiny", "--plain", "--yes"]) == 1 and len(calls) == 1
     assert "https://" in capsys.readouterr().err
+    monkeypatch.delenv("HF_ENDPOINT")
+    from foundation_model.app.catalog import resolve
+    from foundation_model.app.system import Machine, memory_needed
+
+    need = memory_needed(resolve("big"), "bf16")  # free memory where bf16 fits only with little to spare
+    monkeypatch.setattr("foundation_model.app.system.machine",
+                        lambda: Machine("Linux", "test CPU", 4, 2 * need, int(need / 0.8)))
+    assert main(["--home", str(home), "pull", "big", "--plain"]) == 1
+    err = capsys.readouterr().err
+    assert "close other programs" in err and "--precision int8" in err and len(calls) == 1
 
 
 def test_installed_model_commands(tiny_store: Any, capsys: pytest.CaptureFixture[str], no_stdin: None) -> None:
