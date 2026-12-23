@@ -121,6 +121,8 @@ def build_parsers() -> dict[str, argparse.ArgumentParser]:
     run = make("run", "Answer one question and exit. Piped text is added to the question.")
     run.add_argument("words", nargs="*", help="[MODEL] the question")
     run.add_argument("--show-thinking", action="store_true", help="also print the reasoning (to stderr)")
+    run.add_argument("--stdin", action="store_true",
+                     help="wait for piped text however long it takes (otherwise only text that starts within 2 s)")
     _chat_options(run)
     make("models", "List the models: size, memory, licence, installed or not, fits this computer or not.")
     parsers["list"] = parsers["models"]
@@ -171,11 +173,32 @@ def recommend(host: Any) -> Any:
     return resolve("tiny")
 
 
+def _engine_installed() -> bool:
+    """True if PyTorch, which runs the models on this computer, is installed."""
+    import importlib.util
+
+    return importlib.util.find_spec("torch") is not None
+
+
+def _engine_missing(screen: Any) -> bool:
+    """True, after saying what to do instead, when no model can run on this computer: a
+    client-only installation has no PyTorch and talks to an Asble server."""
+    if _engine_installed():
+        return False
+    screen.error("Asble's engine (PyTorch) is not installed on this computer, so models cannot run here: "
+                 "this is a client-only installation.\n"
+                 "Talk to your Asble server instead: asble remote chat  (set one up with: asble remote add NAME URL)\n"
+                 'To run models on this computer too: pip install "foundation-model[torch]", or the full installer.')
+    return True
+
+
 def choose_model(screen: Any, store: Store, spec: str | None, *, with_adapter: bool = True) -> InstalledModel | None:
     """The installed model to use: ``spec``, else the default; offers a download when needed."""
     from foundation_model.app.chat import find_model
     from foundation_model.app.commands import offer_pull, show_models
 
+    if _engine_missing(screen):  # before offering a download that could not run here
+        return None
     if spec:
         try:
             installed, entry = find_model(store, spec)
@@ -241,7 +264,7 @@ def cmd_run(args: argparse.Namespace, store: Store, screen: Any) -> int:
 
     words = list(args.words)
     spec = args.model
-    piped = stdin_text()
+    piped = stdin_text(wait=None) if args.stdin else stdin_text()
     if spec is None and words and (len(words) > 1 or piped):
         try:
             find_model(store, words[0])  # the first word names a model
@@ -297,6 +320,8 @@ def cmd_pull(args: argparse.Namespace, store: Store, screen: Any) -> int:
     except CatalogError as exc:
         screen.error(str(exc))
         return 2
+    if _engine_missing(screen):  # converting a download needs it; do not download gigabytes first
+        return 1
     installed = offer_pull(screen, store, model, precision=args.precision, assume_yes=args.yes,
                            keep_download=args.keep_download, with_adapter=not args.no_adapter)
     if installed is None:
@@ -399,6 +424,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         screen.line("")
         return 130
+    except ModuleNotFoundError as exc:  # PyTorch is not installed (a client-only installation), for example
+        message = groups.missing_package_message(exc, "asble")
+        if message is None:
+            raise
+        print(message, file=sys.stderr)
+        return 1
     except BrokenPipeError:  # the reader (head, less) stopped reading: not an error of this command
         with contextlib.suppress(OSError):
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())

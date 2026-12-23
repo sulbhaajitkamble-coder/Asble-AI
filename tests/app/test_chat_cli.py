@@ -319,3 +319,46 @@ def test_speeds_and_the_time_limit_note_read_well() -> None:
     assert "(stopped at the 30-minute limit for one answer; asble --max-seconds 3600 allows longer)" in note("time_limit")
     assert "(the conversation filled the context; /new starts a fresh one)" in note("context_length")
     assert not any("((" in note(r) or "))" in note(r) for r in ("length", "time_limit", "context_length"))
+
+
+def test_a_client_only_computer_is_sent_to_its_server(capsys: pytest.CaptureFixture[str], no_stdin: None,
+                                                       tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from foundation_model.app import cli as cli_module
+    from foundation_model.app.groups import missing_package_message
+
+    monkeypatch.setattr(cli_module, "_engine_installed", lambda: False)  # as with ASBLE_MODE=client: no PyTorch
+    home = tmp_path / "client"
+    for argv in (["run", "hi"], [], ["pull", "small", "--yes"]):
+        code = main(["--home", str(home), *argv, "--plain"])
+        err = capsys.readouterr().err
+        assert code != 0 and "client-only" in err and "asble remote chat" in err, argv
+    assert not (home / "models").exists() and not (home / "downloads").exists()  # nothing was downloaded
+    message = missing_package_message(ModuleNotFoundError("No module named 'torch'", name="torch"), "asble")
+    assert message is not None and 'pip install "foundation-model[torch]"' in message and "remote chat" in message
+    assert missing_package_message(ModuleNotFoundError("x", name="no_such_module"), "asble") is None
+
+
+def test_piped_text_is_read_only_when_it_arrives(monkeypatch: pytest.MonkeyPatch,
+                                                 capsys: pytest.CaptureFixture[str]) -> None:
+    import os
+    import threading
+    import time
+
+    from foundation_model.app.commands import stdin_text
+
+    read_end, write_end = os.pipe()
+    with os.fdopen(read_end, "r") as stream:
+        monkeypatch.setattr("sys.stdin", stream)
+        started = time.monotonic()
+        assert stdin_text(wait=0.2) is None  # open, nothing written (ssh, a script): no waiting for ever
+        assert time.monotonic() - started < 5 and "--stdin waits" in capsys.readouterr().err
+
+        def late_writer() -> None:
+            time.sleep(0.5)
+            os.write(write_end, b"late text\n")
+            os.close(write_end)
+
+        threading.Thread(target=late_writer).start()
+        assert stdin_text(wait=None) == "late text\n"  # --stdin: however long it takes
+    monkeypatch.setattr("sys.stdin", io.StringIO("from a file\n"))  # not a real pipe: read at once
+    assert stdin_text() == "from a file\n"

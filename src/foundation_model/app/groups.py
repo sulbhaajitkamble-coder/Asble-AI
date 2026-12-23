@@ -1004,31 +1004,19 @@ def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.N
 
 
 def _piped_input(*, wait: float | None, limit: int = 256 * 1024) -> str:
-    """Text piped into the command (``cat notes.md | asble remote ask "summarize this"``), or "".
+    """Text piped into the command, or "" (the rules of ``commands.stdin_text``)."""
+    from foundation_model.app.commands import stdin_text
 
-    Standard input is read only when it is not a terminal and, unless ``wait`` is None, when
-    something (data, or its end) is ready within ``wait`` seconds: a script or a service that
-    leaves standard input open must not make the command wait for ever.  ``--stdin`` waits."""
-    stream = sys.stdin
-    if stream is None or stream.closed or stream.isatty():
-        return ""
-    if wait is not None and os.name != "nt":  # Windows cannot wait on a pipe this way: it just reads
-        import select
-
-        try:
-            ready, _, _ = select.select([stream], [], [], wait)
-        except (OSError, ValueError):  # not a real file (tests pass text streams): read it
-            ready = [stream]
-        if not ready:
-            return ""
-    return stream.read(limit)
+    return stdin_text(wait=wait, limit=limit) or ""
 
 
 def _remote_ask(args: argparse.Namespace) -> int:
     home = _home(args)
     client = _remote_store(args).client(args.server)
     question = " ".join(args.question)
-    piped = _piped_input(wait=None if args.stdin else 0.5)
+    from foundation_model.app.commands import STDIN_WAIT_SECONDS
+
+    piped = _piped_input(wait=None if args.stdin else STDIN_WAIT_SECONDS)
     if piped.strip():
         question = f"{question}\n\n{piped}" if question else piped
     if not question.strip():
@@ -1161,7 +1149,7 @@ def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
     ask = _cmd(sub, group, "ask", "Ask once and print the answer (piped text is added).", _remote_ask, json_output=True)
     ask.add_argument("question", nargs="*")
     ask.add_argument("--stdin", action="store_true",
-                     help="wait for piped input however long it takes (otherwise only input ready at once is read)")
+                     help="wait for piped text however long it takes (otherwise only text that starts within 2 s)")
     ask.add_argument("--hide-thinking", action="store_true")
     _chat_args(ask)
 
@@ -2105,12 +2093,10 @@ def dispatch(argv: Sequence[str]) -> int:
         print(f"asble {group.name}: {exc}", file=sys.stderr)
         return 1
     except ModuleNotFoundError as exc:  # an optional package that this command needs
-        extra = OPTIONAL_PACKAGES.get((exc.name or "").split(".")[0])
-        if extra is None:
+        message = missing_package_message(exc, f"asble {group.name}")
+        if message is None:
             raise
-        print(f"asble {group.name}: this command needs the Python package {exc.name}, which is not installed.  "
-              f"Install it with:  pip install \"foundation-model[{extra}]\"  (the installers include it)",
-              file=sys.stderr)
+        print(message, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print(file=sys.stderr)
@@ -2124,6 +2110,21 @@ def dispatch(argv: Sequence[str]) -> int:
 # Optional packages, and the extra of this package that brings each one (pyproject.toml).
 OPTIONAL_PACKAGES = {"httpx": "cli", "fastapi": "serve", "uvicorn": "serve", "pydantic": "serve", "starlette": "serve",
                      "rich": "cli", "prompt_toolkit": "cli", "tokenizers": "tokenizers", "torch": "torch"}
+
+
+def missing_package_message(exc: ModuleNotFoundError, who: str) -> str | None:
+    """What to tell the user when an optional package is not installed; None for any other module."""
+    name = (exc.name or "").split(".")[0]
+    extra = OPTIONAL_PACKAGES.get(name)
+    if extra is None:
+        return None
+    which = "the full installers include it" if name == "torch" else "the installers include it"
+    text = (f"{who}: this command needs the Python package {name}, which is not installed.  "
+            f"Install it with:  pip install \"foundation-model[{extra}]\"  ({which})")
+    if name == "torch":  # a client-only installation: the model runs on an Asble server
+        text += ("\nWithout it, this computer can still use an Asble server, where the model runs:  "
+                 "asble remote add NAME URL, then asble remote chat")
+    return text
 
 
 def completion_script(shell: str) -> str:

@@ -9,6 +9,8 @@
 #   sudo bash deploy/install_vps.sh                            update the code (after git pull)
 #   sudo bash deploy/install_vps.sh --server                   also run the Asble server (systemd)
 #   sudo bash deploy/install_vps.sh --remove-server            stop and remove the server service (data is kept)
+#   sudo bash deploy/install_vps.sh --uninstall                remove the program, the service and the asble
+#                                                              command; models, settings, keys and conversations are kept
 #
 # Steps (each one is skipped when it is already done, so running the script again is safe):
 #   1. checks the machine: Linux, Python 3.10 or newer, memory and free disk space;
@@ -37,7 +39,8 @@
 #      and root's `asble` commands run as the `asble` user, so the files they write stay readable
 #      by the server.
 #
-# Other options: --no-adapter (no fine-tuned adapter), --skip-test (no test question), --help.  The script refuses to touch a PREFIX or
+# Other options: --no-adapter (no fine-tuned adapter), --skip-test (no test question), --help.  Updates and
+# --uninstall never touch the models, the adapter, settings, API keys or conversations.  The script refuses to touch a PREFIX or
 # an `asble` command that it did not create.  The chat runs entirely on this server.  If memory
 # runs out, the kernel stops Asble (the installer or the chat) before other programs.
 set -euo pipefail
@@ -50,6 +53,7 @@ NO_ADAPTER=0
 RUN_TEST=1
 SERVER=0
 REMOVE_SERVER=0
+UNINSTALL=0
 MEMORY_MAX=""
 SERVICE_USER=asble
 UNIT=/etc/systemd/system/asble-server.service
@@ -72,6 +76,7 @@ while [ $# -gt 0 ]; do
     --skip-test) RUN_TEST=0 ;;
     --server) SERVER=1 ;;
     --remove-server) REMOVE_SERVER=1 ;;
+    --uninstall) UNINSTALL=1 ;;
     --memory-max) [ $# -ge 2 ] || die "--memory-max needs a size such as 6G"; MEMORY_MAX="$2"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
@@ -89,21 +94,56 @@ if [ -n "$MEMORY_MAX" ] && ! [[ "$MEMORY_MAX" =~ ^[1-9][0-9]*[KMG]$ ]]; then
   die "--memory-max takes a size such as 6G or 5500M"
 fi
 
-if [ "$REMOVE_SERVER" = 1 ]; then
-  [ "$(id -u)" = 0 ] || die "--remove-server needs root"
+if [ "$UNINSTALL" = 1 ]; then  # checked before anything is removed, so that it never stops half-way
+  [ -f "$PREFIX/$MARKER_NAME" ] || die "$PREFIX was not installed by this script; nothing was changed"
+  [ -w "$PREFIX" ] || die "cannot change $PREFIX: run it with sudo"
+  if [ -e "$LAUNCHER" ] && grep -qF "$LAUNCHER_TAG" "$LAUNCHER" 2>/dev/null && [ ! -w "$BIN_DIR" ]; then
+    die "cannot remove $LAUNCHER: run it with sudo"
+  fi
+fi
+if [ "$REMOVE_SERVER" = 1 ] || [ "$UNINSTALL" = 1 ]; then
   if [ -f "$UNIT" ]; then
+    [ "$(id -u)" = 0 ] || die "removing the Asble server service needs root (sudo)"
     grep -qF "$UNIT_TAG" "$UNIT" || die "$UNIT was not written by this script; nothing was changed"
     systemctl disable --now asble-server.service || true
     rm -f "$UNIT"
     systemctl daemon-reload
     rm -f "$SERVER_MARKER"
-    echo "The Asble server is stopped and will not start again.  Its data in $PREFIX (keys, usage, models) was kept;"
-    echo "the system user $SERVICE_USER was kept too (remove it with: sudo userdel $SERVICE_USER)."
-  else
+    echo "The Asble server is stopped and will not start again (its service file $UNIT was removed)."
+    if [ "$UNINSTALL" != 1 ]; then echo "Its data in $PREFIX (keys, usage, models) was kept."; fi
+  elif [ "$REMOVE_SERVER" = 1 ] && [ "$UNINSTALL" != 1 ]; then
+    rm -f "$SERVER_MARKER" 2>/dev/null || true
     echo "No Asble server service is installed; nothing was changed."
+  fi
+  if [ "$UNINSTALL" = 1 ]; then
+    if [ -e "$LAUNCHER" ]; then
+      if grep -qF "$LAUNCHER_TAG" "$LAUNCHER" 2>/dev/null; then
+        rm -f "$LAUNCHER"
+        echo "removed the command $LAUNCHER"
+      else
+        echo "left $LAUNCHER alone: this script did not install it"
+      fi
+    fi
+    rm -rf "$VENV"
+    echo "removed the Python environment $VENV"
+    if [ -d "$PREFIX/src/.git" ]; then
+      rm -rf "$PREFIX/src"  # the one-command installer's copy of the code (this script may run from it)
+      echo "removed the code in $PREFIX/src"
+    fi
+    rm -f "$SERVER_MARKER"
+    echo "Kept in $PREFIX: the models, the adapter, settings, API keys, conversations and usage records."
+    echo "  install again (it uses what was kept):  curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash"
+    echo "  delete them too:                        sudo rm -rf $PREFIX"
+    if [ -f /root/asble-admin-key.txt ]; then
+      echo "The server's first admin key was kept in /root/asble-admin-key.txt (it opens the kept keys again; delete it if you will not reinstall)."
+    fi
+  fi
+  if id "$SERVICE_USER" >/dev/null 2>&1; then
+    echo "The system user $SERVICE_USER was kept (remove it with: sudo userdel $SERVICE_USER)."
   fi
   exit 0
 fi
+
 # Once the server is installed, every update keeps it running, on the new code.
 if [ -f "$SERVER_MARKER" ]; then SERVER=1; fi
 TOTAL=5

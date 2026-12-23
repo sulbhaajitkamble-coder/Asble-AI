@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import os
 import platform
 import sys
 import time
@@ -417,9 +418,30 @@ def _threads() -> int:
     return int(torch.get_num_threads())
 
 
-def stdin_text() -> str | None:
-    """Text piped into ``asble run`` (None when stdin is a terminal)."""
-    if sys.stdin is None or sys.stdin.isatty():
+# How long a command waits for piped text to start arriving (see stdin_text).
+STDIN_WAIT_SECONDS = 2.0
+
+
+def stdin_text(*, wait: float | None = STDIN_WAIT_SECONDS, limit: int | None = None) -> str | None:
+    """Text piped into the command (``cat notes.md | asble run "summarize this"``), or None.
+
+    Standard input is read only when it is not a terminal and, unless ``wait`` is None, when
+    something (text, or its end) arrives within ``wait`` seconds: ``ssh server asble run ...``,
+    a script or a service may leave standard input open without ever writing to it, and the
+    command must not wait for ever.  ``--stdin`` sets ``wait`` to None: it waits however long."""
+    stream = sys.stdin
+    if stream is None or stream.closed or stream.isatty():
         return None
-    data = sys.stdin.read()
+    if wait is not None and os.name != "nt":  # Windows cannot wait on a pipe this way: it just reads
+        import select
+
+        try:
+            ready, _, _ = select.select([stream], [], [], wait)
+        except (OSError, ValueError, TypeError):  # not a real file (tests pass text streams): read it
+            ready = [stream]
+        if not ready:
+            print(f"(nothing arrived on standard input within {wait:g} s, so it was not read; "
+                  "--stdin waits for it)", file=sys.stderr)
+            return None
+    data = stream.read() if limit is None else stream.read(limit)
     return data if data.strip() else None
