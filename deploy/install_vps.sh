@@ -100,7 +100,8 @@ echo "free disk space under $PREFIX: $free_gb GiB (this step needs about $need_g
 [ "$free_gb" -ge "$need_gb" ] || die "not enough free disk space under $PREFIX"
 
 step "2/5 Python environment in $VENV"
-if [ ! -x "$VENV/bin/python" ]; then
+if ! "$VENV/bin/python" -m pip --version >/dev/null 2>&1; then
+  rm -rf "$VENV"  # missing, or left half made by an interrupted run
   if ! python3 -m venv "$VENV" >/dev/null 2>&1; then
     rm -rf "$VENV"
     command -v apt-get >/dev/null || die "python3 cannot create a virtual environment; install your system's python3-venv package"

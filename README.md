@@ -1,17 +1,78 @@
-# Asble
+# Asble AI
 
-**Asble** is the name of this project's language models. This repository
-(`foundation-model`) is their original, modular codebase for a **decoder-only Transformer
-language model**, written from
-scratch in Python and PyTorch: architecture, tokenizer, inference engine, chat and tool
-plumbing, retrieval, evaluation, a local API server, and training infrastructure that is
-**locked by default**.
+**Asble AI By Maitreya**
+
+An AI assistant that runs on your own computer or server. You talk to
+it in a terminal. It runs on the processor (no graphics card needed), and once it is installed
+it needs no internet connection and no account, and it sends your messages nowhere.
+
+Asble runs on **Qwen2.5-1.5B-Instruct**, an open model with 1.5 billion parameters that the Qwen
+team (Alibaba Cloud) trained and publishes under the Apache-2.0 licence. Asble's own code runs
+it, with the weights unchanged. A fine-tune with Asble's own data (Run 2) is training now; it
+will be added here only if its evaluation shows that it helps. This is a small model: it can be
+useful for short questions, simple code and everyday writing, and it makes mistakes, including
+confident ones. It is not comparable with large hosted assistants.
+
+## Install and chat with one command
+
+**Linux** (a VPS or server with Ubuntu or Debian, or a Linux PC). Paste this into the terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash
+```
+
+**Windows 10 or 11.** Paste this into Command Prompt (or PowerShell):
+
+```bat
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.ps1 | iex"
+```
+
+When it finishes, the chat starts: type a message and press Enter. Later, type `asble` to start
+it again (on Windows, in a new Command Prompt window). Running the install command again updates
+Asble's code; the model is checked, not downloaded again.
+
+**Before you run it.** The first run downloads about 3.5 GB: the model (3.1 GB from
+huggingface.co, each file checked against a recorded SHA-256 hash), PyTorch's CPU build (about
+200 MB) and a few smaller Python packages. It needs about 9 GB of free disk space, of which about
+4 GB stay in use, and about 4 GB of free memory while the chat runs (its peak was 3.4 GiB in a
+short conversation).
+
+| | Linux | Windows |
+|---|---|---|
+| Installs into | `/opt/asble`, plus the `asble` command in `/usr/local/bin` | `%LOCALAPPDATA%\Asble`, for your Windows user only (no administrator rights) |
+| Python | 3.10 or newer; installs `git` and `python3-venv` with apt if they are missing | 3.10 to 3.13; installs Python 3.12 with winget if there is none |
+| Remove it | `sudo rm -rf /opt/asble /usr/local/bin/asble` | delete `%LOCALAPPDATA%\Asble`, then remove `%LOCALAPPDATA%\Asble\bin` from your user Path |
+| Tested | end to end on Ubuntu 24.04, with the model already in place (the 3.1 GB download was tested only in part); not yet on a VPS | **not run on Windows yet**; its syntax was checked with PowerShell 7.4 |
+
+More detail, options and a manual install: [docs/DEPLOY_VPS.md](docs/DEPLOY_VPS.md).
+
+### In the chat
+
+| Type | To |
+|---|---|
+| a message, then Enter | ask something |
+| `/reset` | forget the conversation |
+| `/info` | see where the weights come from |
+| `/help` | list the commands |
+| `/exit` | quit |
+
+Ctrl-C stops an answer that is being written. `asble --stats` prints the speed after each
+answer, and `asble --help` lists every option. How fast it answers depends on your processor; it
+has not been measured on a VPS yet.
+
+## About this codebase
+
+**Asble** is the name of this project's language models. This repository holds their original,
+modular codebase for a **decoder-only Transformer language model**, written from scratch in
+Python and PyTorch: architecture, tokenizer, inference engine, chat and tool plumbing,
+retrieval, evaluation, a local API server, and training infrastructure that is **locked by
+default**. The rest of this page is for developers.
 
 > **Status: three kinds of weights, each labelled by the code.**
 > * **Random weights** (`random_init`). Every model profile built here starts with them, and
 >   their output is noise. The CLI, the API responses and the checkpoints say so.
 > * **`asble-small`, trained by this project.** Run 1, approved by the owner on 2026-12-23,
->   trained this 4.5M-parameter model from scratch in 54 minutes on this computer's CPU, on
+>   trained this 4.5M-parameter model from scratch in 54 minutes on the development machine's CPU, on
 >   locally generated synthetic tasks. It answers 63.7% of 4,500 held-out task questions
 >   correctly ([docs/RUN_001_REPORT.md](docs/RUN_001_REPORT.md)). It cannot hold a
 >   conversation and is not an assistant.
@@ -21,8 +82,8 @@ plumbing, retrieval, evaluation, a local API server, and training infrastructure
 >   Cloud), not by this project, and are unchanged. It is the model behind the `asble`
 >   terminal chat.
 >
-> This project has not finished fine-tuning the 1.5B model yet. Run 2, a LoRA fine-tune on this
-> CPU, was approved by the owner on 2026-12-23 and is training; it has no results yet. No tokenizer vocabulary
+> This project has not finished fine-tuning the 1.5B model yet. Run 2, a LoRA fine-tune on the
+> development machine's CPU, was approved by the owner on 2026-12-23 and is training; it has no final results yet. No tokenizer vocabulary
 > has been learned here. The tests check the *software* (shapes, masks, numerics, guards,
 > protocols) on synthetic tensors and tiny models. They say nothing about intelligence or
 > quality, and this project makes no comparison with GPT, Claude, Gemini or any other model.
@@ -52,7 +113,7 @@ approval records and checkpoints refer to them.
 | Worked solutions and chat data for the synthetic tasks, identity conversations, replay of the base model's own replies | Implemented and tested; the Run 2 dataset (11,442 training conversations) was authorised by the owner for Run 2 |
 | Evaluation (perplexity, multiple choice, verified-answer tasks in plain and chat format, likelihood of recorded replies, statistics, honest reports) | Implemented. Results exist for Run 1 and for the imported 1.5B model on the held-out synthetic tasks; no public benchmark has been run |
 | Open-model import (safetensors reader, Qwen2 weight importer, pretrained BPE tokenizer wrapper, ChatML template) | Implemented; on three test prompts the imported 1.5B model matches an independent reference implementation (largest logit difference 7.2e-05, same top token at every position) |
-| Terminal chat (`asble`) | Implemented; runs the imported model on this CPU. An installer for a Linux server (`deploy/install_vps.sh`, see [DEPLOY_VPS.md](docs/DEPLOY_VPS.md)) is written but has **not yet been run on a server** |
+| Terminal chat (`asble`) and its one-command installers (`install.sh` for Linux, `install.ps1` for Windows) | Implemented. The chat runs the imported model on the CPU. The Linux installer ran end to end on Ubuntu 24.04 with the model already in place; the Windows installer has **not been run on Windows yet** |
 | LoRA adapters (training, saving, loading, merging; the base checkpoint is never changed) | Implemented and tested; Run 2, approved on 2026-12-23, is their first training with real updates and is **in progress** |
 | Code-execution scoring | Partially implemented: opt-in only, in a best-effort sandbox that is **not a security boundary** |
 | Pre-training / SFT / DPO trainers | Pre-training ran for real once (Run 1). LoRA SFT is running for real for the first time (Run 2, in progress). Full SFT and DPO are implemented and run end to end in dry-run tests with a no-op optimizer, but have **never run with real updates** |
@@ -84,6 +145,10 @@ without PyTorch.
 No step below downloads a model, a tokenizer or a dataset.
 
 ```bash
+git clone https://github.com/sulbhaajitkamble-coder/Asble-AI.git && cd Asble-AI
+```
+
+```bash
 python -m venv .venv
 ```
 
@@ -101,7 +166,7 @@ Install the PyTorch build that matches your hardware, following the instructions
 The editable install was checked offline in a fresh virtual environment, with `fm` run from
 another directory. The model, tokenizer, training and serving profiles live in `configs/` and
 are not packaged into the wheel, so a regular (non-editable) install needs
-`FM_CONFIG_DIR=/path/to/foundation-model/configs`.
+`FM_CONFIG_DIR=/path/to/Asble-AI/configs`.
 
 Without installing, you can run everything from the source tree with `PYTHONPATH=src`
 (for example `PYTHONPATH=src python -m foundation_model.cli info`).
@@ -129,7 +194,7 @@ The last command builds the 0.78M-parameter `debug` model with random weights an
 inference path, not to answer anything.
 
 ```bash
-asble                                       # terminal chat with the imported 1.5B model (if downloaded)
+asble                                       # terminal chat with the imported 1.5B model (once installed)
 ```
 
 ```bash
@@ -189,7 +254,7 @@ validation report. `DATASET_DOWNLOAD_ENABLED` separately guards the only downloa
 See [docs/TRAINING_GUIDE.md](docs/TRAINING_GUIDE.md).
 
 The first run, **approved by the owner on 2026-12-23**, pre-trained the 4.5M-parameter
-`asble-small` model from scratch on the synthetic dataset, on this CPU, at no cost and with no
+`asble-small` model from scratch on the synthetic dataset, on the development machine's CPU, at no cost and with no
 downloads. It finished in 54 minutes; its results are in
 [docs/RUN_001_REPORT.md](docs/RUN_001_REPORT.md), and its plan and approval steps in
 [docs/TRAINING_PLAN.md](docs/TRAINING_PLAN.md). The machine is described in

@@ -83,23 +83,23 @@ writing or coding ability, which have not been measured here.
 ## `asble-small` (Run 1)
 
 * **Training:** 4,509,312 parameters, pre-trained from scratch by this project on 29.5M tokens
-  of locally generated synthetic task text. It ran for 54 minutes on this container's CPU.
+  of locally generated synthetic task text. It ran for 54 minutes on the development machine's CPU.
 * **Results:** final training loss 0.478 and validation loss 0.480. It answers 63.7% of 4,500
   held-out task questions correctly, against 0.0% for its starting weights.
 * **Limitations:** it understands only the 15 fixed question formats.
 
 The full report is [RUN_001_REPORT.md](RUN_001_REPORT.md).
 
-## Planned fine-tuning (not done)
+## Fine-tuning in progress (Run 2)
 
-Run 2 would train a LoRA adapter for `asble-qwen2.5-1.5b-instruct` on this CPU. Its data
-would be:
+Run 2 trains a LoRA adapter for `asble-qwen2.5-1.5b-instruct` on the development machine's
+CPU. Its data is:
 
 * worked solutions for the synthetic tasks;
 * conversations about its identity;
 * the base model's own replies to general prompts, to limit drift.
 
-The base weights stay unchanged. Run 2 was **approved by the owner on 2026-12-23 and is training**; it has no results
+The base weights stay unchanged. Run 2 was **approved by the owner on 2026-12-23 and is training**; it has no final results
 yet. When it finishes, this card
 will report its data, compute and measured results.
 

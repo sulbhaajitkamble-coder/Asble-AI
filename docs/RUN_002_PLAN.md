@@ -2,7 +2,7 @@
 
 Run 2 fine-tunes the model behind the `asble` chat with LoRA, on this container's CPU, at no
 cost and with no downloads. **The owner approved it in chat on 2026-12-23, and training started
-at 10:41 UTC. It has no results yet.** This document covers:
+at 10:41 UTC. It has no final results yet.** This document covers:
 
 * what the run does and how long it should take;
 * what it is expected to change, and what it is not;

@@ -1,9 +1,9 @@
-# Running Asble on your own server
+# Running Asble on your own computer or server
 
-This guide installs the `asble` terminal chat on a Linux server, such as a Hostinger VPS, so you
-can talk to the model over SSH. Everything runs on the server's processor; no graphics card is
-needed. The chat makes no network connections, and it writes nothing to disk: when you close it,
-the conversation is gone.
+This guide installs the `asble` terminal chat on a Linux server (such as a VPS, used over SSH), a
+Linux PC, or a Windows 10 or 11 PC. Everything runs on the processor; no graphics card is needed.
+Once it is installed, the chat makes no network connections, and it writes nothing to disk: when
+you close it, the conversation is gone.
 
 **What you get.** Asble runs on **Qwen2.5-1.5B-Instruct**, an open model with 1.5 billion
 parameters. The Qwen team at Alibaba Cloud trained it and publishes it under the Apache-2.0
@@ -14,7 +14,67 @@ This is a small model. It can be useful for short questions, simple code and eve
 It also makes mistakes, including confident ones, and it is not comparable with large hosted
 assistants.
 
-## What the installer does
+## The quick way: one command
+
+**Linux.** Log in as root, or as a user who may use `sudo`, and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash
+```
+
+**Windows.** Paste this into Command Prompt (or PowerShell); it needs no administrator rights:
+
+```bat
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.ps1 | iex"
+```
+
+When the installer finishes, the chat starts. Afterwards, type `asble` to start it again. On
+Windows, do that in a **new** Command Prompt window, or use the full path
+`%LOCALAPPDATA%\Asble\bin\asble.exe`, which works at once. Running the install command again
+updates Asble's code; the model is checked again, not downloaded again.
+
+### What the Linux command does
+
+`install.sh`:
+
+1. installs Git with `apt-get` if it is missing;
+2. downloads Asble's code (a shallow Git clone of this repository) into `/opt/asble/src`, or
+   updates the copy that is already there;
+3. runs `deploy/install_vps.sh --download-base-model` from that copy: the five steps described in
+   the next section;
+4. starts the chat, if you ran it in a terminal.
+
+You can pass options to `deploy/install_vps.sh` after `bash -s --`. For example, to skip the
+installer's test question:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash -s -- --skip-test
+```
+
+The variables `ASBLE_PREFIX` (default `/opt/asble`) and `ASBLE_BIN_DIR` (default `/usr/local/bin`)
+install somewhere else; `ASBLE_BRANCH` and `ASBLE_REPO_URL` choose another branch or copy of the
+repository.
+
+### What the Windows command does
+
+`install.ps1` puts everything into `%LOCALAPPDATA%\Asble`, for your Windows user only:
+
+1. finds Python 3.10 to 3.13 (through the `py` launcher or `python` on your Path), or installs
+   Python 3.12 for your user with winget. Python from the Microsoft Store is skipped: Windows keeps
+   the files it writes under AppData in a private folder that the installer cannot see;
+2. downloads Asble's code from GitHub as a zip file into `%LOCALAPPDATA%\Asble\src`;
+3. creates a Python environment in `%LOCALAPPDATA%\Asble\venv` with PyTorch (CPU build, from
+   download.pytorch.org) and Asble with its dependencies (from pypi.org);
+4. downloads the pinned model into `%LOCALAPPDATA%\Asble\model` and checks it, exactly as on Linux
+   (see step 3 below);
+5. copies the `asble` command to `%LOCALAPPDATA%\Asble\bin`, adds that folder to your user Path,
+   and starts the chat.
+
+**The Windows installer has not been run on Windows yet.** Its syntax was checked with PowerShell
+7.4, and the Python code it runs is the same as on Linux. If it fails, the message says which step
+stopped.
+
+## What the Linux installer does
 
 `deploy/install_vps.sh` runs five steps. Each step is skipped when it is already done, so
 running the script again is safe.
@@ -25,12 +85,15 @@ running the script again is safe.
    * PyTorch (CPU build) from download.pytorch.org;
    * this package and its dependencies from pypi.org.
 
-   On Debian or Ubuntu it installs the `python3-venv` system package first, if Python needs it.
+   If Python cannot create the environment, it installs the `python3-venv` system package with
+   `apt-get` (Debian, Ubuntu) and tries again. A half-made environment, left by an interrupted
+   run, is made again.
 3. **Sets up the model** in `/opt/asble/model`.
    * With `--download-base-model`, it downloads the pinned model and imports it. That is about
      3.1 GB from huggingface.co: one fixed revision, four files, each checked against a
-     recorded SHA-256.
-   * The result must be byte-identical to the import that was evaluated here: the same
+     recorded SHA-256. If the connection drops, running the command again resumes the download.
+   * The import is written to a temporary folder and renamed only when it is complete and
+     verified. It must be byte-identical to the import that was evaluated here: the same
      weights, configuration and tokenizer hashes. If it isn't, the script stops.
    * A model that is already installed is checked the same way and is never replaced.
 4. **Adds the adapter**, with `--adapter DIR`: it copies a LoRA adapter into `/opt/asble/adapter`.
@@ -39,67 +102,46 @@ running the script again is safe.
    a test.
 
 The script refuses to touch an `/opt/asble` or an `asble` command that it did not create.
-`--prefix` and `--bin-dir` install somewhere else instead.
+`--prefix` and `--bin-dir` install somewhere else instead. If the server runs out of memory, Linux
+stops the chat before any other program.
 
 ## Requirements
 
 | | Needed | Notes |
 |---|---|---|
-| System | Linux on x86-64 | The installer has not been run on a server yet; its package step uses `apt-get` (Debian, Ubuntu) |
-| Python | 3.10 or newer | Ubuntu 22.04 and 24.04 include it |
-| Memory | 6 GiB or more recommended (4 GiB minimum) | The weights take about 3.1 GB in memory; an 8 GB VPS has room for them |
-| Disk | about 9 GB free for the first install | About 4 GB stay used afterwards: the model (3.1 GB) and the Python environment (940 MB in this project's own environment) |
-| Network | huggingface.co, download.pytorch.org, pypi.org | Only during installation |
+| System | Linux on x86-64, or Windows 10 or 11 on x86-64 | The Linux installer's package steps use `apt-get` (Debian, Ubuntu) |
+| Python | 3.10 or newer (on Windows 3.10 to 3.13) | Ubuntu 22.04 and 24.04 include it; on Windows the installer can add Python 3.12 |
+| Memory | about 4 GB free while the chat runs | The chat used 3.4 GiB at its peak in a short conversation (measured on Linux); longer conversations need somewhat more |
+| Disk | about 9 GB free for the first install | About 4 GB stay used afterwards: the model (3.1 GB) and the Python environment (about 1 GB) |
+| Network | github.com, huggingface.co, download.pytorch.org, pypi.org | Only during installation |
 
-How fast it answers on your server has **not been measured yet**. It depends mostly on the
+**What has been tested.** The one-command Linux install ran end to end, twice, on Ubuntu 24.04
+(Python 3.12) in a container with the model already in place: the second run updated the code and
+downloaded nothing. The step that installs `python3-venv` was tested with stand-in `python3` and
+`apt-get` commands. The model download was tested in part against huggingface.co (one small
+pinned file in full, and byte ranges of the 3.1 GB weights file), not as a whole. Nothing has
+been run on a VPS or on Windows yet.
+
+How fast it answers on your machine has **not been measured yet**. It depends mostly on the
 processor and the number of cores. The installer's test question prints tokens per second, and
 so does `asble --stats`.
 
-## Step 1: get the code onto the server
+## Installing by hand (Linux)
 
-The code lives in a private GitHub repository, so the server needs read access to it. A
-read-only **deploy key** gives the server access to this one repository and nothing else.
-
-On the server (logged in as root, you can leave out `sudo` everywhere in this guide), install
-Git if it is missing and make a key:
+Get the code, then run the installer from it:
 
 ```bash
-command -v git || sudo apt-get install -y git
+git clone https://github.com/sulbhaajitkamble-coder/Asble-AI.git ~/asble
 ```
-
-```bash
-ssh-keygen -t ed25519 -N "" -f ~/.ssh/asble_deploy -C "asble deploy key"
-```
-
-```bash
-cat ~/.ssh/asble_deploy.pub
-```
-
-On GitHub, open the repository's **Settings → Deploy keys → Add deploy key**. Paste the line
-that the second command printed, and leave "Allow write access" unticked. Then, on the server,
-replacing `YOUR-GITHUB-NAME`:
-
-```bash
-GIT_SSH_COMMAND="ssh -i ~/.ssh/asble_deploy -o IdentitiesOnly=yes" git clone git@github.com:YOUR-GITHUB-NAME/asble.git ~/asble
-```
-
-The first time, SSH asks you to confirm github.com's key; GitHub publishes its key
-fingerprints in its documentation. So that later `git pull` commands use the same key:
-
-```bash
-git -C ~/asble config core.sshCommand "ssh -i ~/.ssh/asble_deploy -o IdentitiesOnly=yes"
-```
-
-## Step 2: install
 
 ```bash
 cd ~/asble && sudo bash deploy/install_vps.sh --download-base-model
 ```
 
-The download and import take a while. If the connection drops, run the same command again:
-the download resumes where it stopped.
+On a server where you are logged in as root, you can leave out `sudo`. The download and import
+take a while.
 
-## Step 3: chat
+## Chatting
 
 ```bash
 asble
@@ -110,7 +152,7 @@ Type a message and press Enter. While it runs:
 * `/help` lists the commands;
 * `/reset` forgets the conversation;
 * `/info` says where the weights come from;
-* `/exit` or Ctrl-D quits.
+* `/exit` or Ctrl-D quits (on Windows, Ctrl-Z then Enter).
 
 To paste several lines, put them between two lines that contain only `"""`. Ctrl-C stops an
 answer that is being written.
@@ -127,36 +169,38 @@ Useful options:
 
 ## Adding the fine-tuned adapter
 
-Run 2 trains a LoRA adapter (66 MB) on this project's data. It is added to the server **only if
-its evaluation shows that it helps**; [RUN_002_PLAN.md](RUN_002_PLAN.md) explains how it is
-judged. If it is shipped, the repository will contain it and this section will name its folder.
-Installing it is then one command:
-
-```bash
-cd ~/asble && git pull && sudo bash deploy/install_vps.sh --adapter ADAPTER-FOLDER
-```
-
-`asble` then uses it automatically, and `asble --no-adapter` answers without it.
+Run 2 trains a LoRA adapter (66 MB) on this project's data. It will be added **only if its
+evaluation shows that it helps**; [RUN_002_PLAN.md](RUN_002_PLAN.md) explains how it is judged.
+If it is shipped, the repository will contain it and this section will give the command that
+installs it. `asble` then uses it automatically, and `asble --no-adapter` answers without it.
 
 ## Updating and removing
 
-Update to the latest code:
+To update, run the install command again (Linux or Windows). If you installed by hand on Linux:
 
 ```bash
 cd ~/asble && git pull && sudo bash deploy/install_vps.sh
 ```
 
-Remove everything the installer added:
+To remove everything the Linux installer added:
 
 ```bash
 sudo rm -rf /opt/asble /usr/local/bin/asble
 ```
+
+If you installed by hand, also delete the `~/asble` folder.
+
+On Windows, delete the folder `%LOCALAPPDATA%\Asble` (paste `%LOCALAPPDATA%` into File Explorer's
+address bar to find it). Then remove `%LOCALAPPDATA%\Asble\bin` from your user Path: Start menu,
+"Edit environment variables for your account", Path, Edit.
 
 ## Checking the model by hand
 
 ```bash
 /opt/asble/venv/bin/fm model verify-base /opt/asble/model
 ```
+
+On Windows: `%LOCALAPPDATA%\Asble\venv\Scripts\fm.exe model verify-base %LOCALAPPDATA%\Asble\model`.
 
 It prints `"identical_to_pinned_import": true` when the weights on disk are exactly the pinned
 model. The check re-hashes the 3.1 GB weights file; `--no-hash` compares only the recorded
