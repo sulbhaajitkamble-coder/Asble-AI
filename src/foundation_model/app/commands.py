@@ -403,8 +403,10 @@ def bench(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens: i
     read_at = marks.get("read", ended)
     reading = len(ids) / max(read_at - started, 1e-9)
     writing = written / max(ended - read_at, 1e-9)
+    adapter = app_open.model.adapter
     screen.panel(f"bench · {app_open.model.label}", [
         ("model", f"{app_open.model.title}, {app_open.model.precision}"),
+        ("adapter", f"{adapter.get('name')} (LoRA, applied unmerged)" if adapter else "none"),
         ("reading", f"{reading:,.0f} tokens/s ({len(ids)} tokens in {read_at - started:.2f} s)"),
         ("writing", f"{writing:,.1f} tokens/s ({written} tokens in {ended - read_at:.2f} s, greedy)"),
         ("threads", str(_threads()))],

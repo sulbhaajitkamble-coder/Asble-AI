@@ -1,0 +1,190 @@
+"""Coding mode (asble code FOLDER): what it may read and write, and that it asks and never runs anything."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_session_render import FakeRuntime
+
+from foundation_model.app import chat as chat_module
+from foundation_model.app.catalog import resolve
+from foundation_model.app.chat import ChatApp, ChatOptions, LoadedModel
+from foundation_model.app.cli import main
+from foundation_model.app.input import COMMANDS
+from foundation_model.app.screen import PlainScreen
+from foundation_model.app.workspace import Workspace, WorkspaceError, file_diff, trust, trusted_folders, untrust
+
+
+@pytest.fixture()
+def project(tmp_path: Path) -> Path:
+    folder = tmp_path / "project"
+    (folder / "src").mkdir(parents=True)
+    (folder / "app.py").write_text("print('old')\n")
+    (folder / "src" / "util.py").write_text("def add(a, b):\n    return a + b\n")
+    (folder / ".env").write_text("TOKEN=not-a-real-token\n")
+    (folder / ".env.example").write_text("TOKEN=\n")
+    for skipped in ("node_modules/pkg", ".git"):
+        (folder / skipped).mkdir(parents=True)
+    (folder / "node_modules" / "pkg" / "index.js").write_text("x")
+    (folder / ".git" / "config").write_text("[core]\n")
+    (tmp_path / "outside.txt").write_text("private notes\n")
+    return folder
+
+
+# ---------------------------------------------------------------------------------- the workspace itself
+def test_a_workspace_is_one_project_folder(project: Path, tmp_path: Path) -> None:
+    assert Workspace.open(project).root == project.resolve()
+    for too_wide in (Path("/"), Path.home()):
+        with pytest.raises(WorkspaceError, match="too wide"):
+            Workspace.open(too_wide)
+    with pytest.raises(WorkspaceError, match="not a folder"):
+        Workspace.open(project / "app.py")
+
+
+def test_paths_outside_the_workspace_are_refused_links_included(project: Path, tmp_path: Path) -> None:
+    space = Workspace.open(project)
+    assert space.readable("src/../app.py") == project.resolve() / "app.py"
+    (project / "link.txt").symlink_to(tmp_path / "outside.txt")
+    for given in ("../outside.txt", str(tmp_path / "outside.txt"), "link.txt", "~/x"):
+        with pytest.raises(WorkspaceError, match="outside the workspace"):
+            space.readable(given)
+    with pytest.raises(WorkspaceError, match="outside the workspace"):
+        space.writable("../escape.py")
+
+
+def test_files_that_usually_hold_secrets_are_never_read_or_written(project: Path) -> None:
+    space = Workspace.open(project)
+    for name in (".env", ".env.local", "prod.env", "id_rsa", "deploy/server.pem", ".ssh/config", "credentials.json",
+                 "service-account-1.json", "infra/terraform.tfvars", ".npmrc"):
+        assert space.is_secret(space.root / name), name
+    for name in (".env.example", "id_rsa.pub", "environment.py", "keyboard.py", "src/util.py", "secrets_test.py"):
+        assert not space.is_secret(space.root / name), name
+    with pytest.raises(WorkspaceError, match="usually holds secrets"):
+        space.readable(".env")
+    with pytest.raises(WorkspaceError, match="usually holds secrets"):
+        space.writable(".env")
+    assert space.readable(".env.example").name == ".env.example"
+
+
+def test_writing_is_refused_in_git_into_folders_and_where_no_folder_exists(project: Path) -> None:
+    space = Workspace.open(project)
+    with pytest.raises(WorkspaceError, match=r"inside \.git"):
+        space.writable(".git/config")
+    with pytest.raises(WorkspaceError, match="is a folder"):
+        space.writable("src")
+    with pytest.raises(WorkspaceError, match="does not exist"):
+        space.writable("missing/new.py")
+    assert space.writable("src/new.py") == project.resolve() / "src" / "new.py"
+
+
+def test_listing_skips_dependencies_and_marks_secrets(project: Path) -> None:
+    rows, total = Workspace.open(project).listing()
+    names = {rel: secret for rel, _size, secret in rows}
+    assert names == {".env": True, ".env.example": False, "app.py": False, "src/util.py": False} and total == 4
+    rows, total = Workspace.open(project).listing(limit=1)
+    assert len(rows) == 1 and total == 4
+
+
+def test_a_diff_shows_the_change_and_counts_it(project: Path) -> None:
+    text, added, removed = file_diff(project / "app.py", "print('new')\nprint('more')\n", label="app.py")
+    assert (added, removed) == (2, 1) and "-print('old')" in text and "+print('more')" in text
+    text, added, removed = file_diff(project / "none.py", "x = 1\n", label="none.py")
+    assert (added, removed) == (1, 0) and "/dev/null" in text
+    assert file_diff(project / "app.py", "print('old')\n", label="app.py") == ("", 0, 0)
+
+
+def test_trusting_a_folder_is_recorded_and_undone(project: Path, tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    assert not Workspace.open(project, home=home).trusted
+    assert trust(home, project) == project.resolve()
+    assert str(project.resolve()) in trusted_folders(home) and Workspace.open(project, home=home).trusted
+    assert untrust(home, project) and not untrust(home, project)
+    assert not Workspace.open(project, home=home).trusted
+
+
+# ---------------------------------------------------------------------------------- the chat in coding mode
+@pytest.fixture()
+def coder(monkeypatch: pytest.MonkeyPatch) -> FakeRuntime:
+    runtime = FakeRuntime([])
+    runtime.chat_settings = resolve("qwen2.5-1.5b").chat_settings()
+
+    def load(store: Any, installed: Any, options: Any, screen: Any) -> LoadedModel:
+        entry = installed.catalog
+        return LoadedModel(name=installed.name, label=entry.aliases[0], path=installed.path, entry=entry,
+                           runtime=runtime, precision="bf16", weights_bytes=10**6, load_seconds=0.1, training={})
+
+    monkeypatch.setattr(chat_module, "load_model", load)
+    return runtime
+
+
+def _chat(store: Any, project: Path, lines: list[str]) -> tuple[ChatApp, str]:
+    screen = PlainScreen(out=io.StringIO(), err=io.StringIO(), stdin=io.StringIO("\n".join(lines) + "\n"),
+                         interactive=True)
+    app = ChatApp(store, screen, ChatOptions(threads=1, workspace=str(project)))
+    app.open(store.get("medium"))
+    assert app.run() == 0
+    return app, screen.out.getvalue() + screen.err.getvalue()  # type: ignore[attr-defined]
+
+
+def test_coding_mode_reads_only_inside_and_asks_before_every_write(tiny_store: Any, coder: FakeRuntime,
+                                                                   project: Path, tmp_path: Path) -> None:
+    coder.replies = ["Here:\n\n```python\nprint('new')\n```", "And:\n\n```python\nx = 1\n```"]
+    _app, out = _chat(tiny_store, project, [
+        "/help", "/file ../outside.txt", "/file " + str(tmp_path / "outside.txt"), "/file .env", "/file app.py",
+        "Improve it",
+        "/diff app.py",
+        "/code app.py", "n",  # replacing asks, and "no" leaves the file alone
+        "/code app.py", "y",
+        "/code .git/config", "/code ../escape.py",
+        "Another file",
+        "/code new.py", "n",  # an untrusted folder asks even for a new file
+        "/code new.py", "y",
+        "/ls", "/exit"])
+    assert out.count("outside the workspace") == 3 and "usually holds secrets" in out
+    assert "nothing is ever run" in out.lower() and "Coding mode in" in out
+    system, *_rest, question = coder.conversations[0]
+    assert 'coding assistant on the project folder "project"' in system.content
+    assert "File `app.py`" in question.content and "print('old')" in question.content
+    assert "private notes" not in json.dumps([m.content for m in coder.conversations[0]])
+    assert "-print('old')" in out and "+print('new')" in out and "Nothing was written" in out
+    assert out.count("Not written.") == 2 and "does not write inside .git" in out
+    assert (project / "app.py").read_text() == "print('new')\n" and (project / ".git" / "config").read_text() == "[core]\n"
+    assert not (tmp_path / "escape.py").exists() and (project / "new.py").read_text() == "x = 1\n"
+    assert "It was not run; read it before you run it." in out
+    assert "app.py" in out and "[holds secrets: never attached]" in out and "node_modules" not in out
+
+
+def test_a_trusted_folder_saves_new_files_without_asking_but_replacing_always_asks(
+        tiny_store: Any, coder: FakeRuntime, project: Path) -> None:
+    trust(tiny_store.home, project)
+    coder.replies = ["```python\nx = 1\n```", "```python\nx = 2\n```"]
+    _app, out = _chat(tiny_store, project, [
+        "First", "/code new.py", "/code new.py",  # new: saved at once; the same again: nothing to write
+        "Second", "/code new.py", "n", "/exit"])
+    assert "trusted folder" in out and "already holds exactly this code" in out
+    assert "Replace new.py" in out and "Not written." in out and (project / "new.py").read_text() == "x = 1\n"
+
+
+def test_the_chat_has_no_way_to_run_commands() -> None:
+    assert not {"/run", "/shell", "/sh", "/exec", "/bash", "/cmd", "/!"} & set(COMMANDS)
+
+
+# ---------------------------------------------------------------------------------- the commands
+def test_asble_code_refuses_wide_or_missing_folders_and_workspace_trust_round_trips(
+        project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    home = str(tmp_path / "home")
+    assert main(["code", str(tmp_path / "missing"), "--home", home, "--plain"]) == 2
+    assert main(["code", "/", "--home", home, "--plain"]) == 2
+    err = capsys.readouterr().err
+    assert "is not a folder" in err and "too wide" in err
+    assert main(["workspace", "trust", str(project), "--home", home]) == 0
+    assert main(["workspace", "list", "--json", "--home", home]) == 0
+    listed = json.loads(capsys.readouterr().out.split("\n", 1)[1])
+    assert [row["folder"] for row in listed] == [str(project.resolve())]
+    assert main(["workspace", "untrust", str(project), "--home", home]) == 0
+    assert "no longer trusted" in capsys.readouterr().out

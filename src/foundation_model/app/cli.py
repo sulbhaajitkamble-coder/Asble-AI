@@ -4,6 +4,7 @@
     asble -small | -medium | -big | -huge | -coder | -think | -r1 | -smol | -tiny ...
                                   chat with that model (any catalog name works: asble -qwen3-4b)
     asble run [MODEL] "question"  answer once and exit; piped text is added (cat app.py | asble run coder "review this")
+    asble code [FOLDER]           coding mode: talk about one folder's files; it asks before it writes, never runs code
     asble models                  every model: size, memory, licence, installed or not, fits this computer or not
     asble pull MODEL              download, verify and convert a model (it shows the size and licence and asks first);
                                   medium also gets this project's fine-tuned adapter (--no-adapter: not)
@@ -33,7 +34,7 @@ from foundation_model.app.store import InstalledModel, Store
 
 __all__ = ["main", "rewrite_model_flags", "split_command"]
 
-COMMANDS = ("chat", "run", "models", "list", "pull", "rm", "info", "default", "doctor", "bench", "help")
+COMMANDS = ("chat", "run", "code", "models", "list", "pull", "rm", "info", "default", "doctor", "bench", "help")
 VALUE_OPTIONS = {"-m", "--model", "--home", "--threads", "--context", "--temperature", "--top-p", "--top-k",
                  "--repetition-penalty", "--max-new-tokens", "--seed", "--max-seconds", "--system", "--adapter",
                  "--precision", "--dtype", "--think", "--prompt-tokens", "--new-tokens"}
@@ -121,6 +122,11 @@ def build_parsers() -> dict[str, argparse.ArgumentParser]:
     run = make("run", "Answer one question and exit. Piped text is added to the question.")
     run.add_argument("words", nargs="*", help="[MODEL] the question")
     run.add_argument("--show-thinking", action="store_true", help="also print the reasoning (to stderr)")
+    code = make("code", "Coding mode: chat about the files of one folder.  /file attaches a file from it (never .env, "
+                        "keys or credentials), /diff compares an answer's code with a file, /code saves it after "
+                        "asking.  Nothing is ever run.")
+    code.add_argument("folder", nargs="?", default=".", help="the project folder (default: this one)")
+    _chat_options(code)
     run.add_argument("--stdin", action="store_true",
                      help="wait for piped text however long it takes (otherwise only text that starts within 2 s)")
     _chat_options(run)
@@ -158,7 +164,8 @@ def chat_options(args: argparse.Namespace) -> Any:
                        greedy=args.greedy, seed=args.seed, max_seconds=args.max_seconds, system=args.system,
                        no_system=args.no_system, think=None if args.think is None else args.think == "on",
                        context=args.context, threads=args.threads, adapter=args.adapter, no_adapter=args.no_adapter,
-                       no_history=getattr(args, "no_history", False), show_reasoning=not args.hide_thinking)
+                       no_history=getattr(args, "no_history", False), show_reasoning=not args.hide_thinking,
+                       workspace=getattr(args, "workspace", None))
 
 
 # ---------------------------------------------------------------------------------- choosing a model
@@ -254,6 +261,27 @@ def cmd_chat(args: argparse.Namespace, store: Store, screen: Any) -> int:
         screen.line(f"asble {__version__}")
         return 0
     app = _open_app(args, store, screen, args.model or args.name or os.environ.get("ASBLE_MODEL"))
+    return 2 if app is None else int(app.run())
+
+
+def cmd_code(args: argparse.Namespace, store: Store, screen: Any) -> int:
+    """Coding mode: the chat, bound to one folder (app/workspace.py says what it may read and write)."""
+    from foundation_model.app.workspace import Workspace, WorkspaceError
+
+    try:
+        workspace = Workspace.open(args.folder, home=store.home)
+    except WorkspaceError as exc:
+        screen.error(f"asble code: {exc}")
+        return 2
+    args.workspace = str(workspace.root)
+    spec = args.model or os.environ.get("ASBLE_MODEL")
+    if spec is None and _engine_installed():
+        coder = next((m for m in store.installed() if m.name == "qwen2.5-coder-1.5b"), None)
+        if coder is not None:
+            spec = coder.name  # the catalog's model trained for code, when it is installed
+            screen.note("Using coder (Qwen2.5-Coder-1.5B-Instruct), the installed model trained for code; "
+                        "-m NAME picks another.")
+    app = _open_app(args, store, screen, spec)
     return 2 if app is None else int(app.run())
 
 
@@ -388,7 +416,7 @@ def cmd_help(args: argparse.Namespace, store: Store, screen: Any) -> int:
     return 0
 
 
-HANDLERS = {"chat": cmd_chat, "run": cmd_run, "models": cmd_models, "list": cmd_models, "pull": cmd_pull,
+HANDLERS = {"chat": cmd_chat, "run": cmd_run, "code": cmd_code, "models": cmd_models, "list": cmd_models, "pull": cmd_pull,
             "rm": cmd_rm, "info": cmd_info, "default": cmd_default, "doctor": cmd_doctor, "bench": cmd_bench,
             "help": cmd_help}
 

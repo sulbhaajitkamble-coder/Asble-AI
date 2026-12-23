@@ -220,11 +220,13 @@ _LANGUAGES = {".py": "python", ".js": "javascript", ".ts": "typescript", ".tsx":
               ".kt": "kotlin", ".swift": "swift", ".lua": "lua", ".r": "r", ".txt": ""}
 
 
-def read_attachment(path: str | Path, *, limit: int = MAX_ATTACHMENT_BYTES) -> tuple[Path, str]:
+def read_attachment(path: str | Path, *, limit: int = MAX_ATTACHMENT_BYTES,
+                    label: str | None = None) -> tuple[Path, str]:
     """A text file to attach to the next message, as ``(path, fenced Markdown)``.
 
     Only regular files of at most ``limit`` bytes that decode as UTF-8 text are accepted; the
-    text stays on this computer (it is read by the local model).
+    text stays on this computer (it is read by the local model).  ``label`` names the file in the
+    message (coding mode gives its path in the workspace); by default its name.
     """
     file = Path(path).expanduser()
     if not file.is_file():
@@ -241,7 +243,7 @@ def read_attachment(path: str | Path, *, limit: int = MAX_ATTACHMENT_BYTES) -> t
         raise ValueError(f"{file} is not UTF-8 text") from exc
     fence = "````" if "```" in text else "```"
     language = _LANGUAGES.get(file.suffix.lower(), "")
-    return file, f"File `{file.name}`:\n{fence}{language}\n{text.rstrip()}\n{fence}"
+    return file, f"File `{label or file.name}`:\n{fence}{language}\n{text.rstrip()}\n{fence}"
 
 
 class ChatSession:

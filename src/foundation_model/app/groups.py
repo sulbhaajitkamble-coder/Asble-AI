@@ -1626,6 +1626,52 @@ def build_tools(parser: argparse.ArgumentParser, group: Group) -> None:
     run.add_argument("--args", dest="arguments", help="JSON object of arguments")
 
 
+# ---------------------------------------------------------------------------------- M coding workspaces
+def _workspace_list(args: argparse.Namespace) -> int:
+    from foundation_model.app.workspace import trusted_folders
+
+    folders = trusted_folders(_home(args).root)
+    if args.json:
+        _json([{"folder": folder, "trusted_at": when} for folder, when in sorted(folders.items())])
+        return 0
+    if not folders:
+        print("No trusted folders.  In coding mode (asble code FOLDER) every save asks first; "
+              "asble workspace trust FOLDER lets new files be saved without asking.")
+        return 0
+    print(_table([[folder, when] for folder, when in sorted(folders.items())], ["trusted folder", "since"]))
+    print("\nIn these folders coding mode saves new files without asking; replacing a file always asks.")
+    return 0
+
+
+def _workspace_trust(args: argparse.Namespace) -> int:
+    from foundation_model.app.workspace import trust
+
+    root = trust(_home(args).root, args.folder)
+    print(f"trusted {root}: coding mode saves new files there without asking.  Replacing a file still shows the "
+          "change and asks, and nothing is ever run.  asble workspace untrust undoes this.")
+    return 0
+
+
+def _workspace_untrust(args: argparse.Namespace) -> int:
+    from foundation_model.app.workspace import untrust
+
+    if untrust(_home(args).root, args.folder):
+        print(f"{args.folder} is no longer trusted: every save asks first again.")
+    else:
+        print(f"{args.folder} was not trusted; nothing changed.")
+    return 0
+
+
+def build_workspace(parser: argparse.ArgumentParser, group: Group) -> None:
+    sub = _sub(parser, group)
+    _cmd(sub, group, "list", "Folders you trusted for coding mode.", _workspace_list, json_output=True)
+    trust = _cmd(sub, group, "trust", "Let coding mode save new files in FOLDER without asking (replacing a file "
+                 "always asks).", _workspace_trust)
+    trust.add_argument("folder")
+    untrust = _cmd(sub, group, "untrust", "Every save in FOLDER asks first again.", _workspace_untrust)
+    untrust.add_argument("folder")
+
+
 # ======================================================================================== N MEMORY
 def _memory(args: argparse.Namespace) -> Any:
     from foundation_model.services.memory import DocumentMemory
@@ -1990,6 +2036,9 @@ GROUPS: list[Group] = [
           aliases=("conversation", "sessions"), build=build_conversations),
     Group("M", "tools", "TOOLS", PARTIAL, "built-in tools you run yourself; no tool calling by models yet",
           aliases=("tool",), build=build_tools),
+    Group("M", "workspace", "CODING MODE", IMPLEMENTED, "asble code FOLDER: reads only files you attach from the "
+          "folder, asks before it writes, never runs code", aliases=("workspaces",), build=build_workspace,
+          existing=("code",)),
     Group("N", "memory", "MEMORY", IMPLEMENTED, "your documents, searched with BM25 and cited in answers",
           build=build_memory),
     Group("O", "storage", "STORAGE", IMPLEMENTED, "what is stored, the manifest, verification", build=build_storage),

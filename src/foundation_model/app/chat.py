@@ -20,6 +20,7 @@ from foundation_model.app.commands import gb
 from foundation_model.app.input import COMMANDS
 from foundation_model.app.session import ChatSession, Turn, code_blocks, read_attachment, transcript_markdown
 from foundation_model.app.store import InstalledModel, Store, describe_checkpoint
+from foundation_model.app.workspace import Workspace, WorkspaceError, file_diff
 
 __all__ = ["ChatApp", "ChatOptions", "LoadedModel", "find_model", "generation_config", "load_model"]
 
@@ -53,6 +54,7 @@ class ChatOptions:
     no_history: bool = False
     stats: bool = False
     show_reasoning: bool = True
+    workspace: str | None = None  # coding mode: the folder it reads from and writes to (asble code)
 
     def sampling_overrides(self) -> dict[str, float]:
         return {key: getattr(self, key) for key in ("temperature", "top_p", "top_k", "repetition_penalty")
@@ -178,6 +180,12 @@ def generation_config(model: LoadedModel, options: ChatOptions, *, thinking: boo
                             max_time_seconds=options.max_seconds, **values).validate()
 
 
+CODING_PROMPT = ("You are working as a coding assistant on the project folder \"{folder}\". You see only the files "
+                 "the user attaches; you cannot open files, run commands or execute code, and nothing you write is "
+                 "run. When you change a file, give its complete new text in one fenced code block and name the "
+                 "file just before it. Point out what the user should check before running your code.")
+
+
 def default_system_prompt(model: LoadedModel) -> str | None:
     from foundation_model.core.identity import system_prompt
 
@@ -232,6 +240,7 @@ class ChatApp:
         self.no_history = options.no_history
         self._prompt_session: Any = None
         self._carried: list[Turn] = []  # the conversation, kept while no model is loaded
+        self.workspace = Workspace.open(options.workspace, home=store.home) if options.workspace else None
 
     # ------------------------------------------------------------------ models
     def open(self, model: InstalledModel) -> None:
@@ -249,6 +258,8 @@ class ChatApp:
             system = self.options.system
         else:
             system = default_system_prompt(loaded)
+            if system is not None and self.workspace is not None:
+                system += " " + CODING_PROMPT.format(folder=self.workspace.root.name)
         context = min(self.options.context, loaded.runtime.max_seq_len or self.options.context)
         self.session = ChatSession(loaded.runtime, label=loaded.label, config=None, system=system, context=context)
         if self.options.think is not None:
@@ -306,6 +317,11 @@ class ChatApp:
                          f"asble pull {model.label} adds it ({gb(model.entry.adapter.download_bytes)}).")
         if not status.weights_trained:
             notes.insert(0, f"WARNING: {status.warning}")
+        if self.workspace is not None:
+            notes.insert(0, f"Coding mode in {self.workspace.root}: the model sees only the files you attach "
+                            "(/ls lists them), " + ("new files are saved without asking (a trusted folder), replacing "
+                                                    "a file always asks" if self.workspace.trusted else
+                                                    "every save asks first") + ". Nothing is ever run.")
         tips = "/help commands · /model switch · /file attach · Alt+Enter new line · Ctrl+C stop"
         if self.screen.rich:
             from foundation_model.app.render import welcome_panel
@@ -392,6 +408,10 @@ class ChatApp:
         self.screen.table("Commands", ["", ""], rows,
                           footer="Enter sends · Alt+Enter or a trailing \\ adds a line · Up/Down history · "
                                  "Tab completes · Ctrl+C stops an answer · Ctrl+D quits")
+        if self.workspace is not None:
+            self.screen.note(f"Coding mode in {self.workspace.root}: /file reads only files inside it (never .env, "
+                             "keys or credentials), /code asks before it writes, and nothing is ever run: Asble has "
+                             "no shell command, and code from the model is only shown or saved.")
 
     def cmd_models(self, arg: str) -> None:
         from foundation_model.app.commands import show_models
@@ -507,8 +527,12 @@ class ChatApp:
             self.screen.note(f"Attached for the next message: {names}. Attach with /file PATH.")
             return
         try:
-            path, block = read_attachment(arg)
-        except (ValueError, OSError) as exc:
+            if self.workspace is not None:  # coding mode: only files inside the workspace, never secrets
+                inside = self.workspace.readable(arg)
+                path, block = read_attachment(inside, label=self.workspace.relative(inside))
+            else:
+                path, block = read_attachment(arg)
+        except (ValueError, OSError) as exc:  # WorkspaceError is a ValueError
             self.screen.error(str(exc))
             return
         self.pending.append((path, block))
@@ -519,9 +543,18 @@ class ChatApp:
         if not self.session.exchanges:
             self.screen.note("Nothing to save yet.")
             return
-        target = Path(arg).expanduser() if arg else Path.cwd() / time.strftime("asble-chat-%Y%m%d-%H%M%S.md")
-        if target.is_dir():
-            target = target / time.strftime("asble-chat-%Y%m%d-%H%M%S.md")
+        name = time.strftime("asble-chat-%Y%m%d-%H%M%S.md")
+        if self.workspace is not None:
+            try:
+                target = self.workspace.resolve(arg or ".")
+                target = self.workspace.writable(target / name if target.is_dir() else target)
+            except WorkspaceError as exc:
+                self.screen.error(str(exc))
+                return
+        else:
+            target = Path(arg).expanduser() if arg else Path.cwd() / name
+            if target.is_dir():
+                target = target / name
         if target.exists() and not self.screen.confirm(f"{target} exists. Replace it?"):
             return
         try:
@@ -560,6 +593,9 @@ class ChatApp:
         if picked is None:
             return
         index, block = picked
+        if self.workspace is not None:
+            self._save_in_workspace(index, block.code, rest)
+            return
         target = Path(rest).expanduser()
         if target.is_dir():
             self.screen.error(f"{target} is a folder; give a file name.")
@@ -576,6 +612,89 @@ class ChatApp:
             return
         self.screen.ok(f"Saved code block {index} ({len(block.code.splitlines())} lines) to {target}. "
                        "It was not run; read it before you run it.")
+
+    def _save_in_workspace(self, index: int, code: str, given: str) -> None:
+        """Coding mode's /code: inside the workspace only; replacing shows the change and always asks."""
+        assert self.workspace is not None
+        try:
+            target = self.workspace.writable(given)
+        except WorkspaceError as exc:
+            self.screen.error(str(exc))
+            return
+        rel, lines = self.workspace.relative(target), len(code.splitlines())
+        if target.exists():
+            change, added, removed = self.workspace.diff(target, code)
+            if not change:
+                self.screen.note(f"{rel} already holds exactly this code; nothing was written.")
+                return
+            self.screen.line(change)
+            if not self.screen.confirm(f"Replace {rel} with code block {index} (+{added} -{removed} lines)?"):
+                self.screen.note("Not written.")
+                return
+        elif not self.workspace.trusted and not self.screen.confirm(
+                f"Write code block {index} ({lines} lines) to the new file {rel}?"):
+            self.screen.note("Not written.")
+            return
+        try:
+            target.write_text(code, encoding="utf-8")
+        except OSError as exc:
+            self.screen.error(f"Could not save: {exc}")
+            return
+        self.screen.ok(f"Saved code block {index} ({lines} lines) to {rel}. It was not run; read it before you run it.")
+
+    def cmd_diff(self, arg: str) -> None:
+        parts = arg.split(maxsplit=1)
+        number = parts[0] if parts and parts[0].isdigit() else None
+        rest = parts[1] if number is not None and len(parts) > 1 else ("" if number is not None else arg)
+        if not rest:
+            self.screen.warn("Say which file to compare with: /diff [N] PATH (for example /diff app.py).")
+            return
+        picked = self._pick_block(number)
+        if picked is None:
+            return
+        index, block = picked
+        try:
+            if self.workspace is not None:  # coding mode: inside the workspace, never a file that holds secrets
+                target = self.workspace.resolve(rest)
+                if self.workspace.is_secret(target):
+                    raise WorkspaceError(f"{self.workspace.relative(target)} usually holds secrets, so coding mode "
+                                         "does not read it")
+                label = self.workspace.relative(target)
+            else:
+                target = Path(rest).expanduser()
+                label = str(target)
+            if target.is_dir():
+                raise WorkspaceError(f"{rest} is a folder; give a file name")
+            change, added, removed = file_diff(target, block.code, label=label)
+        except (WorkspaceError, OSError) as exc:
+            self.screen.error(str(exc))
+            return
+        if not change:
+            self.screen.note(f"{rest} already holds exactly code block {index}.")
+            return
+        self.screen.line(change)
+        state = "a new file" if not target.exists() else f"+{added} -{removed} lines"
+        self.screen.note(f"Code block {index} against {rest}: {state}. Nothing was written (/code {index} {rest} "
+                         "saves it, after asking).")
+
+    def cmd_ls(self, arg: str) -> None:
+        if self.workspace is None:
+            self.screen.note("/ls lists a coding workspace: start one with asble code FOLDER.")
+            return
+        try:
+            rows, total = self.workspace.listing(arg or ".")
+        except WorkspaceError as exc:
+            self.screen.error(str(exc))
+            return
+        if not rows:
+            self.screen.note("No files here.")
+            return
+        for rel, size, secret in rows:
+            self.screen.line(f"  {rel}  ({size / 1024:.1f} KB)" + ("  [holds secrets: never attached]" if secret else ""))
+        more = f"; {total - len(rows)} more not shown (/ls FOLDER lists one folder)" if total > len(rows) else ""
+        where = self.workspace.relative(self.workspace.resolve(arg or "."))
+        where = "the workspace" if where == "." else where
+        self.screen.note(f"{total} file{'s' if total != 1 else ''} in {where}{more}. Attach one with /file PATH.")
 
     def cmd_copy(self, arg: str) -> None:
         assert self.session is not None

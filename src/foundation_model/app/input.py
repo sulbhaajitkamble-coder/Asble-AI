@@ -28,7 +28,9 @@ COMMANDS: dict[str, str] = {
     "/think": "/think on|off|show  reasoning on or off, or show the last reasoning",
     "/file": "/file PATH  attach a text file to your next message",
     "/save": "/save [PATH]  save the conversation as Markdown",
-    "/code": "/code [N] PATH  save a code block of the last answer to a file",
+    "/code": "/code [N] PATH  save a code block of the last answer to a file (asks first)",
+    "/diff": "/diff [N] PATH  compare a code block of the last answer with a file (writes nothing)",
+    "/ls": "/ls [FOLDER]  list the workspace's files (coding mode: asble code FOLDER)",
     "/copy": "/copy [N]  copy the last answer, or its code block N, to the clipboard",
     "/retry": "ask the last question again",
     "/undo": "forget the last exchange",
@@ -80,8 +82,8 @@ class SlashCompleter(Completer):  # type: ignore[misc,valid-type]
             for option in ("on", "off", "show"):
                 if option.startswith(arg):
                     yield Completion(option, start_position=-len(arg))
-        elif command in ("/file", "/save", "/code"):
-            if command == "/code":
+        elif command in ("/file", "/save", "/code", "/diff", "/ls"):
+            if command in ("/code", "/diff"):
                 head, space, rest = arg.partition(" ")
                 if head.isdigit() and space:
                     arg = rest  # /code N PATH
