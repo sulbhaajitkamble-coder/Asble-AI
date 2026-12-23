@@ -209,8 +209,13 @@ the installers turn it on, was left to the owner. The points weighed:
   checks), and it is a 66 MB download.
 * **Speed:** the adapter is applied exactly, beside the original weights, which adds work at
   every layer. In the spot checks it wrote about 5.2 tokens per second against 7.4 for the base
-  model, but both ran while models were being converted on the same CPU, so this is not a clean
-  measurement. It will be measured on an idle machine.
+  model, while models were being converted on the same CPU. It was measured again later with
+  `asble bench` (512 tokens read, then 128 written greedily, 4 threads), in three alternating rounds
+  with and without the adapter. The machine was still not idle (load average 2.0 to 3.3 on 4 vCPUs),
+  so the figures are indicative. With the adapter it wrote 4.9, 5.4 and 5.7 tokens per second
+  (median 5.4), without it 7.2, 6.9 and 7.4 (median 7.2): about 25% slower. It read 230 to 258
+  tokens per second (median 235) against 245 to 476 (median 416). Merging the adapter into the
+  weights would remove this cost; a merged copy has not been made or evaluated.
 
 The owner approved publishing it on 2026-12-23. GitHub releases could not be created from the
 session that published it, so the files are on their own branch,

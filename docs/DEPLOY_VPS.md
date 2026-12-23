@@ -2,8 +2,13 @@
 
 This guide installs the `asble` terminal chat on a Linux server (such as a VPS, used over SSH), a
 Linux PC, or a Windows 10 or 11 PC. Everything runs on the processor; no graphics card is needed.
-Once it is installed, the chat makes no network connections, and it writes nothing to disk: when
-you close it, the conversation is gone.
+Once it is installed, the chat makes no network connections. It keeps what you typed in a history
+file that only you can read (`asble --no-history` keeps nothing), and it saves a conversation only
+when you type `/save`.
+
+**To run Asble as a server** that your other computers use through an API (keys, the LIGHT, PRO and
+MAX profiles, a systemd service), follow [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md) instead: it uses the
+same installer, with `--server`.
 
 **What you get.** Asble runs on **Qwen2.5-1.5B-Instruct**, an open model with 1.5 billion
 parameters. The Qwen team at Alibaba Cloud trained it and publishes it under the Apache-2.0
@@ -210,17 +215,28 @@ To update, run the install command again (Linux or Windows). If you installed by
 cd ~/asble && git pull && sudo bash deploy/install_vps.sh
 ```
 
-To remove everything the Linux installer added:
+An update changes only the code: models, the adapter, settings, keys and conversations are kept. To
+go back to the code from before the last update:
 
 ```bash
-sudo rm -rf /opt/asble /usr/local/bin/asble
+curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash -s -- --rollback
 ```
 
-If you installed by hand, also delete the `~/asble` folder.
+To remove the program, the server service (if any) and the `asble` command, keeping your models,
+settings and keys in `/opt/asble`:
 
-On Windows, delete the folder `%LOCALAPPDATA%\Asble` (paste `%LOCALAPPDATA%` into File Explorer's
-address bar to find it). Then remove `%LOCALAPPDATA%\Asble\bin` from your user Path: Start menu,
-"Edit environment variables for your account", Path, Edit.
+```bash
+curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash -s -- --uninstall
+```
+
+To remove those too, delete the folder afterwards (`sudo rm -rf /opt/asble`), and, if you ran the
+server, its user (`sudo userdel asble`). If you installed by hand, also delete the `~/asble` folder.
+
+On Windows, run the install command after `set ASBLE_ACTION=rollback` to go back, or after
+`set ASBLE_ACTION=uninstall` to remove the program and take `asble` off your Path; your models and
+settings stay in `%LOCALAPPDATA%\Asble`, so delete that folder to remove them too (paste
+`%LOCALAPPDATA%` into File Explorer's address bar to find it). `set ASBLE_ACTION=repair` builds the
+Python environment again.
 
 ## Checking the model by hand
 

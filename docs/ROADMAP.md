@@ -5,6 +5,10 @@ Planned work, roughly in order. Nothing here is done unless
 involve training, data or compute, and happen only when the owner decides, through the
 approval process in [TRAINING_GUIDE.md](TRAINING_GUIDE.md).
 
+This page is the order of work. [FEATURE_BACKLOG.md](FEATURE_BACKLOG.md) is the full list behind
+it: more than 500 features in 30 categories, each with its purpose, dependencies, size, security notes,
+priority, the test that will mark it done, and its status today.
+
 ## Done so far
 
 * **Run 1** (approved, finished): the `small` profile on the synthetic tasks, on CPU. 63.7% on
@@ -18,38 +22,57 @@ approval process in [TRAINING_GUIDE.md](TRAINING_GUIDE.md).
 
 * **The Run 2 adapter, published** (owner approval, 2026-12-23): on the `adapter-run-002`
   branch, pinned by commit and SHA-256; the installers and `asble pull medium` set it up.
+* **Four more catalog models measured on their real weights** (owner approval for the downloads),
+  each in bf16, int8 and int4: [MODEL_CHECKS.md](MODEL_CHECKS.md).
+* **The ASBLE AI platform**: the Asble Server (OpenAI-compatible API, hashed keys, limits, usage and
+  audit logs, a systemd unit), profiles LIGHT/PRO/MAX, the rule-based router, the remote client,
+  the Hugging Face Hub commands, coding mode, backups, and plugins (experimental). What is tested
+  and what is not: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#platform-asble-ai).
 
 ## Next
 
-1. **Its speed on an idle machine.** The adapter is applied unmerged (exact), which adds work at
-   every layer; it has not yet been timed without other jobs on the CPU.
-2. **Deployment to the owner's VPS.** The install commands are in
-   [DEPLOY_VPS.md](DEPLOY_VPS.md); the owner runs them on the server. The 1.5B model in bfloat16
-   needs about 3.5 GB of the server's 8 GB.
-3. **A terminal coding assistant** on top of the chat, with an allowlist of tools, approval
-   before any command runs, and no automatic execution of generated shell commands.
-4. **Rented-GPU fine-tuning of a larger open model (owner approval for every spend).** A 7B
+1. **Run the server on the owner's VPS** (the owner runs the commands in
+   [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md)): the first real systemd start, then speed and memory
+   figures for LIGHT, PRO and MAX on its 2 vCPUs. None has been measured there yet.
+2. **Run the Windows installer and client on Windows**: both are written and checked, and neither
+   has run on Windows.
+3. **A faster PRO.** The adapter is applied unmerged (exact) and writes about 25% more slowly
+   ([RUN_002_REPORT.md](RUN_002_REPORT.md)). Merging is implemented; a merged copy still has to be
+   made, evaluated against the unmerged one and timed.
+4. **Commands in coding mode** with an allowlist, approval before every command, a separate
+   confirmation for anything destructive, and still no automatic execution of generated code.
+5. **HTTPS through the proxy that already runs on the VPS**: a ready-made route, so the owner does not
+   have to write one. Until then, the SSH tunnel.
+6. **A full-screen terminal interface** (Textual) over the same commands; today the screens are
+   line-based.
+7. **Plugins in a separate, restricted process**, so a trusted plugin no longer runs with the user's
+   full rights.
+8. **Live tests of external providers (owner approval: they spend money)**: one small, budgeted
+   request to each provider kind, to check the cost and usage records against the provider's bill.
+9. **Rented-GPU fine-tuning of a larger open model (owner approval for every spend).** A 7B
    model fine-tuned on a rented GPU is the realistic next step in capability; no spending has
    been approved.
-5. **A BPE vocabulary (owner approval).** Train `bpe_32k` on licensed data, evaluate its
+10. **A BPE vocabulary (owner approval).** Train `bpe_32k` on licensed data, evaluate its
    compression across the intended languages, then size the `research` profile to it. Only
    needed for training this project's own architecture from scratch.
-6. **Contamination inputs for `fm data prepare`.** Let the command take evaluation files, so
+11. **Contamination inputs for `fm data prepare`.** Let the command take evaluation files, so
    the n-gram check runs from the CLI as well as from the API.
-7. **Scalable deduplication.** Replace the in-memory near-duplicate index with an on-disk
+12. **Scalable deduplication.** Replace the in-memory near-duplicate index with an on-disk
    MinHash-LSH index for corpora larger than memory.
-8. **Package the configuration profiles** into the wheel, so a regular install works without
+13. **Package the configuration profiles** into the wheel, so a regular install works without
    `FM_CONFIG_DIR`.
 
 ## Inference and serving
 
-* Connect the `BatchScheduler` to the API server, with per-request memory budgeting.
+* Connect the `BatchScheduler` to the API servers, with per-request memory budgeting (today one
+  answer is written at a time; other requests wait, up to 5 minutes by default, then get a 429).
 * Trim the KV cache of local (sliding-window) layers to the window; then paged KV memory,
   prefix caching and KV quantisation.
 * Speculative decoding and beam search.
 * Tool calling through the API: a tool loop over the existing `ToolDispatcher`, behind the
   same allowlist and approval policy. This is only meaningful with a trained, tool-tuned model.
-* Per-client rate limiting, and documented TLS deployment behind a reverse proxy.
+* Model names in shell completion (today it completes groups and commands).
+* A web application on the server's API (the API and its CORS setting are ready; no web app exists).
 * Signed checkpoint metadata, so the weights label cannot be forged by editing a file.
 
 ## Long context

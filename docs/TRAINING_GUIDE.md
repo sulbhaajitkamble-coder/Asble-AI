@@ -1,11 +1,28 @@
 # Training guide (for the owner, when you decide to train)
 
-**Nothing has been trained.** No tokenizer, pre-training, fine-tuning, preference or RL run
-has started in this project, and none can start by accident. This page describes the locks and
-the deliberate steps a future, owner-approved run would take. Reading or following any part of
-this guide, or giving any ordinary development instruction, is not approval: approval exists
-only as the files and flags described below, created by the owner.
+**Two runs have been trained, each approved by the owner for that exact run**: Run 1 pre-trained the
+4.5M-parameter `asble-small` from scratch ([RUN_001_REPORT.md](RUN_001_REPORT.md)), and Run 2
+fine-tuned a LoRA adapter for Qwen2.5-1.5B-Instruct ([RUN_002_REPORT.md](RUN_002_REPORT.md)). No
+tokenizer, full fine-tuning, preference or RL run has started, and no run can start by accident.
+This page describes the locks and the deliberate steps an owner-approved run takes. Reading or
+following any part of this guide, or giving any ordinary development instruction, is not approval:
+approval exists only as the files and flags described below, created by the owner.
 
+## Watching training from `asble` (read-only)
+
+The `asble` command only reads training state; it never starts, resumes or changes a run.
+
+| Command | Shows |
+|---|---|
+| `asble train status` | the lock, the runs on disk, their approvals and results |
+| `asble train monitor RUN` | a run's metrics as they are written |
+| `asble train logs RUN` | a run's last metrics |
+| `asble train compare` | runs side by side, from their own summaries (no figure is computed or invented) |
+| `asble train report RUN` | one run's summary, and its report document |
+| `asble train start` | refuses: `TRAINING LOCKED: Explicit owner approval is required. No training has been started.` |
+| `asble checkpoints list`, `asble checkpoints verify` | checkpoints and their hashes |
+
+Approved runs are prepared and started with `fm train`, as described below.
 ## The locks
 
 ### 1. Five environment flags, all false by default
@@ -109,10 +126,10 @@ downloading, and no web scraping anywhere in the project.
 
 "Partially implemented" here means the code is complete and its components are unit-tested on synthetic tensors:
 losses, label masks, learning-rate schedules, optimiser parameter groups, batching, sharding and
-checkpoint layout. **No stage has ever been run with real updates.** The pre-training loop
-has run end to end only in dry-run tests that replace the optimizer with a no-op and check that
-the weights stay identical. Expect to debug a first real run on a tiny model before anything
-larger. [TRAINING_PLAN.md](TRAINING_PLAN.md) proposes that run (Run 1).
+checkpoint layout. Two stages have run with real updates: pre-training (Run 1, a tiny model) and
+LoRA fine-tuning (Run 2). Full SFT and preference optimisation have run only in dry-run tests that
+replace the optimizer with a no-op and check that the weights stay identical. Expect to debug their
+first real run on a tiny model before anything larger.
 
 Trainer features: AdamW with decoupled weight decay on weight matrices (embeddings included)
 and none on norms, biases, gains or routing biases; cosine, linear, constant or warmup-stable-decay schedules; bf16/fp16 autocast

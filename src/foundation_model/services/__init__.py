@@ -8,10 +8,13 @@
 * :mod:`.profiles`, :mod:`.router`, :mod:`.providers`: the Light, Pro and Max profiles, the
   rule-based router and the external providers it may use (off by default);
 * :mod:`.api`, :mod:`.serverctl`: the server's HTTP API and how it is started;
-* :mod:`.remote`: the client that talks to a server;
+* :mod:`.remote`, :mod:`.sessions`: the client that talks to a server, and its saved conversations;
 * :mod:`.hub`: Hugging Face model discovery;
-* :mod:`.monitor`, :mod:`.backup`, :mod:`.plugins`, :mod:`.security`, :mod:`.vps`: monitoring,
-  backups, plugins (trusted only), security checks and the read-only server audit.
+* :mod:`.memory`: the owner's documents, searched with BM25;
+* :mod:`.storage`: the storage manifest, weight verification, backups and restore;
+* :mod:`.training_status`: a read-only view of the training lock, runs and results;
+* :mod:`.monitor`, :mod:`.plugins`, :mod:`.security`, :mod:`.vps`: monitoring, plugins (trusted
+  only), security checks and the read-only server audit.
 
 Importing this package starts nothing, loads no model and opens no connection.
 """

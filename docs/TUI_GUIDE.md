@@ -1,0 +1,110 @@
+# The terminal screens
+
+Asble's screens are made for an ordinary terminal, including Windows Terminal and an SSH session. They
+are line-based: Rich draws the panels and colours, and prompt_toolkit gives input history, completion of
+`/` commands and file names, and the bottom toolbar. There is no full-screen application, so output
+stays in the terminal's scrollback and can be copied. In the local chat, `--plain` turns colours and
+panels off; the other screens take `--json` instead, where a script needs plain data.
+
+Status: **IMPLEMENTED**. A full-screen interface (Textual, with panes) is **NOT IMPLEMENTED**; it is on
+the roadmap.
+
+## Chat on this computer: `asble`
+
+The local chat shows each answer as it is written, then a status line, and a bottom toolbar with:
+
+* the model and its precision;
+* how much of the context is used;
+* the last answer's tokens per second;
+* reasoning on or off;
+* the attachments waiting for your next message.
+
+`/help` lists the commands ([CLI_GUIDE.md](CLI_GUIDE.md)). Ctrl-C stops an answer, and Ctrl-D leaves.
+
+When a model reasons before answering (Qwen3 with `/think on`, DeepSeek-R1), its reasoning is shown
+under "Thinking" while it is written. It is kept apart from the answer: once the answer starts, the
+reasoning folds into one line, `▸ Thought for 12s`, and `/think show` prints it again.
+`--hide-thinking` does not show it at all.
+
+## Chat with your server: `asble remote chat`
+
+This is what a conversation with a server looked like, on the LIGHT profile:
+
+```
+Connected to local (http://127.0.0.1:8765). Answers are written there: server, profile light.
+Type /help for commands; Ctrl-C stops an answer, Ctrl-D leaves. Conversations are saved on this computer.
+
+you> Name a primary colour.
+REMOTE local · server · qwen3-0.6b (light)
+A primary colour is red, blue, and yellow.
+MODEL qwen3-0.6b (light) | RUNTIME Asble engine · server | SPEED 11.6 tok/s | TOKENS 87→12 | CONTEXT 99/8192 | SERVER local (remote)
+```
+
+* **The first line of every answer says where it was written.** It names the server and its label: `vps`
+  on a VPS install, `server` otherwise, and `external` with the provider when an outside provider
+  answered. It also names the model and the profile, and adds `fallback` when the profile's first model
+  could not be used. A second line then says why, for example: `fallback, because profile: qwen2.5-1.5b
+  is not installed on this server (asble pull qwen2.5-1.5b)`.
+* **The footer** after each answer has six fields:
+
+  | Field | Shows |
+  |---|---|
+  | MODEL | the model and profile that answered |
+  | RUNTIME | Asble's engine on the server, or the external provider |
+  | SPEED | tokens written per second, measured on the server |
+  | TOKENS | tokens read → tokens written |
+  | CONTEXT | conversation length / limit |
+  | SERVER | which server, marked `(remote)` |
+* Remote chat commands: `/new`, `/model NAME` (for example `/model asble-max`), `/think on|off`,
+  `/file PATH` and `/exit`. Conversations are saved on this computer: see `asble conversations list`.
+* `asble remote ask "question"` answers once, with the same route line and footer.
+
+## The main screen: `asble dashboard`
+
+```
+┌─ ASBLE AI ───────────────────────────────────────────────────────────────────────────┐
+│ SERVER    local · http://127.0.0.1:8765 · up 254 s                                  │
+│ WHERE     answers are written on that server (server), not on this computer         │
+│ MODEL     qwen3-0.6b · profile light                                                │
+│ RUNTIME   Asble engine (PyTorch, CPU) · int8                                        │
+│ PROVIDER  external routing off                                                      │
+│ LOCAL     models here: none                                                         │
+│ STORAGE   0 B in ~/.local/share/asble · 22.1 GB free                                │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+MODEL qwen3-0.6b | RUNTIME Asble engine · server | SPEED 16.22 tok/s | TOKENS 357→72 | CONTEXT 8192 | SERVER local ✓
+```
+
+Without a server added, it shows this computer's models and storage. `--server NAME` picks one of
+several servers, and `--json` gives the same data for scripts. Here, the footer's TOKENS are the
+server's totals since it started.
+
+## Live figures: `asble monitor`
+
+This reading followed one answered question and one refused one (a model that is not installed):
+
+```
+Asble monitor — remote server local — 2026-12-23T19:43:16Z
+CPU      26.2% of 4 cores · load [0.52, 0.3, 0.54]
+memory   15.0 GB free of 16.9 GB
+process  1.4 GB in use (peak 1.4 GB)
+server   up 9 s · 2 requests (1 error, 0 external)
+model    qwen3-0.6b · int8 · context 8192
+speed    reading 122.34 tok/s · writing 19.9 tok/s (averages of the answers so far)
+```
+
+It refreshes every few seconds until Ctrl-C:
+
+* `--once` prints one reading;
+* `--local` shows this computer instead of the server;
+* `--interval N` sets the refresh, in seconds.
+
+Every figure is measured: the server's own process and machine, and its counters. "Requests" counts
+chat and completion requests, including those refused before a model was chosen (invalid, or no model
+could take them), which also count as errors. Nothing is estimated or made up. A figure the server
+cannot measure is shown as `-`.
+
+## On Windows
+
+The screens use box-drawing characters and `→`, `·`, `✓`, which Windows Terminal displays. An old
+console window whose font lacks them shows boxes instead: use Windows Terminal, or the local chat's
+`--plain`.

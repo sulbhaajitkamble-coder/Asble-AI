@@ -417,8 +417,13 @@ def _profile_show(args: argparse.Namespace) -> int:
     home = _home(args)
     store = ProfileStore(home)
     profile = store.get(args.name) if args.name else store.selected()
-    where = ("VPS-hosted: on this machine, which runs the Asble server" if home.keys_path.exists() else
-             "local: on this computer (asble remote shows what your server runs)")
+    if home.keys_path.exists():  # this machine runs the Asble server: say what the server calls itself
+        from foundation_model.services.api import load_settings
+
+        hosted = "VPS-hosted" if load_settings(home).location_label == "vps" else "server-hosted"
+        where = f"{hosted}: on this machine, which runs the Asble server"
+    else:
+        where = "local: on this computer (asble remote shows what your server runs)"
     report = profile_report(profile, home.store, machine(), location=where)
     if args.json:
         _json(report)
@@ -1195,8 +1200,9 @@ def _monitor_text(data: dict[str, Any]) -> str:
              f"memory   {_size(memory.get('available_bytes'))} free of {_size(memory.get('total_bytes'))}",
              f"process  {_size(process.get('rss_bytes'))} in use (peak {_size(process.get('peak_rss_bytes'))})"]
     if server:
-        lines += [f"server   up {server.get('uptime_seconds')} s · {server.get('requests')} requests "
-                  f"({server.get('errors')} errors, {server.get('external_requests')} external)",
+        requests, errors = server.get("requests"), server.get("errors")
+        lines += [f"server   up {server.get('uptime_seconds')} s · {requests} request{'' if requests == 1 else 's'} "
+                  f"({errors} error{'' if errors == 1 else 's'}, {server.get('external_requests')} external)",
                   f"model    {model.get('model', 'none loaded')}" + (f" · {model.get('precision')} · context "
                                                                     f"{model.get('context')}" if model.get("model") else ""),
                   f"speed    reading {server.get('reading_tokens_per_second') or '-'} tok/s · writing "
@@ -1946,15 +1952,18 @@ def _dashboard(args: argparse.Namespace) -> int:
             metrics = as_dict(client.metrics().get("server"))
             model = as_dict(status.get("model"))
             external = as_dict(status.get("external_routing"))
+            counters = as_dict(status.get("counters"))
+            where = str(status.get("location") or "server")  # the server's own label: "vps" on a VPS install
             lines += [f"SERVER    {client.config.name} · {client.config.url} · up {status.get('uptime_seconds')} s",
-                      f"VPS       answers are written there ({status.get('location')})",
+                      f"WHERE     answers are written on that server ({where}), not on this computer",
                       f"MODEL     {model.get('model', 'none loaded yet')} · profile {status.get('selected_profile')}",
                       f"RUNTIME   Asble engine (PyTorch, CPU) · {model.get('precision', '-')}",
                       f"PROVIDER  external routing {'on' if external.get('enabled') else 'off'}"
                       + (" · kill switch" if external.get("kill_switch") else "")]
-            footer.update(MODEL=str(model.get("model", "-")), RUNTIME="Asble · VPS", SERVER=f"{client.config.name} ✓",
+            footer.update(MODEL=str(model.get("model", "-")), RUNTIME=f"Asble engine · {where}",
+                          SERVER=f"{client.config.name} ✓",
                           SPEED=f"{metrics.get('writing_tokens_per_second') or '-'} tok/s",
-                          TOKENS=str(as_dict(status.get("counters")).get("completion_tokens", "-")),
+                          TOKENS=f"{counters.get('prompt_tokens', '-')}→{counters.get('completion_tokens', '-')}",
                           CONTEXT=str(model.get("context", "-")))
         except PlatformError as exc:
             lines.append(f"SERVER    {server_name}: {exc}")
@@ -2090,6 +2099,24 @@ def group_help(name: str) -> str:
     return text
 
 
+def letter_help(letter: str) -> str | None:
+    """``asble help M``: every group filed under that letter (some letters hold two), or None."""
+    chosen = [group for group in GROUPS if len(letter) == 1 and group.letter == letter.upper()]
+    if not chosen:
+        return None
+    parts = []
+    for group in chosen:
+        if group.build is not None:
+            text = group_help(group.name).rstrip()
+            if group.existing:
+                text += "\nAlso in this group: " + ", ".join(f"asble {c}" for c in group.existing)
+        else:
+            commands = ", ".join(f"asble {c}" for c in group.existing) or "(no commands)"
+            text = f"{group.letter}  {group.title}: {group.summary}  [{group.status}]\n\nCommands: {commands}"
+        parts.append(text)
+    return "\n\n".join(parts) + "\n"
+
+
 def overview(*, include_start: bool = True) -> str:
     from foundation_model import __version__
 
@@ -2108,7 +2135,7 @@ def overview(*, include_start: bool = True) -> str:
         shown = ", ".join(commands[:9]) + (" ..." if len(commands) > 9 else "")
         lines.append(f"{group.letter}  {group.title:<14} {group.summary}")
         lines.append(f"   {'':<14} {shown or '(no commands)'}   [{group.status}]")
-    lines += ["", "asble help GROUP (or asble GROUP --help) shows a group's commands; read commands take --json.",
+    lines += ["", "asble help GROUP or LETTER (or asble GROUP --help) shows a group's commands; read commands take --json.",
               "asble completion bash|zsh|powershell prints a completion script."]
     return "\n".join(lines)
 

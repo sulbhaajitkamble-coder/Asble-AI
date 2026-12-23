@@ -266,8 +266,8 @@ def _entry_for(ref: str) -> CatalogModel | None:
 def profile_report(profile: Profile, store: Store, host: Machine | None, *, location: str) -> dict[str, Any]:
     """What a profile actually runs, from the catalog and the installed copy.
 
-    ``location`` is where its local models run when it is used from here: ``"VPS-hosted"`` on a
-    server, ``"local (this computer)"`` otherwise.  Every field is a fact from the catalog or the
+    ``location`` is where its local models run when it is used from here: ``"VPS-hosted"`` or
+    ``"server-hosted"`` on the machine that runs the server (as the server labels itself), ``"local"`` otherwise.  Every field is a fact from the catalog or the
     model's own records; nothing is estimated except the memory, which says so.
     """
     kind, value = parse_ref(profile.model)

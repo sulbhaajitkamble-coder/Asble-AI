@@ -331,8 +331,8 @@ def fallback_note(info: dict[str, Any]) -> str | None:
     if not route.get("fallback"):
         return None
     chosen = f"{route.get('step')}:"
-    skipped = [str(r) for r in as_list(route.get("reasons"))[1:]
-               if not str(r).startswith(chosen) and not str(r).startswith("this is not the first choice")]
+    notes = (chosen, "this is not the first choice", "task rule:")  # not reasons a model was passed over
+    skipped = [str(r) for r in as_list(route.get("reasons"))[1:] if not str(r).startswith(notes)]
     return "fallback, because " + "; ".join(skipped) if skipped else "fallback: the first choice could not be used"
 
 

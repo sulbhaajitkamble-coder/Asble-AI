@@ -8,6 +8,11 @@ Labels:
   been executed end to end.
 * **INTERFACE ONLY**: protocols, placeholders or isolated pieces without the system around them.
 * **NOT IMPLEMENTED**: absent.
+* **EXPERIMENTAL**: works, but its interface may change, and it lacks a protection a finished
+  feature would have (plugins run trusted code without a sandbox).
+
+[FEATURE_BACKLOG.md](FEATURE_BACKLOG.md) lists the same features one by one, with these labels,
+together with the ones that are planned and not built.
 
 "Tested" means unit or integration tests on synthetic inputs. Two sets of trained weights exist
 (see [MODEL_CARD.md](MODEL_CARD.md)):
@@ -15,7 +20,13 @@ Labels:
 * `asble-small`, trained by this project in Run 1 ([RUN_001_REPORT.md](RUN_001_REPORT.md));
 * the imported Qwen2.5-1.5B-Instruct, trained by the Qwen team.
 
-Where a feature has been used with them, the notes say so.
+Four more catalog models (SmolLM2-135M, Qwen3-0.6B, Qwen3-4B-Instruct-2507 and
+DeepSeek-R1-Distill-Qwen-1.5B, all trained by their publishers) were run on their real weights for
+measurements ([MODEL_CHECKS.md](MODEL_CHECKS.md)). Where a feature has been used with any of these, the
+notes say so.
+
+The platform (server, clients, router, profiles) has its own section,
+[Platform: ASBLE AI](#platform-asble-ai), at the end.
 
 ## Model architecture
 
@@ -69,17 +80,17 @@ Where a feature has been used with them, the notes say so.
 | Batch scheduler for concurrent requests | PARTIALLY IMPLEMENTED | tested, but not used by the server, which serialises generation |
 | Safe local checkpoint loading (hash, `weights_only`, path containment, labels) | IMPLEMENTED | |
 | safetensors reader and writer (no pickle), Qwen2-format weight importer with pinned hashes, licence and provenance | IMPLEMENTED | imported Qwen2.5-1.5B-Instruct. On three prompts its logits match an independent reference implementation within 7.2e-05, with the same top token everywhere |
-| Qwen3, Llama-family (SmolLM2) and DeepSeek-R1-Distill importer (`interop/hf_import.py`), converting one tensor at a time | IMPLEMENTED | tested on tiny random models of each architecture (tied and untied embeddings), whose logits must match an independent reference implementation; the catalog's real tensor names and shapes were checked from the publishers' safetensors headers without downloading weights. Only Qwen2.5-1.5B-Instruct has been imported with its real weights |
-| int8 and int4 weight-only quantization of linear layers (`architecture/quantization.py`) | IMPLEMENTED | int8: one scale per output row; int4: scale and zero point per group of 64, with a search over clipping ranges. Tested against dequantized references and through the importer; the effect on a real model's answers has **not been measured** |
+| Qwen3, Llama-family (SmolLM2) and DeepSeek-R1-Distill importer (`interop/hf_import.py`), converting one tensor at a time | IMPLEMENTED | tested on tiny random models of each architecture (tied and untied embeddings), whose logits must match an independent reference implementation; the catalog's real tensor names and shapes were checked from the publishers' safetensors headers without downloading weights. Only Qwen2.5-1.5B-Instruct has been imported with its real weights; used on the real weights of the four models in MODEL_CHECKS.md |
+| int8 and int4 weight-only quantization of linear layers (`architecture/quantization.py`) | IMPLEMENTED | int8: one scale per output row; int4: scale and zero point per group of 64, with a search over clipping ranges. Tested against dequantized references and through the importer; the effect on a real model's answers has **not been measured**. Measured on four real models: int8 top-1 agreement with bf16 0.967–0.983; int4 perplexity +3.5% to +30% (MODEL_CHECKS.md) |
 | ChatML chat template (Qwen format) | IMPLEMENTED | used by the terminal chat, the chat evaluation and the SFT data path |
-| Qwen3 hybrid thinking (on/off), Qwen3 Thinking-2507 and DeepSeek-R1 chat formats | IMPLEMENTED | tested against the publishers' Jinja templates rendered on sample conversations; not yet used with the real weights |
+| Qwen3 hybrid thinking (on/off), Qwen3 Thinking-2507 and DeepSeek-R1 chat formats | IMPLEMENTED | tested against the publishers' Jinja templates rendered on sample conversations; used with the real weights of Qwen3-0.6B (thinking on and off) and DeepSeek-R1-Distill-Qwen-1.5B; the Thinking-2507 format not yet |
 | Prompt reuse between chat turns (the previous turn's KV cache is kept; only new tokens are read), chunked prompt reading with progress | IMPLEMENTED | tested: the reused path gives the same tokens as a fresh prompt |
 | Terminal app `asble`: model catalog (16 open models), `pull` (pinned files, SHA-256, resumable, converts as it imports), `models`, `run`, `info`, `default`, `rm`, `doctor`, `bench`, `-NAME` shortcuts, chat with streaming Markdown, folded reasoning, slash commands, switching models mid-conversation | IMPLEMENTED | 50 tests drive every command through the plain screen with scripted replies and with tiny random-weight models; the coloured screen was checked in a pseudo-terminal with a terminal emulator. With real weights it has run only Qwen2.5-1.5B-Instruct; the other 15 catalog models have not been downloaded or run (see CLI_DESIGN.md) |
 | First terminal chat (`asble-classic`, `fm chat`) with an optional LoRA adapter | IMPLEMENTED | runs this project's own checkpoints and the imported model; labels untrained weights |
 | The published Run 2 adapter: pinned in the catalog (commit and SHA-256 of both files), installed by `asble pull medium` and the installers by default, `--no-adapter` to skip, never replacing another adapter | IMPLEMENTED | 8 tests with a loopback server (tampered file refused, opt-out, a different adapter kept). Downloaded from GitHub into a fresh install, whose bf16 weights matched the adapter's recorded base, and applied there. In the installers the new step is not yet run end to end |
 | Pinned base-model set-up on another machine (`fm model fetch-base`, `fm model verify-base`) | IMPLEMENTED | downloads only with `--i-approve-download`; four files from one pinned revision, each checked by size and SHA-256; resumable; the import must be byte-identical to this project's (weights, configuration and tokenizer hashes). The import is written to `<out>.partial` and renamed only when complete and verified. 11 tests on a loopback server, including a broken transfer that resumes, an interrupted import that leaves no half-written model, and an end-to-end import identical to a direct one. Tested in part against huggingface.co: one small pinned file downloaded in full and checked, and byte ranges of the 3.1 GB weights file (total size as pinned). The full download has not been run |
 | Linux installers: one command (`install.sh`) and the server installer (`deploy/install_vps.sh`), guide in DEPLOY_VPS.md | IMPLEMENTED | venv, CPU PyTorch, package with the `cli` extra (rich, prompt_toolkit), pinned model, the published adapter (or `--no-adapter`), `asble` command; refuses to touch files it did not install. The models in its folder can be used by every user of the server. Ran end to end on Ubuntu 24.04 (Python 3.12) in a container with the model already in place: twice from a local copy (the second run downloaded nothing) and once as published, from GitHub. The `python3-venv` fallback and the repair of a half-made environment were tested with stand-in commands. ShellCheck finds nothing. Not yet run on a VPS |
-| Windows installer (`install.ps1`) | WRITTEN, NOT YET RUN | per-user install in `%LOCALAPPDATA%\Asble`: Python (winget if needed; Microsoft Store Python skipped), code zip, venv, CPU PyTorch, pinned model, `asble.exe` on the user Path. Parse-checked. Under PowerShell 7.4 on Linux it ran against the published repository up to the user-Path step: Python found, code zip downloaded and unpacked, PyTorch and Asble installed, model verified. Not run on Windows: Windows PowerShell 5.1, the memory check, the `py` launcher, winget, the registry Path change and the `asble.exe` launcher are untested |
+| Windows installer (`install.ps1`) | PARTIALLY IMPLEMENTED | written, **not yet run on Windows**: per-user install in `%LOCALAPPDATA%\Asble`: Python (winget if needed; Microsoft Store Python skipped), code zip, venv, CPU PyTorch, pinned model, `asble.exe` on the user Path. Parse-checked. Under PowerShell 7.4 on Linux it ran against the published repository up to the user-Path step: Python found, code zip downloaded and unpacked, PyTorch and Asble installed, model verified. Not run on Windows: Windows PowerShell 5.1, the memory check, the `py` launcher, winget, the registry Path change and the `asble.exe` launcher are untested |
 | Random-weight labelling in CLI, API and reports | IMPLEMENTED | |
 | Model name **Asble**: served ids `asble-<profile>`; the API accepts the id or `Asble` (`core/identity.py`) | IMPLEMENTED | tested |
 | Local API: completions, chat, tokenize, status, streaming (SSE) | IMPLEMENTED | in-process tests, plus one live `fm serve` run on loopback probed over HTTP; never deployed to a network |
@@ -179,3 +190,37 @@ Where a feature has been used with them, the notes say so.
 | Scripts: `count_parameters`, `inspect_model`, `inspect_tokenizer`, `architecture_diagram`, `run_tests`, `training_status`, `benchmark_throughput`, `measure_tokenizer`, `generate_replay`, `build_chat_dataset` | IMPLEMENTED | run by hand |
 | Editable install (`pip install -e .`) | IMPLEMENTED | checked offline in a fresh virtual environment; the test suite itself runs with `PYTHONPATH=src` |
 | Regular wheel install | PARTIALLY IMPLEMENTED | the wheel builds and installs, but `configs/` is not packaged: set `FM_CONFIG_DIR` |
+
+## Platform: ASBLE AI
+
+The server, the clients and their commands (`asble help` lists every group with its status). Guides:
+[MASTER_ARCHITECTURE.md](MASTER_ARCHITECTURE.md) and the documents it links.
+
+| Feature | Status | Notes |
+|---|---|---|
+| Asble Server (`asble server start`): `/health`, `/v1/models`, `/v1/chat/completions`, `/v1/completions`, `/v1/tokenize`, `/v1/usage`, `/api/v1/server/status`, `models`, `storage`, `training`, `providers`, `metrics`, streaming (SSE) | IMPLEMENTED | in-process tests; run live on loopback with real weights (Qwen3-0.6B, int8): chat, streaming, and the 400/401/403/404/503 refusals. **Not yet run on a VPS** |
+| systemd unit (service user, memory limit, hardening), `install.sh --server`, `--remove-server` | PARTIALLY IMPLEMENTED | the unit is generated and tested as text, the scripts pass shellcheck; **never started under systemd** (the development container has none) |
+| API keys (random 256-bit, stored as SHA-256, scopes `chat` and `admin`, constant-time check, revocation without restart) | IMPLEMENTED | tested; keys are required on loopback too |
+| Limits: requests per key, failed keys per client, body size, prompt length, messages, tokens, generation time, a busy queue with `Retry-After` | IMPLEMENTED | tested |
+| Usage ledger (counts and costs, never text), audit log (never prompts or secrets), refused requests counted as errors | IMPLEMENTED | tested; checked live with `asble monitor` |
+| Model manager: one model in memory, free-memory check before loading | IMPLEMENTED | tested; used live |
+| Model registry, storage manifest and weight verification (`asble model registry`, `asble storage ...`) | IMPLEMENTED | tested |
+| Model Hub (`asble hub search/trending/popular/recent/inspect/providers/collections/favorites`) | IMPLEMENTED | stand-in Hub in tests; read-only against the live Hub; paginated, cached for an hour; no token sent |
+| Profiles LIGHT, PRO, MAX and user profiles (`asble profile ...`) | IMPLEMENTED | tested; `profile show` reports model, publisher, weight origin, training status, runtime, precision, context, licence and memory |
+| Router (selected → task → profile → fallback → external), `asble router explain` | IMPLEMENTED | rules and keywords, not a model; every answer carries the route and its reasons; tested |
+| External providers (Hugging Face Inference Providers, OpenAI-compatible endpoints), consent, budgets, per-request limits, kill switch | PARTIALLY IMPLEMENTED | off by default; tested against stand-in providers only; **no request to a live paid provider** |
+| Remote client (`asble remote add/test/status/models/chat/ask`), reconnection, saved conversations (`asble conversations`) | IMPLEMENTED | tested; used live against a loopback server |
+| Client-only install (`ASBLE_MODE=client` on Windows, a pip install elsewhere) | PARTIALLY IMPLEMENTED | the pip install resolved from GitHub; **not run on Windows** |
+| Command registry A–T: grouped help, help by letter, suggestions for misspellings, aliases, `--json`, completion for bash, zsh and PowerShell | IMPLEMENTED | tested; completion covers groups and commands, not model names |
+| Dashboard and monitor (`asble dashboard`, `asble monitor`) | IMPLEMENTED | figures read from the operating system and the server; captured live |
+| Full-screen terminal interface (Textual) | NOT IMPLEMENTED | the screens are line-based (Rich and prompt_toolkit), [TUI_GUIDE.md](TUI_GUIDE.md) |
+| Coding mode (`asble code`, `asble workspace trust/untrust`) | IMPLEMENTED | one folder; refuses paths outside it and files that usually hold secrets; asks before replacing; never runs anything |
+| Tools (`asble tools list/run`) | PARTIALLY IMPLEMENTED | built-in tools that you run yourself; models do not call tools yet |
+| Document memory (`asble memory`, `--memory` in remote chat and ask) | IMPLEMENTED | BM25 search, passages cited; kept on the client |
+| Backups and restore (`asble backup ...`) | IMPLEMENTED | checksummed archives without weights or (unless asked) credentials; restore asks for `--yes` and keeps what it replaces; tested on a copy of a real home |
+| Plugins (`asble plugins ...`) | EXPERIMENTAL | loaded only after the owner trusts their exact files (SHA-256); no sandbox; the server never loads plugins |
+| Datasets group (J) | NOT IMPLEMENTED | dataset tools are in `fm data` |
+| Training commands (`asble train status/monitor/logs/compare/report`) | PARTIALLY IMPLEMENTED | read-only views of real runs; `train start` refuses (training stays locked) |
+| Security and VPS audits (`asble security audit`, `asble vps audit`) | IMPLEMENTED | read-only |
+| HTTPS | PARTIALLY IMPLEMENTED | through a reverse proxy you run; the server checks `Host` and can trust `X-Forwarded-For` from it; no proxy route is shipped |
+| Web application | NOT IMPLEMENTED | the API is ready for one (CORS origins setting); none exists |

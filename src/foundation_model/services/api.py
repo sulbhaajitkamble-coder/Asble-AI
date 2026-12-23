@@ -32,6 +32,7 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
@@ -446,7 +447,9 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         return JSONResponse(_error_body(exc.message, exc.kind, exc.code), status_code=exc.status, headers=headers)
 
     @app.exception_handler(RequestValidationError)
-    async def _validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.url.path in ("/v1/chat/completions", "/v1/completions"):
+            ctx.count(requests=1, errors=1)
         details = "; ".join(f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg')}" for e in exc.errors()[:10])
         return JSONResponse(_error_body(f"invalid request: {details}", "invalid_request_error"), status_code=400)
 
@@ -517,6 +520,16 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                      duration_ms=int((time.monotonic() - started) * 1000)))
         ctx.count(requests=1, errors=1 if status >= 400 else 0)
 
+    @contextmanager
+    def counted_if_refused() -> Iterator[None]:
+        """A generation request refused before it is routed (invalid, or no model can take it) is still a
+        request, and an error, in the metrics; once routed, ``record_usage`` counts it."""
+        try:
+            yield
+        except APIError:
+            ctx.count(requests=1, errors=1)
+            raise
+
     def decide(model: str | None, messages: list[Any], options: _Options, allow_external: bool,
                adapter: bool | None) -> RouteDecision:
         decision = ctx.router.decide(model, messages, consent_external=allow_external,
@@ -561,12 +574,13 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     async def chat_completions(req: PlatformChatRequest, request: Request, key: KeyRecord = chat_key) -> Any:
         rid = request_id(request)
         started = time.monotonic()
-        messages = _messages_from(req, settings)
-        extra = req.asble or AsbleOptions()
-        profile_guess = ctx.router.resolve_requested(req.model)[0] if req.model is None or req.model.startswith(
-            "asble") else None
-        options = _options_from(req, key, settings, profile_guess.max_new_tokens if profile_guess else 1024)
-        decision = decide(req.model, messages, options, extra.allow_external, extra.adapter)
+        with counted_if_refused():
+            messages = _messages_from(req, settings)
+            extra = req.asble or AsbleOptions()
+            profile_guess = ctx.router.resolve_requested(req.model)[0] if req.model is None or req.model.startswith(
+                "asble") else None
+            options = _options_from(req, key, settings, profile_guess.max_new_tokens if profile_guess else 1024)
+            decision = decide(req.model, messages, options, extra.allow_external, extra.adapter)
         if decision.location == "external":
             ctx.audit.event("external_request", request_id=rid, key=key.name, provider=decision.provider,
                             model=decision.model, estimated_cost_usd=decision.estimated_cost_usd)
@@ -734,21 +748,22 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     async def completions(req: PlatformCompletionRequest, request: Request, key: KeyRecord = chat_key) -> Any:
         rid = request_id(request)
         started = time.monotonic()
-        prompts = req.prompts()
-        if len(prompts) != 1:
-            raise APIError(400, "send one prompt per request")
-        if len(prompts[0]) > settings.max_prompt_chars:
-            raise APIError(400, f"prompt exceeds {settings.max_prompt_chars} characters", code="input_too_long")
-        if req.stream:
-            raise APIError(400, "streaming raw completions is not supported here; use /v1/chat/completions",
-                           code="unsupported_parameter")
-        options = _options_from(req, key, settings, 256)
-        extra = req.asble or AsbleOptions()
         from foundation_model.conversation.messages import Message
 
-        decision = decide(req.model, [Message("user", prompts[0])], options, False, extra.adapter)
-        if decision.location != "server":
-            raise APIError(400, "raw completions run only on models on this server", code="unsupported_parameter")
+        with counted_if_refused():
+            prompts = req.prompts()
+            if len(prompts) != 1:
+                raise APIError(400, "send one prompt per request")
+            if len(prompts[0]) > settings.max_prompt_chars:
+                raise APIError(400, f"prompt exceeds {settings.max_prompt_chars} characters", code="input_too_long")
+            if req.stream:
+                raise APIError(400, "streaming raw completions is not supported here; use /v1/chat/completions",
+                               code="unsupported_parameter")
+            options = _options_from(req, key, settings, 256)
+            extra = req.asble or AsbleOptions()
+            decision = decide(req.model, [Message("user", prompts[0])], options, False, extra.adapter)
+            if decision.location != "server":
+                raise APIError(400, "raw completions run only on models on this server", code="unsupported_parameter")
 
         def run() -> tuple[str, int, int, Any]:
             from foundation_model.app.chat import ChatOptions, generation_config

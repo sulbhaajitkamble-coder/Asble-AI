@@ -1,0 +1,137 @@
+# The `asble` command
+
+`asble` is one command for everything: chatting with a model on this computer, running and managing the
+server, and using that server from another computer. Status: **IMPLEMENTED**, except where a group says
+otherwise.
+
+```bash
+asble help
+```
+
+`asble help` prints the command groups, each with its status. `asble help GROUP` (or `asble GROUP --help`)
+shows one group, and `asble help LETTER` shows the groups filed under that letter. Every command takes
+`--help`.
+
+## Chat on this computer
+
+| Command | What |
+|---|---|
+| `asble` | chat with your default model |
+| `asble -small`, `-medium`, `-big`, `-coder`, `-think`, ... | chat with that model; any catalog name works (`asble -qwen3-4b`) |
+| `asble run [MODEL] "question"` | answer once and exit; piped text is added (`cat app.py \| asble run coder "review this"`) |
+| `asble code [FOLDER]` | coding mode, bounded to one folder (below) |
+| `asble models` | the catalog: size, memory, licence, installed or not, fits this computer or not |
+| `asble pull MODEL` / `asble rm MODEL` | download, verify and convert a model (asks first) / delete one (asks first) |
+| `asble info MODEL` | where a model comes from: publisher, licence, revision, files and hashes |
+| `asble default MODEL` | the model plain `asble` starts |
+| `asble doctor` | this computer's processor, memory and disk, and which models fit |
+| `asble bench [MODEL]` | measure reading and writing speed here |
+
+Useful options for `asble` and `asble run`:
+
+* `--temperature`, `--top-p`, `--top-k`, `--seed`, `--greedy`;
+* `--max-new-tokens`, `--max-seconds`, `--context`;
+* `--system` or `--no-system`;
+* `--think on|off`, `--hide-thinking`;
+* `--no-adapter`, `--threads`, `--plain`.
+
+`asble run` reads piped text only if it starts arriving within 2 seconds. Pass `--stdin` to wait for it
+however long it takes.
+
+Inside the chat, type `/help` for the commands:
+
+| Command | What |
+|---|---|
+| `/model NAME`, `/models` | switch model (it says so), list them |
+| `/new`, `/clear` | start a new conversation (`/clear` also clears the screen) |
+| `/retry`, `/undo` | ask the last question again, forget the last exchange |
+| `/system TEXT`, `/temp T`, `/max N`, `/think on\|off` | system prompt, temperature, answer length, reasoning |
+| `/file PATH` | attach a file's text to your next message |
+| `/save [PATH]`, `/copy [N]` | save the conversation as Markdown, copy the last answer (or its code block N) |
+| `/code [N] PATH`, `/diff [N] PATH`, `/ls [FOLDER]` | save a code block of the last answer (asks first), show what it would change (writes nothing), list the workspace's files |
+| `/stats`, `/info`, `/exit` | speed and token counts, the model's facts, leave |
+
+The bottom toolbar shows the model, precision, context used, tokens per second, reasoning on or off, and
+attachments. See [TUI_GUIDE.md](TUI_GUIDE.md).
+
+## Coding mode
+
+```bash
+asble code ~/projects/myapp
+```
+
+* The model sees only the files you attach (`/file src/app.py`). `/ls` lists the folder; files that
+  usually hold secrets (`.env`, keys, credentials) are marked, and never attached.
+* Paths outside the folder, links leading out of it, and `.git` are refused.
+* Saving a code block (`/code 1 src/app.py`) shows the diff and **asks before replacing** a file. A new
+  file is written without asking only in a folder you trusted with `asble workspace trust FOLDER`.
+* **Nothing is ever run**: no shell commands, no tests, no generated code. Read the code before you
+  run it.
+* `asble code` uses Qwen2.5-Coder-1.5B when it is installed and you named no model.
+
+## Command groups
+
+| | Group | Commands | Status |
+|---|---|---|---|
+| A | MAIN (`dashboard`, alias `home`) | `chat`, `run`, `help`, `dashboard [--server NAME]` | IMPLEMENTED |
+| B | SERVER | `server start`, `status`, `health`, `config`, `keys create\|list\|revoke`, `usage`, `logs`, `unit` | IMPLEMENTED |
+| C | VPS | `vps audit` (read-only; run it on the server) | IMPLEMENTED |
+| D | MODELS (`model`, alias `registry`) | `models`, `pull`, `rm`, `info`, `default`, `doctor`, `bench`, `model registry`, `model verify` | IMPLEMENTED |
+| E | MODEL HUB | `hub search`, `trending`, `popular`, `recent`, `inspect`, `providers`, `collections`, `favorites` | IMPLEMENTED |
+| F | PROFILES (`profile`, alias `profiles`) | `profile list`, `show`, `use`, `configure`, `create`, `delete` | IMPLEMENTED |
+| G | ROUTER | `router show`, `explain`, `set`, `external on\|off`, `kill-switch on\|off` | IMPLEMENTED |
+| H | PROVIDERS | `providers list`, `add`, `remove`, `token`, `models` | PARTIALLY IMPLEMENTED (no live paid provider tested) |
+| I | TRAINING (`train`) | `train status`, `monitor`, `logs`, `compare`, `report`; `train start` stays locked | PARTIALLY IMPLEMENTED |
+| J | DATASETS | none here; dataset tools are in `fm data` | NOT IMPLEMENTED |
+| K | CHECKPOINTS | `checkpoints list`, `verify` | IMPLEMENTED |
+| L | CONVERSATIONS (alias `sessions`) | `conversations list`, `show`, `export`, `delete` | IMPLEMENTED |
+| M | TOOLS | `tools list`, `run` (calculator, time, text statistics; models cannot call tools yet) | PARTIALLY IMPLEMENTED |
+| M | CODING MODE (`workspace`) | `code`, `workspace list`, `trust`, `untrust` | IMPLEMENTED |
+| N | MEMORY | `memory add`, `list`, `search`, `forget` (your documents, BM25 search, cited) | IMPLEMENTED |
+| O | STORAGE | `storage status`, `manifest`, `verify` | IMPLEMENTED |
+| O | BACKUPS (`backup`) | `backup create`, `list`, `verify`, `restore` | IMPLEMENTED |
+| P | API | `api endpoints`, `openapi`, `example` | IMPLEMENTED |
+| Q | SECURITY | `security audit` | IMPLEMENTED |
+| R | MONITORING (`monitor`) | `monitor [--once] [--local] [--server NAME]` | IMPLEMENTED |
+| S | REMOTE CLIENT | `remote add`, `list`, `use`, `remove`, `test`, `status`, `models`, `usage`, `chat`, `ask` | IMPLEMENTED |
+| T | DEVELOPER (`dev`) | `dev completion`, `paths`, `version` | IMPLEMENTED |
+| T | PLUGINS | `plugins list`, `trust`, `untrust`, `run` | EXPERIMENTAL |
+
+Guides for the groups:
+
+* B and C: [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md);
+* D and O: [MODEL_STORAGE.md](MODEL_STORAGE.md) and [BACKUPS.md](BACKUPS.md);
+* E: [HUGGINGFACE_HUB.md](HUGGINGFACE_HUB.md);
+* F: [PRODUCT_PROFILES.md](PRODUCT_PROFILES.md);
+* G and H: [MODEL_ROUTING.md](MODEL_ROUTING.md) and [INFERENCE_PROVIDERS.md](INFERENCE_PROVIDERS.md);
+* I and K: [TRAINING_GUIDE.md](TRAINING_GUIDE.md);
+* P: [API_GUIDE.md](API_GUIDE.md);
+* Q: [SECURITY.md](SECURITY.md);
+* T: [PLUGINS.md](PLUGINS.md).
+
+## Working with the commands
+
+* **Read commands take `--json`**, for scripts: `asble profile list --json`, `asble server status --json`.
+* **Misspellings get suggestions**: `asble serer status` answers "did you mean server?". Nothing is run
+  on a guess.
+* **Aliases**: `profiles`, `sessions`, `backups`, `registry`, `home`, `training` and the others in the table.
+* **Shell completion**: completes groups and their commands, from the same registry.
+
+  ```bash
+  eval "$(asble completion bash)"
+  ```
+
+  `asble completion zsh` and `asble completion powershell` print the other two scripts. Add the line to
+  your shell profile to keep it.
+* **Another home**: every command takes `--home DIR` ([MODEL_STORAGE.md](MODEL_STORAGE.md)).
+* **On a computer without the engine** (the Windows client install), the local chat commands are not
+  available. `asble` says so and points to `asble remote chat`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | the command ran into an error (the message says which) |
+| 2 | a usage problem: unknown command or model, a missing argument, a refused path |
+| 130 | stopped with Ctrl-C |

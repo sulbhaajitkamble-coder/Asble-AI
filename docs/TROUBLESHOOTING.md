@@ -1,0 +1,120 @@
+# Troubleshooting
+
+Each problem below gives the message Asble prints, what it means, and what to do. Run
+`asble security audit` on the server and `asble doctor` on any computer for a quick check of the setup.
+
+## Installing
+
+**`asble: command not found` right after installing.**
+On Linux, the installer puts the launcher in `/usr/local/bin/asble`: open a new shell, or run it by its
+full path. On Windows, the installer adds Asble to your user PATH: open a new terminal window.
+
+**`asble` on Windows says the engine is not installed: "Talk to your Asble server instead: asble remote
+chat".** This is a client install (`ASBLE_MODE=client`), which has no local models. Use `asble remote ...`.
+For local models too, install with `ASBLE_MODE=full`.
+
+**An update broke something.** Go back to the previous version. Models, settings and keys are not
+touched:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash -s -- --rollback
+```
+
+On Windows, run the installer again with `ASBLE_ACTION=rollback`.
+
+## The server
+
+**`no API key exists yet, so nobody could use the server: create one first`.** The server refuses to
+start without a key. Run `sudo asble server keys create owner --scope admin`, then
+`sudo systemctl restart asble-server`.
+
+**The service does not start.** Its log says why:
+
+```bash
+sudo journalctl -u asble-server -n 50 --no-pager
+```
+
+`sudo asble server status` shows whether it answers, the selected profile and the installed models.
+
+**`host header not allowed (see allowed_hosts in the server settings)`.** You reached the server through
+a domain name (a reverse proxy) that it does not know. Add it:
+
+```bash
+sudo asble server config --set 'allowed_hosts=["asble.example.org"]'
+```
+
+**`503 ... out of memory` or "does not fit in free memory".** The model needs more memory than is free.
+Choose a smaller profile (`asble-light`), a smaller precision, or a shorter context. On an 8 GB VPS, MAX
+needs int8 or int4 ([PRODUCT_PROFILES.md](PRODUCT_PROFILES.md)).
+
+**`429 ... the server is busy`.** Answers take turns on a CPU. A request waits up to `wait_seconds`
+(300 by default) and is then refused. Try again, or keep answers short (`--max-tokens`).
+
+**Answers are slow.** That is the hardware: on CPUs, a 1.5B model writes a few tokens per second, a
+4B model fewer. LIGHT is the fastest profile. `asble bench` measures this computer, and `asble monitor`
+shows the server's speed.
+
+## Connecting from another computer
+
+**`cannot connect to http://127.0.0.1:8000 after 3 tries (ConnectError); is the server running, and the
+SSH tunnel open if you use one?`** Check that the tunnel is open: the
+`ssh -N -L 8000:127.0.0.1:8000 root@YOUR-SERVER` window must stay open. Then check that the service
+runs: `sudo systemctl status asble-server` on the server.
+
+**`HTTP 401: missing or invalid API key`.** The key is wrong or was revoked. Create a new one on the
+server, then store it on this computer again:
+
+```bash
+asble remote add vps http://127.0.0.1:8000 --key-stdin
+```
+
+**`HTTP 429: too many failed attempts from this address; wait a minute`.** Ten failed keys in a minute
+block the address for a minute. Fix the key first.
+
+**`HTTP 403: this key does not have the admin scope`.** Loading models and changing the server's
+profile need an `admin` key. Chat needs only `chat`.
+
+## Models
+
+**`not enough disk space under ...: N GB needed, M GB free`.** `asble pull` checks before downloading.
+Free some space, or remove a model you do not use (`asble rm NAME`).
+
+**`download incomplete after N attempts`.** The network dropped. Run the same `asble pull` again: it
+resumes where it stopped.
+
+**`SHA-256 ... does not match the pinned ...`.** A downloaded file differs from the one that was
+reviewed, so it is not used. Run `asble pull` again. If it happens again, do not work around it: the
+file at the source changed.
+
+**`no model called 'NAME' in the catalog`.** Only reviewed models can be installed: `asble models` lists
+them. `asble hub inspect ORG/MODEL` says whether a Hugging Face model is supported.
+
+**A profile answers with another model.** The profile's own model is not installed or does not fit, so
+a fallback answered. The answer says so ("fallback, because ..."). Install the model (`asble pull NAME`),
+or see `asble profile show NAME`.
+
+## External providers
+
+**`external routing is off (the default; asble router external on)`.** Nothing is sent outside your
+server until you turn it on. See [INFERENCE_PROVIDERS.md](INFERENCE_PROVIDERS.md): it also needs a
+provider, its token, consent for each request, and a monthly budget above 0.
+
+## Other messages
+
+**`(nothing arrived on standard input within 2 s, so it was not read; --stdin waits for it)`.**
+`asble run` reads piped text only if it starts within 2 seconds. Add `--stdin` to wait for a slow
+command.
+
+**`TRAINING LOCKED: Explicit owner approval is required. No training has been started.`** Training
+never starts from the `asble` command. An approved run is prepared and started separately
+([TRAINING_GUIDE.md](TRAINING_GUIDE.md)).
+
+**`plugin NAME changed since you trusted it, so it was not loaded`.** Read the plugin's files again, then
+`asble plugins trust NAME` ([PLUGINS.md](PLUGINS.md)).
+
+**`... is outside the workspace`** or **`... usually holds secrets`** in coding mode. Coding mode reads
+and writes only inside the folder you opened, and never touches files that usually hold secrets
+([CLI_GUIDE.md](CLI_GUIDE.md)).
+
+**Boxes or question marks instead of `→ · ✓`.** The console's font lacks them. Use Windows Terminal,
+or the local chat's `--plain`.

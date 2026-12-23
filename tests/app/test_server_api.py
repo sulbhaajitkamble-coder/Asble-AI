@@ -168,6 +168,24 @@ def test_unsupported_and_invalid_requests(home: Home, keys: dict[str, str]) -> N
         assert response.status_code == 400 and text in response.json()["error"]["message"], (body, response.text)
 
 
+def test_refused_requests_count_as_errors_once(home: Home, keys: dict[str, str]) -> None:
+    client, auth = _client(home), _auth(keys["chat"])
+
+    def counts() -> tuple[int, int]:
+        server = client.get("/api/v1/server/metrics", headers=auth).json()["server"]
+        return server["requests"], server["errors"]
+
+    assert counts() == (0, 0)
+    assert client.post("/v1/chat/completions", json={**QUESTION, "max_tokens": 10**6}, headers=auth).status_code == 400
+    assert client.post("/v1/chat/completions", json={"messages": "not a list"}, headers=auth).status_code == 400
+    assert client.post("/v1/chat/completions", json={**QUESTION, "model": "gpt-9"}, headers=auth).status_code == 404
+    assert client.post("/v1/completions", json={"prompt": ["a", "b"]}, headers=auth).status_code == 400
+    assert counts() == (4, 4)
+    assert client.post("/v1/chat/completions", json=QUESTION, headers={}).status_code == 401  # not a request: no key
+    assert client.post("/v1/chat/completions", json=QUESTION, headers=auth).status_code == 200
+    assert counts() == (5, 4)
+
+
 def test_a_named_model_that_is_not_installed_is_an_error(home: Home, keys: dict[str, str]) -> None:
     response = _client(home).post("/v1/chat/completions", json={**QUESTION, "model": "qwen3-8b"},
                                   headers=_auth(keys["chat"]))

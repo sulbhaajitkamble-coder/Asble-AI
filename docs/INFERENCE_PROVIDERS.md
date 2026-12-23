@@ -1,0 +1,106 @@
+# External inference providers
+
+Asble answers with models on your own server. Optionally, a profile may also name **external** models:
+models run by someone else, which are sent your conversation and usually bill for it. This page is
+about those.
+
+Status: **PARTIALLY IMPLEMENTED**. Configuration, tokens, routing checks, cost limits, labelling and
+the kill switch are implemented and tested against stand-in providers. Requests to live, paid
+providers have **not** been tested (that would spend money, which was not authorised).
+
+## Off by default
+
+Nothing is sent outside your server unless **all** of these hold:
+
+1. you added the provider and its token;
+2. you turned external routing on (`asble router external on`);
+3. the request consented: `--allow-external` on the client, or `"asble": {"allow_external": true}` in
+   the API (unless you turned `confirm_each_request` off);
+4. the price is known and fits the per-request limit and the month's budget. **The budget starts at
+   0**, so even with routing on, nothing billable is sent until you set one.
+
+The kill switch (`asble router kill-switch on`) stops all of it at once. The full set of checks:
+[MODEL_ROUTING.md](MODEL_ROUTING.md).
+
+## Kinds of provider
+
+| Kind | What it is | Models are named |
+|---|---|---|
+| `hf` | Hugging Face Inference Providers, through Hugging Face's router (`https://router.huggingface.co/v1`, OpenAI-compatible). Built in, with no token and no price set. | `hf:ORG/MODEL`, or `hf:ORG/MODEL:PROVIDER` to pick one of the providers the Hub lists |
+| `openai-compatible` | any server with `/v1/chat/completions`: a Hugging Face Inference Endpoint, a vLLM or llama.cpp server, another Asble server, or a hosted API | `endpoint:NAME` (its default model) or `endpoint:NAME/MODEL` |
+
+A model being listed for a provider on the Hub (`asble hub providers ORG/MODEL`) says nothing about
+its price or availability. Requests through `hf` are billed to the token's Hugging Face account,
+whether or not Hugging Face currently offers free credits. Asble never assumes a provider is free.
+
+## Set one up
+
+Add a dedicated endpoint, with your own prices in US dollars per million tokens:
+
+```bash
+asble providers add myendpoint --url https://my-endpoint.example/v1 --model my-model --price-in 0.20 --price-out 0.60
+```
+
+For your own endpoint that does not bill, use `--free` instead of prices:
+
+```bash
+asble providers add homebox --url https://llm.home.example/v1 --model qwen --free
+```
+
+Store a token. It is typed and not shown; or pipe it with `--stdin`:
+
+```bash
+asble providers token myendpoint
+```
+
+For Hugging Face, set `HF_TOKEN` in the server's environment, or store it with:
+
+```bash
+asble providers token hf
+```
+
+Then name the external model in a profile, and turn routing on:
+
+```bash
+asble profile configure max --external endpoint:myendpoint
+```
+
+```bash
+asble router external on
+```
+
+```bash
+asble router set monthly_budget_usd=5
+```
+
+To check without generating anything:
+
+```bash
+asble providers list
+```
+
+```bash
+asble providers models myendpoint
+```
+
+```bash
+asble router explain --allow-external --model asble-max "hello"
+```
+
+`asble providers models NAME` asks the provider's `GET /models` (no generation, no cost at most
+providers). `asble providers remove NAME` removes a provider and its stored token.
+
+## Tokens
+
+* A token comes from the environment variable you named (`--token-env`, `HF_TOKEN` for `hf`), or else
+  from a 0600 file in `ASBLE_HOME/credentials/`. It is never written to `providers.json`.
+* It is sent only to that provider's own host, over HTTPS (`--url` must be `https://`).
+* It is never printed, logged or put in the audit log. `providers list` shows only "set" or "not set".
+* Backups leave credentials out unless you pass `--include-credentials`.
+
+## Every external answer is labelled
+
+The answer's `asble.route` says `location: external`, with the provider, the model, whether it is
+billable, and its estimated cost. `asble remote chat` shows it in the route line and the footer
+(`RUNTIME external: myendpoint`). The usage ledger records it; see `asble remote usage`, or
+`asble server usage` on the server. An external answer is never presented as one from your server.

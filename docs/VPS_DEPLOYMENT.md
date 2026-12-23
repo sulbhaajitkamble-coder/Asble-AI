@@ -1,0 +1,235 @@
+# Running the Asble server on a VPS
+
+Your VPS keeps the models and answers every request. Your other computers (Windows, Linux, Mac)
+are clients: they hold no model and connect over an authenticated HTTPS or SSH-tunnelled API.
+
+```
+ laptop / desktop                          VPS (Linux, CPU only)
+ ┌──────────────────────┐   SSH tunnel    ┌──────────────────────────────────────────────┐
+ │ asble remote chat    │ ─────────────── │ 127.0.0.1:8000  asble-server (systemd, user  │
+ │ (client only: no     │   or HTTPS via  │                 "asble"): API keys, router,  │
+ │  PyTorch, no model)  │   your proxy    │                 one model in memory at a time│
+ └──────────────────────┘                 │ /opt/asble      models, adapter, settings    │
+                                          └──────────────────────────────────────────────┘
+```
+
+Status: **IMPLEMENTED**, and tested here with a stand-in for systemd. The server itself, its keys, the
+router, streaming and the remote client were run for real, against real models, in a Linux container (4
+vCPU, 16 GB). The systemd service was started and removed through a stand-in for `systemctl`. It has
+**not yet been run on a real VPS**.
+
+## What the server needs
+
+| | Needed | Notes |
+|---|---|---|
+| System | Linux with systemd; Ubuntu or Debian for the automatic package step | other distributions work if Python 3.10+ and `python3-venv` are there |
+| Processor | 2 cores or more; no graphics card | answers are written by the CPU, one request at a time |
+| Memory | 4 GiB at least; 8 GiB recommended | at an 8,192-token context, PRO's model needs about 3.8 GiB and MAX's (int8) about 5.9 GiB |
+| Disk | about 9 GB free for the first install | more for each extra model: [MODEL_STORAGE.md](MODEL_STORAGE.md) |
+| Network | outbound HTTPS to github.com, pypi.org, download.pytorch.org and huggingface.co while installing | the running server needs no outbound connection |
+
+Which product profile fits which server: [PRODUCT_PROFILES.md](PRODUCT_PROFILES.md).
+
+## Install the server
+
+Log in to the VPS (`ssh root@YOUR-SERVER`) and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash -s -- --server
+```
+
+It installs Asble into `/opt/asble`, downloads Qwen2.5-1.5B-Instruct (3.1 GB, every file checked
+against a pinned SHA-256) and the Run 2 adapter (66 MB). Then it sets up the server, step by step (each step is skipped
+when it is already done):
+
+1. creates the system user `asble`, with no login and no password, which owns the server's state;
+2. creates an **admin API key** and writes it to `/root/asble-admin-key.txt` (mode 600). The key
+   is never printed;
+3. writes `/etc/systemd/system/asble-server.service` (shown with `asble server unit`). The service:
+   * listens on **127.0.0.1:8000 only**;
+   * gets a memory limit (default: three quarters of the machine's memory; `--memory-max 5G` sets
+     another);
+   * runs with systemd's hardening options: read-only system, private `/tmp`, no new privileges;
+4. starts the service and waits until `/health` answers.
+
+It changes **no firewall rule, no other service, no container and no web-server configuration**.
+Nothing is reachable from the internet until you decide how to reach it (below).
+
+## Start, stop, status, logs
+
+```bash
+sudo systemctl status asble-server
+```
+
+```bash
+sudo systemctl stop asble-server
+```
+
+```bash
+sudo systemctl start asble-server
+```
+
+```bash
+sudo journalctl -u asble-server -f
+```
+
+```bash
+sudo asble server status
+```
+
+The service starts again by itself after a crash or a reboot. `asble server status` shows whether the
+server answers, the selected profile, the installed models, how many keys are active, whether external
+routing is on, and this month's usage.
+
+## API keys
+
+Give every device its own key, so one can be revoked without the others:
+
+```bash
+sudo asble server keys create laptop
+```
+
+```bash
+sudo asble server keys list
+```
+
+```bash
+sudo asble server keys revoke laptop
+```
+
+* A key is shown once, when it is created (`--output FILE` writes it to a mode-600 file instead).
+  The server stores only its SHA-256.
+* `--scope chat` (the default) can chat, list models and read its own usage. `--scope admin` can
+  also load models, switch the profile and read the audit log.
+* Changes take effect without a restart.
+
+## Connect from another computer
+
+**1. Install the client** (no model, no PyTorch):
+
+* **Windows**: in Command Prompt, run `set ASBLE_MODE=client`, then the Windows one-liner from the
+  [README](../README.md).
+* **Linux or macOS**: install it into its own Python environment. The client is then
+  `~/.asble-client/bin/asble`:
+
+  ```bash
+  python3 -m venv ~/.asble-client && ~/.asble-client/bin/pip install "foundation-model[cli] @ git+https://github.com/sulbhaajitkamble-coder/Asble-AI"
+  ```
+
+**2. Open an SSH tunnel** (the simplest and safest way: nothing new is exposed on the VPS), and keep it
+open while you chat:
+
+```bash
+ssh -N -L 8000:127.0.0.1:8000 root@YOUR-SERVER
+```
+
+**3. Add the server**, and paste the key when asked (it is stored in a mode-600 file, never in
+`remotes.json`):
+
+```bash
+asble remote add vps http://127.0.0.1:8000
+```
+
+**4. Chat:**
+
+```bash
+asble remote chat
+```
+
+Answers are labelled **REMOTE**, with where they ran (`vps`) and which model wrote them. `asble remote test`
+checks the connection and the key, and `asble remote status` shows the server.
+
+### Optional: HTTPS through a reverse proxy
+
+To reach the server without a tunnel, a TLS reverse proxy on the same machine can forward one domain
+name to `127.0.0.1:8000`. The server keeps listening on 127.0.0.1, and every request still needs a key.
+This needs a domain name that points to the server.
+
+**First see what already holds ports 80 and 443**: `sudo asble vps audit` lists the listening ports.
+
+* **A reverse proxy already holds them** (for example Traefik running in Docker): do not install a
+  second one, because the two would fight for those ports. Add a route for your name to
+  `127.0.0.1:8000` through the existing proxy, as its own documentation describes. Asble does not ship
+  a ready-made route for any particular proxy yet (**NOT IMPLEMENTED**); until then, use the SSH tunnel.
+* **Nothing holds them**: you can install a TLS proxy. With Caddy, which obtains the certificate
+  itself, the `Caddyfile` entry is the minimal one from Caddy's documentation. It was not tested with
+  Asble here:
+
+  ```
+  asble.example.org {
+      reverse_proxy 127.0.0.1:8000
+  }
+  ```
+
+Then tell the server its public name, and that the proxy, on this machine, gives the client's address:
+
+```bash
+sudo asble server config --set 'allowed_hosts=["asble.example.org"]' --set trust_forwarded_for=true
+```
+
+```bash
+sudo systemctl restart asble-server
+```
+
+On the client:
+
+```bash
+asble remote add vps https://asble.example.org
+```
+
+The server refuses requests whose `Host` is neither loopback nor listed in `allowed_hosts`, so another
+site cannot reach it through your browser. Opening port 443 in your firewall is your decision:
+Asble's installer never changes the firewall. Do not bind the server itself to a public address.
+`allow_public_bind` exists for private networks only, and keys are still required there.
+
+## Choose the profile and models
+
+```bash
+sudo asble profile list
+```
+
+```bash
+sudo asble profile use max
+```
+
+```bash
+sudo asble pull qwen3-4b
+```
+
+The server holds **one model in memory at a time**. Switching unloads the current one first, and a
+model that does not fit in free memory is refused rather than loaded. Every download shows its size
+and licence and asks first. Details: [PRODUCT_PROFILES.md](PRODUCT_PROFILES.md), [MODEL_ROUTING.md](MODEL_ROUTING.md).
+
+## Update, roll back, remove
+
+| Do | Command |
+|---|---|
+| update the code (models, keys, settings and conversations are kept) | `curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh \| sudo bash` |
+| go back to the code from before the last update | the same with `bash -s -- --rollback` |
+| stop and remove the service only (data and user are kept) | the same with `bash -s -- --remove-server` |
+| remove the program, service and command (data is kept) | the same with `bash -s -- --uninstall` |
+| remove everything, models and keys included | after `--uninstall`: `sudo rm -rf /opt/asble`, and `sudo userdel asble` |
+
+An update that changes the code records the version it replaced, so `--rollback` can go back to it.
+Rolling back twice goes forward again. Updates never touch `/opt/asble/models`, the adapter, the
+settings, the API key hashes or the conversations.
+
+## Backups
+
+```bash
+sudo asble backup create
+```
+
+This backs up settings, profiles, router policy, key hashes, usage, audit log and memory, without the
+model weights. See [BACKUPS.md](BACKUPS.md).
+
+## Problems
+
+See [TROUBLESHOOTING.md](TROUBLESHOOTING.md). The usual ones:
+
+* **The service does not start**: run `journalctl -u asble-server`. Either another program uses port
+  8000 (`sudo asble server config --set port=8010`), or there is no API key.
+* **401**: wrong or revoked key.
+* **429**: too many requests for this key, or "the server is busy" (answers take turns on a CPU, and a
+  request that waits more than 5 minutes is refused). Try again shortly.
+* **503 "out of memory"**: the model does not fit in free memory. Choose a smaller profile or model.

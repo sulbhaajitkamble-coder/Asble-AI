@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import sys
 import time
@@ -35,6 +36,13 @@ class PluginContext:
     home: Path
     plugin_dir: Path
     api_version: int = 1
+
+
+def _plugin_failed(name: str, what: str, exc: Exception) -> Exception:
+    """One line naming the plugin and its error; ``ASBLE_DEBUG=1`` keeps the traceback for its author."""
+    if os.environ.get("ASBLE_DEBUG"):
+        return exc
+    return PlatformError(f"plugin {name} {what}: {type(exc).__name__}: {exc} (ASBLE_DEBUG=1 shows the traceback)")
 
 
 class PluginManager:
@@ -123,12 +131,17 @@ class PluginManager:
         sys.dont_write_bytecode, previous = True, sys.dont_write_bytecode
         try:
             spec.loader.exec_module(module)
+        except Exception as exc:
+            raise _plugin_failed(name, "could not be loaded", exc) from exc
         finally:
             sys.dont_write_bytecode = previous
         entry = getattr(module, "main", None)
         if not callable(entry):
             raise PlatformError(f"plugin {name} has no main(argv, context) function")
-        return int(entry(list(argv), PluginContext(home=self.home.root, plugin_dir=folder)) or 0)
+        try:
+            return int(entry(list(argv), PluginContext(home=self.home.root, plugin_dir=folder)) or 0)
+        except Exception as exc:  # the plugin's own error, reported as the plugin's, not as Asble's
+            raise _plugin_failed(name, "failed", exc) from exc
 
     def describe(self, name: str) -> str:
         return json.dumps({"manifest": self.manifest(name), "sha256": self.digest(name)}, indent=2)

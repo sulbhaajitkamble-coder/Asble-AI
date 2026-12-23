@@ -55,6 +55,19 @@ def test_help_lists_every_group_with_its_status(capsys: pytest.CaptureFixture[st
     assert "asble router kill-switch" in capsys.readouterr().out
 
 
+def test_help_takes_a_group_letter(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["help", "O", "--plain"]) == 0  # two groups share O
+    out = capsys.readouterr().out
+    assert "O STORAGE:" in out and "O BACKUPS:" in out and "asble backup restore" in out
+    assert main(["help", "a", "--plain"]) == 0
+    out = capsys.readouterr().out
+    assert "MAIN" in out and "asble chat" in out
+    assert main(["help", "J", "--plain"]) == 0
+    out = capsys.readouterr().out
+    assert "DATASETS" in out and "[NOT IMPLEMENTED]" in out and "(no commands)" in out
+    assert main(["help", "Z", "--plain"]) == 2
+
+
 def test_unknown_words_get_suggestions(home: Home, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["serverr", "status"]) == 2
     assert "did you mean server" in capsys.readouterr().err
@@ -248,6 +261,22 @@ def test_plugins_run_only_when_trusted_and_unchanged(home: Home, tmp_path: Path,
     assert run_json(home, capsys, "plugins", "list")[0]["status"] == "changed since trusted"
 
 
+def test_a_failing_plugin_is_reported_as_the_plugins_error(home: Home, capsys: pytest.CaptureFixture[str],
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = home.plugins_dir / "broken"
+    folder.mkdir(parents=True)
+    (folder / "plugin.json").write_text('{"name": "broken", "version": "1.0", "description": "test plugin"}')
+    (folder / "plugin.py").write_text("def main(argv, context):\n    open(argv[0])\n")
+    assert run(home, capsys, "plugins", "trust", "broken", "--yes")[0] == 0
+    monkeypatch.delenv("ASBLE_DEBUG", raising=False)
+    assert dispatch(["plugins", "run", "--home", str(home.root), "broken", "missing.txt"]) == 1
+    err = capsys.readouterr().err
+    assert "plugin broken failed: FileNotFoundError" in err and "Traceback" not in err
+    monkeypatch.setenv("ASBLE_DEBUG", "1")  # its author can see where
+    with pytest.raises(FileNotFoundError):
+        dispatch(["plugins", "run", "--home", str(home.root), "broken", "missing.txt"])
+
+
 def test_security_audit_reports_problems(home: Home, capsys: pytest.CaptureFixture[str]) -> None:
     checks = {c["check"]: c for c in run_json(home, capsys, "security", "audit")}
     assert checks["API keys"]["status"] == "warn" and checks["external routing"]["status"] == "ok"
@@ -322,6 +351,28 @@ def test_api_dashboard_and_monitor(home: Home, capsys: pytest.CaptureFixture[str
     assert snapshot["source"] == "this computer" and snapshot["memory"]["total_bytes"] > 0
 
 
+def test_the_dashboard_labels_a_server_as_it_labels_itself(home: Home, capsys: pytest.CaptureFixture[str],
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from foundation_model.services.remote import RemoteStore
+
+    status = {"location": "vps", "uptime_seconds": 5, "selected_profile": "pro",
+              "model": {"model": "qwen2.5-1.5b", "precision": "bf16", "context": 8192},
+              "external_routing": {"enabled": False}, "counters": {"prompt_tokens": 120, "completion_tokens": 30}}
+    fake = SimpleNamespace(config=SimpleNamespace(name="vps", url="http://127.0.0.1:8000"),
+                           status=lambda: status, metrics=lambda: {"server": {"writing_tokens_per_second": 5.4}})
+    monkeypatch.setattr(RemoteStore, "selected_name", lambda self: "vps")
+    monkeypatch.setattr(RemoteStore, "client", lambda self, name=None, **kw: fake)
+    dashboard = run_json(home, capsys, "dashboard")
+    assert dashboard["footer"]["RUNTIME"] == "Asble engine · vps" and dashboard["footer"]["TOKENS"] == "120→30"
+    assert any("answers are written on that server (vps)" in line for line in dashboard["lines"])
+    status["location"] = "server"  # a server that is not labelled a VPS is not called one
+    dashboard = run_json(home, capsys, "dashboard")
+    assert dashboard["footer"]["RUNTIME"] == "Asble engine · server"
+    assert not any("vps" in line.lower() for line in dashboard["lines"] if not line.startswith("SERVER"))
+
+
 def test_a_missing_optional_package_is_explained(home: Home, capsys: pytest.CaptureFixture[str],
                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     def missing(*args: Any, **kwargs: Any) -> Any:
@@ -355,6 +406,7 @@ def test_a_fallback_says_why() -> None:
     info = {"route": {"fallback": True, "step": "fallback", "location": "vps", "model": "qwen2.5-1.5b",
                       "profile": "max", "reasons": [
                           "profile max (ASBLE AI MAX); the request named this profile (asble-max)",
+                          "task rule: chat (no code or reasoning rule matched)",
                           "profile: qwen3-4b is not installed on this server (asble pull qwen3-4b)",
                           "fallback: qwen2.5-1.5b is installed (bf16) and fits in memory",
                           "this is not the first choice: the ones above could not be used"]}}

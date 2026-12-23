@@ -9,12 +9,15 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   environment flags, all false, and an approval gate with nine conditions. Tests can never
   train, because the gate refuses under pytest. See [TRAINING_GUIDE.md](TRAINING_GUIDE.md).
   `training_runs_started()` is asserted to be 0 by the test suite.
-* **No network access by the code.** Nothing downloads models, tokenizers or data. Checkpoint
-  and tokenizer loaders accept local paths only, and refuse URLs and hub identifiers
-  (`https://`, `s3://`, `hf:` and the like). The single dataset downloader is locked
-  (`DATASET_DOWNLOAD_ENABLED`, licence acknowledgement, expected SHA-256, HTTPS, host
-  allowlist, size limit) and no command calls it. There is no web scraping and no call to any
-  external AI API.
+* **No network access by the engine.** The engine (`fm`, the loaders and the trainers) downloads
+  no models, tokenizers or data. Checkpoint and tokenizer loaders accept local paths only, and
+  refuse URLs and hub identifiers (`https://`, `s3://`, `hf:` and the like). The single dataset
+  downloader is locked (`DATASET_DOWNLOAD_ENABLED`, licence acknowledgement, expected SHA-256,
+  HTTPS, host allowlist, size limit) and no command calls it. There is no web scraping.
+* **The `asble` app reaches the network only when you ask it to**: `asble pull` (it shows the
+  size, licence and source and asks first; every file is checked against a pinned SHA-256),
+  `asble hub` (read-only Hugging Face queries, no token sent), `asble remote` (your own server), and
+  external providers, which are off by default (section 8).
 * **The test suite blocks sockets.** A fixture refuses any non-loopback connection, so a test
   that tried to reach the network would fail. A second fixture makes every optimiser
   `step()` raise, so no test can update weights; backpropagation tests compute gradients only.
@@ -132,14 +135,69 @@ server log.
   recorded by the owner. Personal data is flagged in the manifest for the owner's review; the
   code does not decide whether it may be used.
 
+## 8. The Asble Server and its clients (`services/`)
+
+* **Where it listens.** `127.0.0.1:8000` by default. A non-loopback address is refused unless
+  `allow_public_bind` is set, which exists for private networks; keys are still required there.
+  The installer changes no firewall rule, no other service and no proxy configuration.
+* **Keys.** Random tokens (`asb_` and 32 random bytes). The server stores only their SHA-256 and
+  compares in constant time (`hmac.compare_digest`). Scopes: `chat`, and `admin` for loading models,
+  switching the profile and reading the audit log. Revoking takes effect at once. **There is no
+  loopback exemption**: a reverse proxy's requests arrive from loopback too, so every endpoint
+  except `/health` needs a key. The installer writes the first key to a mode-600 file and never
+  prints it; clients store keys in `ASBLE_HOME/credentials/` (mode 600), never in `remotes.json`.
+* **Requests.** The `Host` header must be loopback or listed in `allowed_hosts` (against DNS
+  rebinding). `X-Forwarded-For` is believed only with `trust_forwarded_for`. Limits: requests per
+  minute per key (30), failed keys per minute per client (10), body size (1 MiB, then 413), prompt
+  length, number of messages, `max_tokens`, generation time, and a wait of at most 5 minutes for the
+  model (then 429 with `Retry-After`). Interactive API docs and CORS are off by default.
+* **Logs.** The usage ledger records counts, tokens and costs, never prompt or answer text. The audit
+  log records security events (`server_started`, `server_stopped`, `auth_failed`, `scope_denied`,
+  `admin_load`, `admin_unload`, `profile_selected`, `external_request`, `preload_failed`,
+  `preload_skipped`) and never a key, a token or prompt text.
+* **The service.** systemd runs it as the system user `asble` (no login), with `NoNewPrivileges`,
+  `ProtectSystem=strict` (it may write only `/opt/asble`), `ProtectHome`, `PrivateTmp`,
+  `PrivateDevices`, no capabilities, restricted address families and namespaces, `UMask=0077`, and a
+  memory limit (three quarters of the machine by default, no swap). The program's code stays
+  root's, so the service cannot change what it runs.
+* **External providers.** Off by default. A request leaves the server only when external routing is
+  on, the provider is allowed and has a token, the request consents, the estimated cost fits the
+  per-request limit and the month's budget, and the kill switch (`asble router kill-switch on` or
+  `ASBLE_EXTERNAL_DISABLED=1`) is off. Every external answer says it is external and billable.
+  Tokens are kept in `credentials/` (mode 600) and never printed.
+* **Audits.** `asble security audit` checks this installation (file modes, keys, bind address,
+  routing, plugins); `asble vps audit` reads the machine's ports, firewall, services and containers
+  without changing anything.
+
+## 9. Coding mode (`app/workspace.py`)
+
+* The chat reads and writes only inside the folder it was opened on. Paths outside it, links that
+  lead out of it, and `.git` are refused.
+* Files that usually hold secrets (`.env`, private keys, credential files) are marked in `/ls` and
+  never attached to a message.
+* Saving a code block shows the diff and asks before replacing a file. A new file is written without
+  asking only in a folder the owner trusted (`asble workspace trust`).
+* Nothing is run: no shell command, no test, no generated code.
+
+## 10. Plugins (`services/plugins.py`), experimental
+
+* A plugin is loaded only after the owner trusts it. Trust records a SHA-256 over every file of the
+  plugin; if any file changes, the plugin is refused until it is trusted again.
+* Python writes no bytecode into the plugin's folder (that would change what was trusted). The
+  server never loads plugins.
+* **No sandbox**: a trusted plugin runs with the user's own rights. Trust only code you have read.
+
 ## Known limitations
 
 * The safety filters are heuristics; nothing here is a learned safety classifier.
 * Tool timeouts cannot stop a runaway handler thread, so untrusted tool code must run in a
   separate, sandboxed process (not implemented).
-* The server has no per-client rate limiting beyond the concurrency limit, and no TLS of its own.
-* No automated security scanner (DAST) has been run against the server, and it has never been
-  deployed beyond the one loopback check above.
-* No model has been trained, so model behaviour (refusals, following the untrusted markers)
-  is untested by definition.
-* No security contact has been set up yet; add one before publishing the project.
+* The first engine's server (`fm serve`) has no per-client rate limiting beyond the concurrency
+  limit. Neither server has TLS of its own: use the SSH tunnel or a TLS reverse proxy.
+* No automated security scanner (DAST) has been run against either server (the scanner available
+  here had no API key). The Asble Server has been run only on loopback in the development
+  container, never on a VPS or under systemd.
+* Model behaviour (refusals, following the untrusted-data markers) has not been evaluated. The
+  models are small, and they can follow instructions they find in documents or files.
+* Plugins have no sandbox (section 10).
+* No security contact has been set up yet (owner decision).

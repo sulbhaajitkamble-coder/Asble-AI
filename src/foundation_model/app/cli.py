@@ -408,6 +408,10 @@ def cmd_help(args: argparse.Namespace, store: Store, screen: Any) -> int:
     if topic in COMMANDS:
         screen.line(build_parsers()[topic].format_help().rstrip())
         return 0
+    by_letter = groups.letter_help(topic) if topic else None
+    if by_letter:
+        screen.line(by_letter.rstrip())
+        return 0
     if topic:
         close = groups.suggest(topic)
         screen.line(f"no command or group {topic!r}" + (f"; did you mean {' or '.join(close)}?" if close else ""))
