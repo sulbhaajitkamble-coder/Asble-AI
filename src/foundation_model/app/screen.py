@@ -192,7 +192,8 @@ class PlainScreen:
                 tenth = int(10 * data["done"] / max(1, data["total"]))
                 if tenth != state["convert"]:
                     state["convert"] = tenth
-                    self.line(f"converting: {data['done']}/{data['total']} tensors")
+                    share = data["done"] / max(1, data["total"])
+                    self.line(f"converting: {share:.0%} ({_human_bytes(data['done'])} of {_human_bytes(data['total'])})")
             elif kind == "message" and ("retrying" in data["text"] or "verified" in data["text"]):
                 self.line(data["text"])  # the "N of M GB" lines would repeat the percentages
 
@@ -335,7 +336,6 @@ class RichScreen:
         from rich.progress import (
             BarColumn,
             DownloadColumn,
-            MofNCompleteColumn,
             Progress,
             SpinnerColumn,
             TextColumn,
@@ -348,8 +348,8 @@ class RichScreen:
                             BarColumn(complete_style="asble.accent"), DownloadColumn(), TransferSpeedColumn(),
                             TimeRemainingColumn(), console=self.console)
         convert = Progress(SpinnerColumn(style="asble.accent"), TextColumn("{task.description}"),
-                           BarColumn(complete_style="asble.accent"), MofNCompleteColumn(), TextColumn("tensors"),
-                           console=self.console)
+                           BarColumn(complete_style="asble.accent"), DownloadColumn(), TimeRemainingColumn(),
+                           console=self.console)  # the importer reports bytes written, not tensors
         done_by_file: dict[str, int] = {}
         tasks: dict[str, Any] = {}
 

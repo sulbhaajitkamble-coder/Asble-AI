@@ -194,6 +194,20 @@ def test_pull_downloads_verifies_converts_and_cleans_up(tmp_path: Path, tokenize
     assert again.already_installed is not None and "already installed" in again.problems()[0]
 
 
+def test_conversion_progress_is_shown_as_a_share_of_the_bytes() -> None:
+    import io
+
+    from foundation_model.app.screen import PlainScreen
+
+    out = io.StringIO()
+    screen = PlainScreen(out=out, err=io.StringIO(), stdin=io.StringIO(), interactive=False)
+    with screen.pull_progress(269_060_552) as on_event:  # the importer reports bytes written, not tensors
+        for done in (0, 134_515_008, 269_030_016):
+            on_event("convert", {"done": done, "total": 269_030_016, "tensor": "model.norm.weight"})
+    assert out.getvalue().splitlines() == ["converting: 0% (0 B of 269.0 MB)", "converting: 50% (134.5 MB of 269.0 MB)",
+                                          "converting: 100% (269.0 MB of 269.0 MB)"]
+
+
 def test_pull_refuses_a_tampered_file_and_keeps_nothing_half_done(tmp_path: Path, tokenizer_json: bytes,
                                                                     server: FileServer) -> None:
     vocab = natural_vocab_size(tokenizer_json) + 3
