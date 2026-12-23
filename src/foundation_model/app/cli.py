@@ -88,7 +88,7 @@ def _chat_options(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--max-new-tokens", type=int, help="longest answer in tokens (default 1024; code 2048; reasoning 4096)")
     group.add_argument("--greedy", action="store_true", help="no sampling: the same question gets the same answer")
     group.add_argument("--seed", type=int)
-    group.add_argument("--max-seconds", type=float, default=600.0, help="time limit for one answer (default 600)")
+    group.add_argument("--max-seconds", type=float, default=1800.0, help="time limit for one answer (default 1800)")
     group.add_argument("--context", type=int, default=8192, help="conversation length in tokens (default 8192)")
     group.add_argument("--system", help="system prompt (default: an honest description of the model)")
     group.add_argument("--no-system", action="store_true", help="no system prompt")

@@ -42,7 +42,7 @@ class ChatOptions:
     max_new_tokens: int | None = None
     greedy: bool = False
     seed: int | None = None
-    max_seconds: float = 600.0
+    max_seconds: float = 1800.0  # a safety net: the token limit normally ends an answer first
     system: str | None = None
     no_system: bool = False
     think: bool | None = None
@@ -186,6 +186,11 @@ def default_system_prompt(model: LoadedModel) -> str | None:
     return system_prompt(model.title if model.entry else model.training.get("source_repo"), model.trained_by)
 
 
+def speed(per_second: float) -> str:
+    """Tokens per second for people: 12.3, 0.85 (a slow machine), never a misleading 0.0."""
+    return f"{per_second:.1f}" if per_second >= 1 or per_second == 0 else f"{per_second:.2g}"
+
+
 def footer_text(turn: Turn, session: ChatSession) -> str:
     stats = turn.stats
     parts = []
@@ -194,14 +199,16 @@ def footer_text(turn: Turn, session: ChatSession) -> str:
     if stats.read_tokens:
         parts.append(f"read {stats.read_tokens:,} tokens in {stats.reading_seconds:.1f} s")
     if stats.completion_tokens:
-        parts.append(f"wrote {stats.completion_tokens:,} at {stats.tokens_per_second:.1f}/s")
+        parts.append(f"wrote {stats.completion_tokens:,} at {speed(stats.tokens_per_second)}/s")
     line = "  " + " · ".join(parts)
     notes = []
     if stats.finish_reason == "length":
         notes.append(f"stopped at the {session.config.max_new_tokens:,}-token limit (/max {2 * session.config.max_new_tokens}"
                      " allows longer answers)")
     elif stats.finish_reason == "time_limit":
-        notes.append("stopped at the time limit for one answer")
+        limit = session.config.max_time_seconds or 0
+        notes.append(f"stopped at the {limit / 60:.0f}-minute limit for one answer (asble --max-seconds "
+                     f"{int(2 * limit)} allows longer)")
     elif stats.finish_reason == "context_length":
         notes.append("the conversation filled the context (/new starts a fresh one)")
     if stats.dropped_messages:
@@ -306,7 +313,7 @@ class ChatApp:
                  ("", f" · {self.model.precision} · {_short(used)}/{_short(session.context)} context")]
         last = next((t for t in reversed(session.turns) if t.stats.completion_tokens), None)
         if last is not None:
-            parts.append(("", f" · {last.stats.tokens_per_second:.1f} tokens/s"))
+            parts.append(("", f" · {speed(last.stats.tokens_per_second)} tokens/s"))
         if session.thinking_mode == "hybrid":
             parts.append(("", f" · thinking {'on' if session.thinking else 'off'}"))
         if self.pending:
@@ -621,7 +628,7 @@ class ChatApp:
             stats = turn.stats
             pairs += [("last prompt", f"{stats.prompt_tokens:,} tokens, {stats.reused_tokens:,} reused from the "
                                       f"previous turn, {stats.read_tokens:,} read at {stats.reading_tokens_per_second:,.0f}/s"),
-                      ("last answer", f"{stats.completion_tokens:,} tokens at {stats.tokens_per_second:.1f}/s"
+                      ("last answer", f"{stats.completion_tokens:,} tokens at {speed(stats.tokens_per_second)}/s"
                                       + (f", {stats.thinking_seconds:.1f} s of it thinking" if turn.reasoning else ""))]
         self.screen.panel("Statistics", pairs)
 

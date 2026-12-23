@@ -283,3 +283,10 @@ def test_models_installed_for_everyone_are_usable_but_not_removable(
     (shared / "adapter" / ADAPTER_CONFIG_FILE).write_text(json.dumps({"base": {"weights_sha256": model.weights_sha256}}))
     assert pick_adapter(store, model, ChatOptions()) == shared / "adapter"
     assert Store(shared).installed()[0].shared is False  # the owner's own store
+
+
+def test_speeds_and_the_time_limit_note_read_well() -> None:
+    from foundation_model.app.chat import speed
+
+    assert [speed(x) for x in (0.0, 0.043, 0.85, 1.0, 12.34)] == ["0.0", "0.043", "0.85", "1.0", "12.3"]
+    assert ChatOptions().max_seconds == 1800.0  # long enough for a reasoning answer on a slow CPU
