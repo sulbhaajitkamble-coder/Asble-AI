@@ -21,6 +21,8 @@ confident ones. It is not comparable with large hosted assistants.
 curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash
 ```
 
+Logged in as root on a system without `sudo`? End the command with `| bash` instead.
+
 **Windows 10 or 11.** Paste this into Command Prompt (or PowerShell):
 
 ```bat
@@ -42,7 +44,7 @@ short conversation).
 | Installs into | `/opt/asble`, plus the `asble` command in `/usr/local/bin` | `%LOCALAPPDATA%\Asble`, for your Windows user only (no administrator rights) |
 | Python | 3.10 or newer; installs `git` and `python3-venv` with apt if they are missing | 3.10 to 3.13; installs Python 3.12 with winget if there is none |
 | Remove it | `sudo rm -rf /opt/asble /usr/local/bin/asble` | delete `%LOCALAPPDATA%\Asble`, then remove `%LOCALAPPDATA%\Asble\bin` from your user Path |
-| Tested | end to end on Ubuntu 24.04, with the model already in place (the 3.1 GB download was tested only in part); not yet on a VPS | **not run on Windows yet**; its syntax was checked with PowerShell 7.4 |
+| Tested | end to end on Ubuntu 24.04, including the published command fetching from GitHub, with the model already in place (the 3.1 GB download was tested only in part); not yet on a VPS | **not run on Windows yet**; under PowerShell 7.4 on Linux, its steps ran up to the Windows-only Path change |
 
 More detail, options and a manual install: [docs/DEPLOY_VPS.md](docs/DEPLOY_VPS.md).
 

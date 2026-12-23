@@ -70,8 +70,11 @@ repository.
 5. copies the `asble` command to `%LOCALAPPDATA%\Asble\bin`, adds that folder to your user Path,
    and starts the chat.
 
-**The Windows installer has not been run on Windows yet.** Its syntax was checked with PowerShell
-7.4, and the Python code it runs is the same as on Linux. If it fails, the message says which step
+**The Windows installer has not been run on Windows yet.** Under PowerShell 7.4 on Linux, it ran
+against this repository up to the change to the user Path, which needs Windows: it found Python,
+downloaded the code from GitHub, installed PyTorch and Asble, and verified the model. The parts
+that only Windows has (Windows PowerShell 5.1, the memory check, the `py` launcher, winget, the user
+Path and the `asble.exe` command) have not been run. If it fails, the message says which step
 stopped.
 
 ## What the Linux installer does
@@ -115,12 +118,13 @@ stops the chat before any other program.
 | Disk | about 9 GB free for the first install | About 4 GB stay used afterwards: the model (3.1 GB) and the Python environment (about 1 GB) |
 | Network | github.com, huggingface.co, download.pytorch.org, pypi.org | Only during installation |
 
-**What has been tested.** The one-command Linux install ran end to end, twice, on Ubuntu 24.04
-(Python 3.12) in a container with the model already in place: the second run updated the code and
-downloaded nothing. The step that installs `python3-venv` was tested with stand-in `python3` and
+**What has been tested.** The one-command Linux install ran end to end on Ubuntu 24.04 (Python
+3.12) in a container with the model already in place: twice from a local copy (the second run
+updated the code and downloaded nothing), and once as published, fetching the script and the code
+from GitHub. The step that installs `python3-venv` was tested with stand-in `python3` and
 `apt-get` commands. The model download was tested in part against huggingface.co (one small
 pinned file in full, and byte ranges of the 3.1 GB weights file), not as a whole. Nothing has
-been run on a VPS or on Windows yet.
+been run on a VPS or on Windows yet (see above for what ran of the Windows installer).
 
 How fast it answers on your machine has **not been measured yet**. It depends mostly on the
 processor and the number of cores. The installer's test question prints tokens per second, and
