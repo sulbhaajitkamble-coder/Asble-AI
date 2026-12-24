@@ -153,10 +153,12 @@ class InferenceRuntime:
     def from_checkpoint(cls, path: str | Path, *, device: str = "cpu", dtype: str | None = None,
                         adapter: str | Path | None = None, merge_adapter: bool = False,
                         allow_large_allocation: bool = False, **backend_kw: Any) -> InferenceRuntime:
-        """Load a checkpoint, optionally with a LoRA ``adapter`` trained on exactly that checkpoint.
+        """Load a checkpoint, optionally with a LoRA ``adapter`` trained on that checkpoint, or on
+        another precision of the same imported model (an int8 or int4 copy of its bf16 base, say).
 
         The adapter is applied exactly (unmerged) unless ``merge_adapter`` folds it into the
-        weights, which is slightly faster but rounds the result to the weights' precision.
+        weights, which is slightly faster but rounds the result to the weights' precision; it
+        cannot be merged into quantized weights.
         """
         from foundation_model.runtime.model_loader import load_checkpoint
         from foundation_model.tokenizer.tokenizer_registry import load_tokenizer
@@ -165,16 +167,16 @@ class InferenceRuntime:
         tokenizer = loaded.tokenizer or load_tokenizer("byte_level")
         adapter_info: dict[str, Any] | None = None
         if adapter is not None:
-            if isinstance(loaded.metadata.extras, dict) and loaded.metadata.extras.get("quantization"):
-                raise CheckpointError("LoRA adapters need the full-precision model they were trained on; "
-                                      "this checkpoint is quantized")
+            if merge_adapter and isinstance(loaded.metadata.extras, dict) and loaded.metadata.extras.get("quantization"):
+                raise CheckpointError("an adapter cannot be merged into quantized weights; apply it unmerged")
             from foundation_model.adapters.lora import apply_adapter, load_adapter
 
             file = load_adapter(adapter)
-            apply_adapter(loaded.model, loaded.metadata, file, merge=merge_adapter)  # checks the base's SHA-256
+            attached = apply_adapter(loaded.model, loaded.metadata, file, merge=merge_adapter)  # checks the base
             adapter_info = {"path": str(file.path), "name": file.config.get("name"), "trained": file.trained,
                             "merged": merge_adapter, "num_parameters": file.config.get("num_parameters"),
-                            "lora": file.config.get("lora"), "training": file.config.get("training")}
+                            "lora": file.config.get("lora"), "training": file.config.get("training"),
+                            "base_match": attached.base_match}
         runtime = cls._from_model(loaded.model, tokenizer, checkpoint=str(loaded.path), **backend_kw)
         extras = loaded.metadata.extras if isinstance(loaded.metadata.extras, dict) else {}
         chat = extras.get("chat")

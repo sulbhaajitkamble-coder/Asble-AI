@@ -207,7 +207,7 @@ class Router:
 
     # ------------------------------------------------------------------ checks
     def _adapter_for(self, installed: InstalledModel) -> bool:
-        """True when a LoRA adapter trained on exactly these weights is installed."""
+        """True when a LoRA adapter trained on these weights (or another precision of them) is installed."""
         from foundation_model.app.chat import ChatOptions, pick_adapter
 
         return pick_adapter(self.store, installed, ChatOptions()) is not None

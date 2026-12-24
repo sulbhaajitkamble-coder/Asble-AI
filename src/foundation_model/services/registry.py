@@ -71,15 +71,15 @@ def _metadata(path: Path) -> dict[str, Any]:
 def _installed_adapter(store: Store, installed: InstalledModel) -> dict[str, Any] | None:
     """The adapter that ``asble`` would apply to this model, if one is installed and matches it."""
     from foundation_model.adapters.lora import ADAPTER_CONFIG_FILE
+    from foundation_model.app.adapter import adapter_match, adapter_places
 
-    candidates = [store.adapter_dir] + ([store.shared_home / "adapter"] if store.shared_home else [])
-    for directory in candidates:
-        try:
-            config = json.loads((directory / ADAPTER_CONFIG_FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        base = config.get("base") if isinstance(config, dict) else None
-        if isinstance(base, dict) and installed.weights_sha256 and base.get("weights_sha256") == installed.weights_sha256:
+    for directory in adapter_places(store):
+        match = adapter_match(directory, installed)
+        if match is not None:
+            try:
+                config = json.loads((directory / ADAPTER_CONFIG_FILE).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
             entry = installed.catalog.adapter if installed.catalog else None
             published = entry is not None and (directory / "adapter.safetensors").is_file() and \
                 (directory / "adapter.safetensors").stat().st_size == next(
@@ -88,7 +88,8 @@ def _installed_adapter(store: Store, installed: InstalledModel) -> dict[str, Any
                     "trained_by": entry.trained_by if entry and published else "unknown (not the published adapter)",
                     "title": entry.title if entry and published else "a LoRA adapter",
                     "report": entry.report if entry and published else None,
-                    "license": entry.license if entry and published else None}
+                    "license": entry.license if entry and published else None,
+                    "base_match": match}
     return None
 
 

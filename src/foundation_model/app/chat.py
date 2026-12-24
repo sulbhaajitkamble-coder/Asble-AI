@@ -116,8 +116,9 @@ def find_model(store: Store, spec: str) -> tuple[InstalledModel | None, CatalogM
 
 def pick_adapter(store: Store, model: InstalledModel, options: ChatOptions) -> Path | None:
     """The LoRA adapter to apply: ``--adapter``, else the installers' adapter if it was trained on
-    exactly these weights (it records their SHA-256); ``--no-adapter`` turns it off."""
-    from foundation_model.adapters.lora import ADAPTER_CONFIG_FILE
+    these weights or on another precision of the same imported model (it records their SHA-256 and
+    source; see :func:`foundation_model.app.adapter.adapter_match`); ``--no-adapter`` turns it off."""
+    from foundation_model.app.adapter import adapter_match, adapter_places
 
     if options.no_adapter:
         return None
@@ -126,16 +127,8 @@ def pick_adapter(store: Store, model: InstalledModel, options: ChatOptions) -> P
     if os.environ.get("ASBLE_ADAPTER"):
         candidates = [Path(os.environ["ASBLE_ADAPTER"]).expanduser()]
     else:
-        candidates = [store.adapter_dir] + ([store.shared_home / "adapter"] if store.shared_home else [])
-    for candidate in candidates:
-        try:
-            config = json.loads((candidate / ADAPTER_CONFIG_FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        base = config.get("base") if isinstance(config, dict) else None
-        if isinstance(base, dict) and model.weights_sha256 and base.get("weights_sha256") == model.weights_sha256:
-            return candidate
-    return None
+        candidates = adapter_places(store)
+    return next((candidate for candidate in candidates if adapter_match(candidate, model) is not None), None)
 
 
 def load_model(store: Store, model: InstalledModel, options: ChatOptions, screen: Any) -> LoadedModel:
@@ -281,12 +274,13 @@ class ChatApp:
     def _adapter_available(self, model: LoadedModel) -> bool:
         """True when this project published an adapter for ``model`` and none is installed or chosen."""
         adapter = model.entry.adapter if model.entry is not None else None
-        if adapter is None or model.precision != "bf16" or self.options.no_adapter or self.options.adapter:
+        if adapter is None or self.options.no_adapter or self.options.adapter:
             return False
         if os.environ.get("ASBLE_ADAPTER"):
             return False
-        places = [self.store.adapter_dir] + ([self.store.shared_home / "adapter"] if self.store.shared_home else [])
-        return not any((place / "adapter_config.json").is_file() for place in places)
+        from foundation_model.app.adapter import adapter_places
+
+        return not any((place / "adapter_config.json").is_file() for place in adapter_places(self.store))
 
     # ------------------------------------------------------------------ screen
     def welcome(self) -> None:
@@ -308,7 +302,10 @@ class ChatApp:
             record = model.adapter.get("training") or {}
             if model.adapter.get("trained"):
                 notes.insert(0, f"Fine-tuned by this project: LoRA adapter {model.adapter.get('name')} "
-                                f"({record.get('step', '?')} steps).")
+                                f"({record.get('step', '?')} steps)"
+                                + (f", applied to this {model.precision} copy's approximated weights (it was "
+                                   "trained and measured on bf16)." if model.adapter.get("base_match") == "same source"
+                                   else "."))
             else:
                 notes.insert(0, f"LoRA adapter {model.adapter.get('name')} is untrained (no effect).")
         elif self._adapter_available(model):

@@ -3,8 +3,9 @@
 A catalog model may carry a :class:`~foundation_model.app.catalog.PinnedAdapter`: a fine-tune
 that this project trained and published (``medium`` carries the Run 2 adapter).  It lives in
 ``ASBLE_HOME/adapter``, where :func:`foundation_model.app.chat.pick_adapter` finds it and applies
-it to the weights it was trained on, and only to those.  ``asble pull`` and the installers fetch
-it after the model, unless told ``--no-adapter``; ``asble --no-adapter`` answers without it.
+it to the weights it was trained on, or to an int8 or int4 copy of the same model (on that copy's
+approximated weights), and to nothing else.  ``asble pull`` and the installers fetch it after the
+model, unless told ``--no-adapter``; ``asble --no-adapter`` answers without it.
 
 Installing never replaces a different adapter that is already there, and downloads nothing
 without ``approved=True`` (the user said yes, or passed ``--yes``).
@@ -12,6 +13,7 @@ without ``approved=True`` (the user said yes, or passed ``--yes``).
 
 from __future__ import annotations
 
+import json
 import shutil
 import time
 from collections.abc import Callable
@@ -23,7 +25,8 @@ from foundation_model.app.catalog import CatalogModel, PinnedAdapter
 from foundation_model.app.store import InstalledModel, Store
 from foundation_model.interop.base_model import FetchError, download_pinned
 
-__all__ = ["AdapterState", "adapter_for", "adapter_state", "install_adapter", "installed_copy"]
+__all__ = ["AdapterState", "adapter_for", "adapter_match", "adapter_places", "adapter_state", "install_adapter",
+           "installed_copy"]
 
 Event = Callable[[str, dict[str, Any]], None]
 
@@ -35,8 +38,7 @@ class AdapterState:
     * ``installed``: the pinned adapter is in ``path``;
     * ``missing``: it can be installed in ``path``;
     * ``other``: a different adapter is in ``path`` (it is left alone);
-    * ``needs-bf16``: the installed copy is int8 or int4, which an adapter cannot be applied to;
-    * ``other-weights``: the installed weights are not the ones it was trained on;
+    * ``other-weights``: the installed bf16 weights are not the ones it was trained on;
     * ``none``: the model has no published adapter.
     """
 
@@ -46,10 +48,39 @@ class AdapterState:
 
 
 def adapter_for(model: CatalogModel | None, precision: str) -> PinnedAdapter | None:
-    """The published adapter a copy of ``model`` at ``precision`` can use, if any."""
-    if model is None or model.adapter is None or precision != "bf16":
+    """The published adapter a copy of ``model`` at ``precision`` can use, if any.  Every precision
+    can: an int8 or int4 copy runs it on its approximated weights (it was measured on bf16)."""
+    if model is None or model.adapter is None or precision not in ("bf16", "int8", "int4"):
         return None
     return model.adapter
+
+
+def adapter_places(store: Store) -> list[Path]:
+    """The folders ``asble`` looks in for an installed adapter, in order."""
+    return [store.adapter_dir] + ([store.shared_home / "adapter"] if store.shared_home else [])
+
+
+def adapter_match(directory: Path, model: InstalledModel) -> str | None:
+    """How the adapter in ``directory`` fits ``model``: ``"exact"`` (trained on these weights),
+    ``"same source"`` (trained on another precision of the same imported model, such as the bf16
+    copy of this int8 one; see :func:`~foundation_model.adapters.lora.base_match`), or None (it does
+    not fit, or there is no adapter there)."""
+    from foundation_model.adapters.lora import ADAPTER_CONFIG_FILE, base_match
+
+    try:
+        config = json.loads((directory / ADAPTER_CONFIG_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    base = config.get("base") if isinstance(config, dict) else None
+    if not isinstance(base, dict):
+        return None
+    try:
+        metadata = json.loads((model.path / "metadata.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        metadata = None
+    if not isinstance(metadata, dict):  # what the store recorded is all there is to go by
+        metadata = {"weights_sha256": model.weights_sha256}
+    return base_match(base, metadata)
 
 
 def _holds(directory: Path, adapter: PinnedAdapter) -> bool | None:
@@ -71,8 +102,7 @@ def _holds(directory: Path, adapter: PinnedAdapter) -> bool | None:
 
 def installed_copy(store: Store, adapter: PinnedAdapter) -> Path | None:
     """Where ``adapter`` is installed: this store's folder, or the installers' shared one."""
-    places = [store.adapter_dir] + ([store.shared_home / "adapter"] if store.shared_home else [])
-    return next((place for place in places if _holds(place, adapter)), None)
+    return next((place for place in adapter_places(store) if _holds(place, adapter)), None)
 
 
 def adapter_state(store: Store, model: InstalledModel) -> AdapterState:
@@ -80,10 +110,8 @@ def adapter_state(store: Store, model: InstalledModel) -> AdapterState:
     adapter = model.catalog.adapter if model.catalog is not None else None
     if adapter is None:
         return AdapterState("none")
-    if model.precision != "bf16":
-        return AdapterState("needs-bf16", adapter)
-    if model.weights_sha256 and model.weights_sha256 != adapter.base_weights_sha256:
-        return AdapterState("other-weights", adapter)
+    if model.precision == "bf16" and model.weights_sha256 and model.weights_sha256 != adapter.base_weights_sha256:
+        return AdapterState("other-weights", adapter)  # an int8 or int4 copy differs by design; the engine checks its source
     place = installed_copy(store, adapter)
     if place is not None:
         return AdapterState("installed", adapter, place)

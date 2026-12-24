@@ -24,7 +24,7 @@ is PRO's LoRA adapter (Run 2): a small set of extra weights for Qwen2.5-1.5B-Ins
 | Parameters | 0.60 billion | 1.54 billion (+ adapter) | 4.02 billion |
 | Weights trained by | Qwen team | Qwen team; adapter by this project (Run 2, [RUN_002_REPORT.md](RUN_002_REPORT.md)) | Qwen team |
 | Licence | Apache-2.0 | Apache-2.0 (adapter Apache-2.0) | Apache-2.0 |
-| Precision | auto (bf16 when it fits) | bf16 (the adapter needs it) | auto: bf16 if it fits, else int8, else int4 |
+| Precision | auto (bf16 when it fits) | bf16 (the adapter was trained and measured on it; int8 and int4 copies can run it too, on approximated weights) | auto: bf16 if it fits, else int8, else int4 |
 | Context | 8,192 tokens (model maximum 32,768) | 8,192 (32,768) | 8,192 (32,768) |
 | Longest answer | 768 tokens, reasoning off | 1,024 tokens | 2,048 tokens |
 | Falls back to | – | qwen3-0.6b | qwen2.5-1.5b |

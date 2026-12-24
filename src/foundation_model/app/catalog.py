@@ -70,9 +70,10 @@ class PinnedAdapter:
     """A LoRA adapter that this project fine-tuned for one catalog model and published.
 
     Its files are on a branch of the project's own GitHub repository and are fetched from one
-    pinned commit; each must match its size and SHA-256.  It applies only to the converted bf16
-    weights it was trained on (``base_weights_sha256``): the engine checks that again when it
-    loads it, and int8 or int4 copies cannot use it.
+    pinned commit; each must match its size and SHA-256.  It was trained on the converted bf16
+    weights (``base_weights_sha256``) and applies to them, or to an int8 or int4 copy imported from
+    the same pinned source, which runs it on approximated weights; the engine checks the base again
+    when it loads it.
     """
 
     name: str

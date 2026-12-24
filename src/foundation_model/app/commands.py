@@ -139,8 +139,9 @@ def info(screen: Any, store: Store, name: str) -> int:
         where = installed_copy(store, adapter)
         if copy is not None:
             state = adapter_state(store, copy)
-            status = {"installed": f"installed ({state.path}); asble --no-adapter answers without it",
-                      "needs-bf16": f"not usable with this {copy.precision} copy (it needs bf16)",
+            status = {"installed": f"installed ({state.path}); asble --no-adapter answers without it"
+                                   + (f"; this {copy.precision} copy runs it on approximated weights (measured on bf16)"
+                                      if copy.precision != "bf16" else ""),
                       "other-weights": "not usable: these weights are not the ones it was trained on",
                       "other": f"not installed: a different adapter is in {state.path}",
                       }.get(state.status, f"not installed · asble pull {entry.aliases[0] if entry.aliases else entry.name}")
@@ -253,9 +254,6 @@ def offer_pull(screen: Any, store: Store, model: CatalogModel, *, precision: str
         screen.note(f"{model.name} is now the default: plain `asble` starts it.")
     if adapter is not None:
         download_adapter(screen, store, adapter)
-    elif with_adapter and model.adapter is not None and plan.precision != "bf16":
-        screen.note(f"{model.adapter.title} needs the full-precision (bf16) copy; this {plan.precision} copy "
-                    "answers without it.")
     return installed
 
 
@@ -289,10 +287,6 @@ def offer_adapter(screen: Any, store: Store, installed: InstalledModel, *, assum
     if state.status == "installed":
         screen.note(f"{adapter.title} is installed too ({state.path}); asble --no-adapter answers without it.")
         return True
-    if state.status == "needs-bf16":
-        screen.note(f"{adapter.title} needs the full-precision (bf16) copy; this {installed.precision} copy answers "
-                    "without it.")
-        return False
     if state.status == "other-weights":
         screen.note(f"{adapter.title} was trained on other weights than these; it is not used with them.")
         return False

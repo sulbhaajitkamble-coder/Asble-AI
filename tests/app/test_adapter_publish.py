@@ -65,12 +65,12 @@ def _copy(entry: Any, *, precision: str = "bf16", sha: str = "b" * 64, path: Pat
 
 
 # ---------------------------------------------------------------------------------- the pin
-def test_medium_carries_the_published_run_2_adapter_for_bf16_only() -> None:
+def test_medium_carries_the_published_run_2_adapter() -> None:
     medium = resolve("medium")
     assert medium.adapter is RUN_002_ADAPTER
     assert RUN_002_ADAPTER.base_weights_sha256 == EXPECTED_IMPORT["weights_sha256"] == medium.expected_import["weights_sha256"]
     assert adapter_for(medium, "bf16") is RUN_002_ADAPTER
-    assert adapter_for(medium, "int8") is None and adapter_for(medium, "int4") is None
+    assert adapter_for(medium, "int8") is RUN_002_ADAPTER and adapter_for(medium, "int4") is RUN_002_ADAPTER  # approximated weights
     assert adapter_for(resolve("small"), "bf16") is None and adapter_for(None, "bf16") is None
     assert [f.name for f in RUN_002_ADAPTER.files] == ["adapter_config.json", "adapter.safetensors"]
     assert RUN_002_ADAPTER.download_bytes == 4553 + 65626272
@@ -127,7 +127,8 @@ def test_adapter_state_for_installed_copies(tmp_path: Path, server: FileServer) 
     adapter = _adapter(server)
     entry = dataclasses.replace(resolve("medium"), adapter=adapter)
     assert adapter_state(store, _copy(resolve("small"))).status == "none"
-    assert adapter_state(store, _copy(entry, precision="int8")).status == "needs-bf16"
+    assert adapter_state(store, _copy(entry, precision="int8")).status == "missing"  # usable, on approximated weights
+    assert adapter_state(store, _copy(entry, precision="int4", sha="0" * 64)).status == "missing"  # differs by design
     assert adapter_state(store, _copy(entry, sha="0" * 64)).status == "other-weights"
     state = adapter_state(store, _copy(entry))
     assert state.status == "missing" and state.path == store.adapter_dir and state.adapter is adapter
