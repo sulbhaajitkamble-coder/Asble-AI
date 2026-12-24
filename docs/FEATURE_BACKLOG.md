@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 253 are IMPLEMENTED, 44 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 207 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 254 are IMPLEMENTED, 44 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 206 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -27,7 +27,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 12 | [Security hardening](#12-security-hardening) | 17 | 8 | 1 | 0 | 8 | 0 |
 | 13 | [Privacy and data protection](#13-privacy-and-data-protection) | 17 | 9 | 0 | 0 | 8 | 0 |
 | 14 | [Monitoring and metrics](#14-monitoring-and-metrics) | 17 | 8 | 0 | 0 | 9 | 0 |
-| 15 | [Logging and audit](#15-logging-and-audit) | 18 | 9 | 0 | 0 | 9 | 0 |
+| 15 | [Logging and audit](#15-logging-and-audit) | 18 | 10 | 0 | 0 | 8 | 0 |
 | 16 | [Command line](#16-command-line) | 17 | 10 | 1 | 0 | 6 | 0 |
 | 17 | [Terminal interface](#17-terminal-interface) | 17 | 11 | 1 | 0 | 5 | 0 |
 | 18 | [Remote client](#18-remote-client) | 17 | 12 | 1 | 0 | 4 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 10 | 2 | 0 | 5 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **253** | **44** | **1** | **207** | **9** |
+| | **All** | **514** | **254** | **44** | **1** | **206** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -1579,7 +1579,7 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: services/audit.py, services/usage.py
   - Security: the audit log must never hold keys, tokens or prompt text
   - Done when: Shows usage per key
-- **AUDIT-009 Audit for key changes**: NOT IMPLEMENTED · P1 · complexity S
+- **AUDIT-009 Audit for key changes**: IMPLEMENTED · P1 · complexity S
   - Purpose: Record key creation and revocation
   - Benefit: A complete record of access changes
   - Depends on: services/keys.py

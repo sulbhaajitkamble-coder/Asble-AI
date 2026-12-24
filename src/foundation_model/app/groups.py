@@ -215,10 +215,12 @@ def _server_config(args: argparse.Namespace) -> int:
 
 
 def _keys_create(args: argparse.Namespace) -> int:
+    from foundation_model.services.audit import AuditLog
     from foundation_model.services.keys import KeyStore
 
     home = _home(args)
-    record, token = KeyStore(home.keys_path).create(args.name, args.scope, note=args.note or "")
+    keys = KeyStore(home.keys_path, audit=AuditLog(home.audit_dir).event)
+    record, token = keys.create(args.name, args.scope, note=args.note or "")
     if args.output:
         from foundation_model.services.paths import write_secret
 
@@ -247,9 +249,11 @@ def _keys_list(args: argparse.Namespace) -> int:
 
 
 def _keys_revoke(args: argparse.Namespace) -> int:
+    from foundation_model.services.audit import AuditLog
     from foundation_model.services.keys import KeyStore
 
-    record = KeyStore(_home(args).keys_path).revoke(args.name)
+    home = _home(args)
+    record = KeyStore(home.keys_path, audit=AuditLog(home.audit_dir).event).revoke(args.name)
     print(f"revoked {record.name}; requests with it are refused from now on (no restart needed)")
     return 0
 

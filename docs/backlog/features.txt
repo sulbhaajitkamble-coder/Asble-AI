@@ -316,7 +316,7 @@ External request events | external_request for every request sent outside | Ever
 Preload events | preload_failed and preload_skipped | Know why the model was not loaded at start | | S | | P2 | A failed preload is recorded with the reason | I
 Monthly usage files | One usage file per month | Easy to archive | | S | | P1 | Usage for a new month goes to a new file | I
 Usage report | `asble server usage` | Who used what | | S | | P1 | Shows usage per key | I
-Audit for key changes | Record key creation and revocation | A complete record of access changes | services/keys.py | S | Records the key name, never the key | P1 | Creating a key writes key_created | N
+Audit for key changes | Record key creation and revocation | A complete record of access changes | services/keys.py | S | Records the key name, never the key | P1 | Creating a key writes key_created | I
 Tamper evidence | Chain audit lines with hashes | Edits to the log are detectable | | M | | P2 | Changing one line breaks the chain check | N
 Audit to the system journal | Copy audit events to journald or syslog | Central logging | DEPLOY | S | | P3 | Events appear in journalctl | N
 Audit tail endpoint | GET /api/v1/server/audit returns the latest audit events | Review events from a client | API | S | Admin key only | P2 | An admin key reads the last events and a chat key gets 403 | I

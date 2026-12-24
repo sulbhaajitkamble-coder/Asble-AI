@@ -482,7 +482,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                                                  if sent.startswith("asb_") else "not an Asble key"))
                 raise APIError(401, "missing or invalid API key", "authentication_error", "invalid_api_key")
             if not record.allows(scope):
-                ctx.audit.event("scope_denied", client=address, path=request.url.path, key=record.name, scope=scope)
+                ctx.audit.event("scope_denied", client=address, path=request.url.path, key_name=record.name,
+                                scope=scope)
                 raise APIError(403, f"this key does not have the {scope} scope", "permission_error", "insufficient_scope")
             wait = ctx.limiter.take(record.id)
             if wait > 0:
@@ -582,7 +583,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             options = _options_from(req, key, settings, profile_guess.max_new_tokens if profile_guess else 1024)
             decision = decide(req.model, messages, options, extra.allow_external, extra.adapter)
         if decision.location == "external":
-            ctx.audit.event("external_request", request_id=rid, key=key.name, provider=decision.provider,
+            ctx.audit.event("external_request", request_id=rid, key_name=key.name, provider=decision.provider,
                             model=decision.model, estimated_cost_usd=decision.estimated_cost_usd)
             return await _external_chat(req, rid, key, decision, messages, options, started)
         if req.stream:
@@ -937,7 +938,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         except Exception as exc:
             code, message, kind = _platform_error(exc)
             raise APIError(code, message, kind) from exc
-        ctx.audit.event("admin_load", key=key.name, model=decision.model)
+        ctx.audit.event("admin_load", key_name=key.name, model=decision.model)
         return {"loaded": status, "route": decision.public(here=ctx.here())}
 
     @app.post("/api/v1/server/models/unload")
@@ -946,7 +947,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             had = await run_in_threadpool(ctx.manager.unload)
         except Busy as exc:
             raise APIError(429, str(exc), "rate_limit_error") from exc
-        ctx.audit.event("admin_unload", key=key.name)
+        ctx.audit.event("admin_unload", key_name=key.name)
         return {"unloaded": had}
 
     @app.post("/api/v1/server/profile")
@@ -955,7 +956,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             profile = ctx.router.profiles.use(req.profile)
         except PlatformError as exc:
             raise APIError(404, str(exc)) from exc
-        ctx.audit.event("profile_selected", key=key.name, profile=profile.name)
+        ctx.audit.event("profile_selected", key_name=key.name, profile=profile.name)
         return {"selected": profile.name, "title": profile.title}
 
     @app.get("/api/v1/server/audit")

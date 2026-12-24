@@ -10,7 +10,9 @@ Scopes: ``chat`` (generation, model lists, own usage) and ``admin`` (server stat
 loading models, switching profiles, everyone's usage).  ``admin`` includes ``chat``.
 
 ``keys.json`` is 0600, written atomically, and re-read when it changes, so ``asble server keys
-create`` on the server takes effect without a restart.
+create`` on the server takes effect without a restart.  Given an ``audit`` callback (the server's
+:class:`~foundation_model.services.audit.AuditLog` ``event``), creating and revoking a key are
+recorded as ``key_created`` and ``key_revoked``, with the key's name, id and scopes, never the key.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -94,8 +96,9 @@ def _file_lock(path: Path) -> Iterator[None]:
 
 
 class KeyStore:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, audit: Callable[..., None] | None = None) -> None:
         self.path = path
+        self.audit = audit
         self._lock = threading.Lock()
         self._cache: list[KeyRecord] | None = None
         self._signature: tuple[int, int, int] | None = None
@@ -175,6 +178,8 @@ class KeyStore:
             record = KeyRecord(id=key_id, name=name, scopes=wanted, sha256=hash_key(token), hint=token[:8],
                                created_at=_now(), note=note[:200])
             self._write([*records, record])
+        if self.audit is not None:
+            self.audit("key_created", key_name=record.name, key_id=record.id, scopes=list(record.scopes))
         return record, token
 
     def revoke(self, name_or_id: str) -> KeyRecord:
@@ -184,5 +189,9 @@ class KeyStore:
                 if name_or_id in (record.name, record.id) and record.active:
                     record.revoked_at = _now()
                     self._write(records)
-                    return record
-        raise PlatformError(f"no active key named {name_or_id!r}")
+                    break
+            else:
+                raise PlatformError(f"no active key named {name_or_id!r}")
+        if self.audit is not None:
+            self.audit("key_revoked", key_name=record.name, key_id=record.id)
+        return record
