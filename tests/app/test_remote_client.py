@@ -21,7 +21,14 @@ from foundation_model.app.groups import dispatch
 from foundation_model.services.api import PlatformSettings, ServerContext, create_server_app
 from foundation_model.services.keys import KeyStore
 from foundation_model.services.paths import Home, PlatformError
-from foundation_model.services.remote import RemoteError, RemoteStore, check_remote_url, route_label
+from foundation_model.services.remote import (
+    RemoteClient,
+    RemoteConfig,
+    RemoteError,
+    RemoteStore,
+    check_remote_url,
+    route_label,
+)
 from foundation_model.services.sessions import ConversationStore
 
 HELLO = [{"role": "user", "content": "Say hello."}]
@@ -149,6 +156,9 @@ def test_a_tunnel_url_needs_no_certificate_files(server_home: Home, laptop: Home
     store.add("office", "https://office.example.org", key="asb_office")  # https:// still needs them
     with pytest.raises(RemoteError, match="cannot set up HTTPS"):
         store.client("office").health()
+    # Only plain http:// skips them: wss:// is TLS too, and remotes.json is read back without check_remote_url.
+    with pytest.raises(RemoteError, match="cannot set up HTTPS"):
+        RemoteClient(RemoteConfig(name="ws", url="wss://office.example.org"), "asb_office")._client()
 
 
 def test_server_urls_must_protect_the_key() -> None:
