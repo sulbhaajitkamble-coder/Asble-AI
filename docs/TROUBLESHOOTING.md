@@ -5,6 +5,19 @@ Each problem below gives the message Asble prints, what it means, and what to do
 
 ## Installing
 
+**`curl: (22) The requested URL returned error: 404` as soon as the install starts.** The installers
+download the code from GitHub without signing in, so they work only while the repository is public.
+If it is your own repository or fork, make it public on GitHub (Settings, General, Danger Zone,
+Change repository visibility). Otherwise check the address in the command for typos.
+
+**`fatal: Not possible to fast-forward, aborting.` while updating.** The repository's history was
+rewritten on GitHub, so the copy of the code on this machine cannot be updated in place. Remove the
+copy (models, keys and settings are kept elsewhere) and run the install command again:
+
+```bash
+sudo rm -rf /opt/asble/src
+```
+
 **`asble: command not found` right after installing.**
 On Linux, the installer puts the launcher in `/usr/local/bin/asble`: open a new shell, or run it by its
 full path. On Windows, the installer adds Asble to your user PATH: open a new terminal window.

@@ -1,6 +1,6 @@
 # Project audit (Phase 0)
 
-Written on 2026-12-23, at commit `819cdf9`, before the platform work began. It records what the
+Written on 2026-12-23, at commit `30c57ad`, before the platform work began. It records what the
 repository held then: the starting point that the platform builds on.
 [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) tracks the status from here on.
 
