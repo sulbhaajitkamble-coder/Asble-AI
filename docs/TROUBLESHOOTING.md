@@ -109,6 +109,13 @@ block the address for a minute. Fix the key first.
 **`HTTP 403: this key does not have the admin scope`.** Loading models and changing the server's
 profile need an `admin` key. Chat needs only `chat`.
 
+**`cannot set up HTTPS (...); check that SSL_CERT_FILE and SSL_CERT_DIR, if set, name files this user can
+read`.** An `https://` server is checked against the certificate files that these two environment
+variables name, and this user cannot read the one named, or it does not exist. Correct the path, or
+clear the variable for this command: `unset SSL_CERT_FILE` on Linux and macOS, `set SSL_CERT_FILE=` in
+the Windows Command Prompt. An `http://127.0.0.1` address (an SSH tunnel) needs no certificate files.
+An external provider can give the same message, for the same reason.
+
 ## Models
 
 **`not enough disk space under ...: N GB needed, M GB free`.** `asble pull` checks before downloading.

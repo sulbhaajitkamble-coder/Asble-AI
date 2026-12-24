@@ -167,8 +167,12 @@ class RemoteClient:
     def _client(self, timeout: float | None = None) -> Any:
         import httpx
 
+        # http:// (allowed only for this machine: an SSH tunnel) uses no TLS, so it needs no certificate files.
+        # With verify on, httpx reads the files SSL_CERT_FILE / SSL_CERT_DIR name as soon as the client is made.
+        https = urllib.parse.urlparse(self.config.url).scheme == "https"
         try:
-            return httpx.Client(base_url=self.config.url, transport=self.transport, verify=self.config.verify_tls,
+            return httpx.Client(base_url=self.config.url, transport=self.transport,
+                                verify=self.config.verify_tls if https else False,
                                 follow_redirects=False, timeout=httpx.Timeout(timeout or self.config.timeout_seconds,
                                                                               connect=15.0),
                                 headers={"authorization": f"Bearer {self.key}", "user-agent": "asble-remote/1.0"})

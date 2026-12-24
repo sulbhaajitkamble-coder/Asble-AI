@@ -137,6 +137,20 @@ def test_wrong_key_and_a_stopped_server(server_home: Home, laptop: Home, monkeyp
         client.health()
 
 
+def test_a_tunnel_url_needs_no_certificate_files(server_home: Home, laptop: Home, tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    # http:// (127.0.0.1, an SSH tunnel) uses no TLS, so an unreadable certificate setting must not stop it.
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "no-such-bundle.pem"))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    store = RemoteStore(laptop)
+    with running_server(server_home) as url:
+        store.add("vps", url, key="asb_not-a-real-key")
+        assert store.client().health()["status"] == "ok"
+    store.add("office", "https://office.example.org", key="asb_office")  # https:// still needs them
+    with pytest.raises(RemoteError, match="cannot set up HTTPS"):
+        store.client("office").health()
+
+
 def test_server_urls_must_protect_the_key() -> None:
     assert check_remote_url("http://127.0.0.1:8000/") == "http://127.0.0.1:8000"
     assert check_remote_url("https://asble.example.org") == "https://asble.example.org"

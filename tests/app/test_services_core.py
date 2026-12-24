@@ -216,6 +216,17 @@ def test_openai_compatible_client_chat_stream_and_errors() -> None:
         client.chat({"model": "denied", "messages": []})
 
 
+def test_a_local_provider_needs_no_certificate_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # http:// is allowed only for this machine and uses no TLS: an unreadable certificate setting must not stop it.
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "no-such-bundle.pem"))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    local = OpenAICompatibleClient(ProviderConfig(name="local", base_url="http://127.0.0.1:8080/v1"), None)
+    local._client().close()
+    remote = OpenAICompatibleClient(ProviderConfig(name="t", base_url="https://llm.example.org/v1"), "tok-xyz")
+    with pytest.raises(ProviderError, match="cannot set up HTTPS"):
+        remote._client()
+
+
 # ---------------------------------------------------------------------------------- router
 def test_task_rules_are_plain_keyword_rules() -> None:
     assert classify("```python\nprint(1)\n```")[0] == "code"
