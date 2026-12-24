@@ -127,8 +127,9 @@ server log.
 
 * Model output is scanned for credential-shaped strings and redacted before it is returned:
   private-key blocks (including a block cut off before its END line), AWS access key IDs,
-  GitHub, Slack and `sk-` style tokens, Google API keys, bearer tokens and
-  `password: …`-style assignments. Streaming uses the same scan through `StreamingRedactor`:
+  Asble API keys, Hugging Face tokens, GitHub, Slack and `sk-` style tokens, Google API keys,
+  bearer tokens and `password: …`-style assignments. Answers from external providers are
+  scanned the same way. Streaming uses the same scan through `StreamingRedactor`:
   it releases text only at word boundaries, and it holds back from where a whitespace-spanning
   secret could begin until that secret is complete. Tests check that streamed output equals
   the whole-text result.
@@ -189,6 +190,12 @@ server log.
   per-request limit and the month's budget, and the kill switch (`asble router kill-switch on` or
   `ASBLE_EXTERNAL_DISABLED=1`) is off. Every external answer says it is external and billable.
   Tokens are kept in `credentials/` (mode 600) and never printed.
+* **Keys stay on the server.** Before a conversation goes to an external provider, every
+  credential-shaped string in it (the kinds in section 6) is replaced by `[REDACTED:<kind>]`.
+  The answer says how many were replaced and of which kinds (`asble.redacted_before_sending`),
+  and so does the `external_request` audit entry, never the key itself. This is the same
+  heuristic as section 6: it removes the shapes of real keys, not every secret a person can
+  type, so a private conversation should still be marked private.
 * **Audits.** `asble security audit` checks this installation (file modes, keys, bind address,
   routing, plugins); `asble vps audit` reads the machine's ports, firewall, services and containers
   without changing anything.

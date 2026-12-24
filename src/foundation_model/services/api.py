@@ -417,9 +417,19 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
                        "writing_seconds": round(ended - (first or ended), 3)}
 
 
-def _provider_payload(decision: RouteDecision, messages: list[Any], options: _Options, policy_max: int) -> dict[str, Any]:
-    payload: dict[str, Any] = {"model": decision.model,
-                               "messages": [{"role": m.role, "content": m.content} for m in messages],
+def _provider_payload(decision: RouteDecision, messages: list[Any], options: _Options,
+                      policy_max: int) -> tuple[dict[str, Any], list[str]]:
+    """What is sent to the provider, with every credential-shaped string in the messages replaced, and the
+    kind of each string replaced (never the string)."""
+    from foundation_model.safety.validators import redact_secrets
+
+    sent: list[dict[str, str]] = []
+    removed: list[str] = []
+    for m in messages:
+        content, kinds = redact_secrets(m.content)
+        sent.append({"role": m.role, "content": content})
+        removed += kinds
+    payload: dict[str, Any] = {"model": decision.model, "messages": sent,
                                "max_tokens": min(options.max_new_tokens, policy_max)}
     if options.greedy:
         payload["temperature"] = 0
@@ -431,7 +441,7 @@ def _provider_payload(decision: RouteDecision, messages: list[Any], options: _Op
         payload["stop"] = options.stop
     if options.seed is not None:
         payload["seed"] = options.seed
-    return payload
+    return payload, removed
 
 
 # ---------------------------------------------------------------------------------- the app
@@ -599,8 +609,6 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             options = _options_from(req, key, settings, profile_guess.max_new_tokens if profile_guess else 1024)
             decision = decide(req.model, messages, options, extra.allow_external, extra.adapter, private=extra.private)
         if decision.location == "external":
-            ctx.audit.event("external_request", request_id=rid, key_name=key.name, provider=decision.provider,
-                            model=decision.model, estimated_cost_usd=decision.estimated_cost_usd)
             return await _external_chat(req, rid, key, decision, messages, options, started)
         if req.stream:
             return _local_stream(rid, key, decision, messages, options, started, include_usage=True)
@@ -686,12 +694,19 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
 
     async def _external_chat(req: PlatformChatRequest, rid: str, key: KeyRecord, decision: RouteDecision,
                              messages: list[Any], options: _Options, started: float) -> Any:
+        from foundation_model.safety.validators import OutputPolicy, StreamingRedactor, validate_output_text
+
         config = decision.provider_config
         assert config is not None
         policy = ctx.router.policies.policy()
         token = ctx.router.providers.token(config)
         client = OpenAICompatibleClient(config, token, transport=ctx.provider_transport)
-        payload = _provider_payload(decision, messages, options, policy.max_tokens_per_request)
+        payload, removed = _provider_payload(decision, messages, options, policy.max_tokens_per_request)
+        ctx.audit.event("external_request", request_id=rid, key_name=key.name, provider=decision.provider,
+                        model=decision.model, estimated_cost_usd=decision.estimated_cost_usd,
+                        redacted_secrets=len(removed))
+        # what left the server without its keys and tokens (their kinds only), for the client to say so
+        sent_note = {"redacted_before_sending": {"count": len(removed), "kinds": sorted(set(removed))}} if removed else {}
         ctx.count(external_requests=1)
         if not req.stream:
             try:
@@ -708,17 +723,20 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                          started=started)
             choice = data["choices"][0] if isinstance(data["choices"][0], dict) else {}
             message = as_dict(choice.get("message"))
-            out_message = {"role": "assistant", "content": str(message.get("content") or "")}
+            checked = validate_output_text(str(message.get("content") or ""), OutputPolicy())  # as local answers are
+            out_message = {"role": "assistant", "content": checked.text or ""}
             if message.get("reasoning_content"):
                 out_message["reasoning_content"] = str(message["reasoning_content"])
             return {"id": f"chatcmpl-{rid}", "object": "chat.completion", "created": int(time.time()),
                     "model": str(data.get("model") or decision.model),
                     "choices": [{"index": 0, "message": out_message, "finish_reason": choice.get("finish_reason") or "stop"}],
                     "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
-                    "asble": route_info(decision, rid, {"cost_usd": round(cost, 6)})}
+                    "asble": route_info(decision, rid, {"cost_usd": round(cost, 6),
+                                                        "output_findings": len(checked.findings), **sent_note})}
         head = {"id": f"chatcmpl-{rid}", "object": "chat.completion.chunk", "created": int(time.time()),
                 "model": decision.model}
         state: dict[str, Any] = {"prompt": 0, "completion": 0, "finished": False}
+        redactor = StreamingRedactor(OutputPolicy())  # the answer is scanned as local answers are
 
         def provider_events() -> Iterator[tuple[str, Any]]:
             yield "start", {}
@@ -730,7 +748,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             kind, value = item
             if kind == "start":
                 return [{**head, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""},
-                                              "finish_reason": None}], "asble": route_info(decision, rid)}]
+                                              "finish_reason": None}], "asble": route_info(decision, rid, sent_note)}]
             if kind == "chunk":
                 usage = (as_dict(value.get("usage")) or None)
                 if usage:
@@ -743,16 +761,26 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                         continue
                     delta = as_dict(choice.get("delta"))
                     clean = {k: delta[k] for k in ("content", "reasoning_content") if isinstance(delta.get(k), str)}
-                    out.append({**head, "choices": [{"index": 0, "delta": clean,
-                                                     "finish_reason": choice.get("finish_reason")}]})
+                    finish = choice.get("finish_reason")
+                    text = redactor.push(clean.pop("content", ""))
+                    if finish:  # nothing of the answer may follow its finish_reason
+                        text += redactor.flush()
+                    if text:
+                        clean["content"] = text
+                    if clean or finish:
+                        out.append({**head, "choices": [{"index": 0, "delta": clean, "finish_reason": finish}]})
                 return out
             state["finished"] = True
             cost = estimate_cost(config, state["prompt"], state["completion"])
             state["cost"] = cost if cost is not None else (decision.estimated_cost_usd or 0.0)
-            return [{**head, "choices": [], "usage": {"prompt_tokens": state["prompt"],
-                                                      "completion_tokens": state["completion"],
-                                                      "total_tokens": state["prompt"] + state["completion"]},
-                     "asble": route_info(decision, rid, {"cost_usd": round(state["cost"], 6)})}]
+            tail = redactor.flush()  # a provider that never sent a finish_reason
+            events = [{**head, "choices": [{"index": 0, "delta": {"content": tail}, "finish_reason": None}]}] if tail else []
+            return [*events, {**head, "choices": [], "usage": {"prompt_tokens": state["prompt"],
+                                                               "completion_tokens": state["completion"],
+                                                               "total_tokens": state["prompt"] + state["completion"]},
+                              "asble": route_info(decision, rid, {"cost_usd": round(state["cost"], 6),
+                                                                  "output_findings": len(redactor.findings),
+                                                                  **sent_note})}]
 
         def on_close(error: BaseException | None) -> None:
             status = 200 if state["finished"] else (getattr(error, "status", 502) if error else 499)

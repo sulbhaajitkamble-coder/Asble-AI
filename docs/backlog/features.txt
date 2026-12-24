@@ -282,7 +282,7 @@ Do-not-store flag | A request flag that keeps even counts out of the ledger | Ex
 Export my data | Export all of one user's conversations and settings | Portability | SESSIONS | S | | P2 | One command writes everything to an archive | N
 Wipe command | Remove all state after confirmation | A clean exit | | S | Needs a separate confirmation | P2 | After wiping, the home holds nothing of the owner's | N
 Privacy notice for providers | Each provider's data use shown before routing is turned on | Informed decisions | PROVIDERS | S | | P1 | `asble router external on` shows the provider's policy link | N
-Redaction before external routing | Remove keys and secrets from text sent outside | Fewer leaks to third parties | safety/ | M | Heuristic; cannot catch everything | P2 | A test key in a prompt is removed before it leaves | N
+Redaction before external routing | Remove keys and secrets from text sent outside | Fewer leaks to third parties | safety/ | M | Heuristic; cannot catch everything | P2 | A test key in a prompt is removed before it leaves | I
 
 == MONITOR: Monitoring and metrics
 deps: services/monitor.py, services/api.py

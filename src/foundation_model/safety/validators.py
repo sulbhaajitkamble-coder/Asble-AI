@@ -103,8 +103,11 @@ _SECRET_PATTERNS = [
     # a key block cut off before its END line (e.g. by max_tokens) is redacted to the end of the text
     (r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*?"
      r"(?:-----END (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----|\Z)", "private_key"),
-    (r"\bAKIA[0-9A-Z]{16}\b", "aws_access_key_id"),
+    (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", "aws_access_key_id"),
     (r"\bgh[pousr]_[A-Za-z0-9]{36,}\b", "github_token"),
+    (r"\bgithub_pat_[A-Za-z0-9_]{40,}", "github_token"),
+    (r"\basb_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])", "asble_api_key"),
+    (r"\bhf_[A-Za-z0-9]{30,}\b", "huggingface_token"),
     (r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b", "slack_token"),
     (r"\bsk-[A-Za-z0-9_-]{20,}\b", "api_secret_key"),
     (r"\bAIza[0-9A-Za-z_-]{35}\b", "google_api_key"),
@@ -151,18 +154,42 @@ def find_pii(text: str) -> list[Finding]:
     return findings
 
 
+def _spans(findings: list[Finding]) -> list[tuple[int, int, str]]:
+    """The spans to replace, in order: the longest first where several start together, and a span that
+    starts inside an earlier one merged into it (redacted under the earlier label, to its own end)."""
+    spans = sorted(((f.start, f.end, f.detail) for f in findings if f.start is not None and f.end is not None),
+                   key=lambda span: (span[0], -span[1]))
+    merged: list[list[Any]] = []
+    for start, end, detail in spans:
+        if merged and start < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end, detail])
+    return [(start, end, detail) for start, end, detail in merged]
+
+
 def redact(text: str, findings: list[Finding]) -> str:
     """Replace each finding's span with ``[REDACTED:<detail>]`` (overlaps merged)."""
-    spans = sorted((f.start, f.end, f.detail) for f in findings if f.start is not None and f.end is not None)
     out, cursor = [], 0
-    for start, end, detail in spans:
-        if start < cursor:
-            continue
+    for start, end, detail in _spans(findings):
         out.append(text[cursor:start])
         out.append(f"[REDACTED:{detail.replace(' ', '_')}]")
         cursor = end
     out.append(text[cursor:])
     return "".join(out)
+
+
+def redact_secrets(text: str) -> tuple[str, list[str]]:
+    """``text`` with every credential-shaped string replaced by ``[REDACTED:<kind>]``, and the kind of
+    each string replaced (never the string itself).
+
+    Used on everything the server sends to an external provider.  A heuristic: it removes the shapes of
+    real keys and tokens (and ``password: ...`` style assignments), not every secret a person can write.
+    """
+    findings = find_secrets(text)
+    if not findings:
+        return text, []
+    return redact(text, findings), [detail for _start, _end, detail in _spans(findings)]
 
 
 @dataclass
