@@ -16,7 +16,7 @@ from foundation_model.conversation.chatml import (
 )
 from foundation_model.conversation.deepseek import DeepSeekR1Template
 from foundation_model.conversation.messages import Message, ToolCall
-from foundation_model.core.errors import TokenizerError
+from foundation_model.core.errors import ConfigError, TokenizerError
 from foundation_model.interop.hf_import import TOKENIZER_PROFILES
 from foundation_model.tokenizer.decoder import bytes_to_unicode
 from foundation_model.tokenizer.pretrained import PretrainedBPETokenizer, TokenizerProfile
@@ -286,3 +286,12 @@ def test_catalog_profiles_are_consistent(name: str) -> None:
     assert profile.eos_token not in profile.blocked_tokens and "<think>" not in profile.blocked_tokens
     assert profile.chat_format in ("chatml", "deepseek-r1")
     assert TokenizerProfile.from_dict(profile.to_dict()) == profile
+
+
+def test_formats_and_vocabularies_without_tool_tokens_refuse_tools(deepseek: PretrainedBPETokenizer,
+                                                                    smol: PretrainedBPETokenizer) -> None:
+    tool = {"type": "function", "function": {"name": "calculator", "parameters": {"type": "object"}}}
+    with pytest.raises(ConfigError, match="no way to describe tools"):
+        DeepSeekR1Template(deepseek).render([Message("user", "hi")], tools=[tool])
+    with pytest.raises(ConfigError, match="no <tool_call> tokens"):
+        chat_template_for(smol).render([Message("user", "hi")], tools=[tool])

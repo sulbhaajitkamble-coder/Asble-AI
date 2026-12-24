@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -299,10 +299,13 @@ class InferenceRuntime:
         # special tokens must stay visible to the parser (tool calls / reasoning markers)
         return config.updated(stop_token_ids=stops, skip_special_tokens=False)
 
-    def prepare_chat(self, messages: Sequence[Message], config: GenerationConfig) -> tuple[list[int], FitReport, GenerationConfig]:
+    def prepare_chat(self, messages: Sequence[Message], config: GenerationConfig, *,
+                     tools: Sequence[Mapping[str, Any]] | None = None) -> tuple[list[int], FitReport, GenerationConfig]:
+        """The prompt for ``messages`` fitted to the context window; ``tools`` are described to the model
+        (in its own chat format; a format without tools refuses them)."""
         chat_config = self._chat_config(config)
         limit = self.max_seq_len or 2048
-        manager = ContextManager(self.template, limit)
+        manager = ContextManager(self.template, limit, tools=tools)
         _kept, rendered, report = manager.fit(messages, reserve_for_generation=min(chat_config.max_new_tokens, limit // 2))
         return rendered.input_ids, report, chat_config
 

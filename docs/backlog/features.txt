@@ -113,7 +113,7 @@ Prefix caching across requests | Reuse the cache for a shared system prompt | Fa
 Sliding-window cache trimming | Keep only the window for local attention layers | Less memory for long conversations | | M | | P2 | Memory stays flat past the window length | N
 Paged cache memory | Allocate the cache in pages | Many conversations in little memory | runtime/ | XL | | P3 | Memory grows with used tokens only | N
 More architectures | Import Gemma, Mistral and Phi models | A wider choice | interop/ | L | Each needs reference tests | P2 | Each new architecture matches a reference implementation | N
-Tool-call parsing | Read tool calls in a model's output | A precondition for tool use | TOOLS | M | A parsed call still needs the owner's approval | P2 | Calls in the model's own format are parsed (tested) | N
+Tool-call parsing | Read tool calls in a model's output | A precondition for tool use | TOOLS | M | A parsed call still needs the owner's approval | P2 | Calls in the model's own format are parsed (tested) | I
 
 == PERF: Performance and quantization
 deps: architecture/quantization.py, runtime/

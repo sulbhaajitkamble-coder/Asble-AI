@@ -20,12 +20,13 @@ template does (:func:`~foundation_model.conversation.chatml.untrusted_region`).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from foundation_model.conversation.chatml import THINK_START, strip_reasoning, untrusted_region
 from foundation_model.conversation.messages import Message, validate_conversation
 from foundation_model.conversation.templates import ParsedAssistantOutput, RenderedConversation
-from foundation_model.core.errors import ToolCallParseError
+from foundation_model.core.errors import ConfigError, ToolCallParseError
 from foundation_model.tokenizer.interface import BaseTokenizer
 
 __all__ = ["DeepSeekR1Template"]
@@ -78,7 +79,10 @@ class DeepSeekR1Template:
         answer = self._text(strip_reasoning(message.content, lstrip=False))
         return [self.assistant, *answer, self.eos], [0] + [1] * len(answer) + [1]
 
-    def render(self, messages: Sequence[Message], *, add_generation_prompt: bool = True) -> RenderedConversation:
+    def render(self, messages: Sequence[Message], *, add_generation_prompt: bool = True,
+               tools: Sequence[Mapping[str, Any]] | None = None) -> RenderedConversation:
+        if tools:
+            raise ConfigError("the DeepSeek-R1 chat format has no way to describe tools to the model")
         items = list(validate_conversation(messages))
         if self.default_system is not None and items[0].role != "system":
             items.insert(0, Message("system", self.default_system))

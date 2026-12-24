@@ -106,7 +106,8 @@ The platform (server, clients, router, profiles) has its own section,
 | Feature | Status | Notes |
 |---|---|---|
 | Messages, validation, token-level chat template with assistant mask | IMPLEMENTED | |
-| Tool-call and reasoning-span parsing | IMPLEMENTED | |
+| Tool-call and reasoning-span parsing | IMPLEMENTED | from tokens, and from streamed text (`parse_tool_calls_text`); arguments written as a JSON string are read too |
+| Tools described to Qwen models as their published templates do | IMPLEMENTED | the `# Tools` block in the system turn, one definition per line, the `<tool_call>` markers as added tokens; results that follow one another share a turn; reasoning kept inside a tool loop as Qwen3 does. Context fitting counts the definitions and never drops them; formats without tool tokens refuse tools. 11 tests against the published encodings (both Qwen layouts). Definitions are written as plain text, so a marker planted in one stays text |
 | Context-window fitting (drops oldest turns, keeps the system message) | IMPLEMENTED | |
 | Conversation store (bounded, optional local JSONL) | IMPLEMENTED | plain storage, not learned memory |
 | Tool registry, JSON-schema validation, allowlist, sensitive-call approval, timeouts, call limits | IMPLEMENTED | in-process |
