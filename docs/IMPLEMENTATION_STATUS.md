@@ -132,6 +132,7 @@ The platform (server, clients, router, profiles) has its own section,
 | Quality filters, exact and near-duplicate removal, contamination check, document splits | IMPLEMENTED | tiny synthetic files; the near-duplicate index is in memory |
 | Tokenised uint32 shards and packing | IMPLEMENTED | |
 | Preparation pipeline (`fm data prepare --confirm`) | IMPLEMENTED | refuses unauthorised manifests; never run on real data |
+| Leak check: `fm data overlap` (which evaluation examples training files contain, whole or by shared 13-word runs; exit 1 when one is found) and `fm data prepare --eval-set` (leaves them out) | IMPLEMENTED | 7 tests; run on the Run 2–4 training sets: no evaluation question word for word, part of one task family overlaps ([EVALUATION.md](EVALUATION.md)) |
 | Locked dataset downloader | PARTIALLY IMPLEMENTED | refusal paths tested; a download has never been performed |
 | Synthetic verifiable tasks (`fm data synth`): 15 tasks, independent verifiers, hash splits with commutative keys, overlap report | IMPLEMENTED | generated the Run 1 dataset (900,000 / 3,000 / 4,500 examples, zero split overlap), which the owner authorised for Run 1 |
 | Worked solutions for every synthetic task (`data/worked_solutions.py`) | IMPLEMENTED | each final answer is checked against the task's verifier; 26,800 random questions agreed |

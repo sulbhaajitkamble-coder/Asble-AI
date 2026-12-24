@@ -40,6 +40,8 @@ class PipelineConfig:
     near_threshold: float = 0.8
     contamination_texts: list[str] = field(default_factory=list)
     contamination_ngram: int = 13
+    contamination_min_words: int = 3  # shorter evaluation examples are too short to check
+    contamination_sources: list[dict[str, Any]] = field(default_factory=list)  # files the texts came from
     drop_contaminated: bool = True
     shard_tokens: int = 50_000_000
     max_records: int | None = None
@@ -57,6 +59,7 @@ class PipelineReport:
     exact_duplicates: int = 0
     near_duplicates: int = 0
     contaminated: int = 0
+    contamination_too_short: int = 0  # evaluation examples too short to check
     kept_per_split: Counter = field(default_factory=Counter)
     tokens_per_split: Counter = field(default_factory=Counter)
     shards: list[str] = field(default_factory=list)
@@ -93,7 +96,11 @@ def prepare_dataset(
     quality = QualityFilter(config.quality)
     exact_seen: set[str] = set()
     near = NearDuplicateIndex(threshold=config.near_threshold) if config.near_dedup else None
-    contamination = ContaminationIndex(config.contamination_texts, n=config.contamination_ngram) if config.contamination_texts else None
+    contamination = (ContaminationIndex(config.contamination_texts, n=config.contamination_ngram,
+                                        min_words=config.contamination_min_words)
+                     if config.contamination_texts else None)
+    if contamination is not None:
+        report.contamination_too_short = len(contamination.too_short)
     buffers: dict[str, list[int]] = {name: [] for name in config.split_fractions}
     shard_index: Counter = Counter()
 
@@ -143,9 +150,13 @@ def prepare_dataset(
         flush(split)
     for split in buffers:
         flush(split, force=True)
-    # Provenance: record exactly how these shards were produced, next to the shards.
+    # Provenance: record exactly how these shards were produced, next to the shards.  The
+    # evaluation texts themselves stay out of the training folder: their count and hash identify them.
+    plain = to_plain(config)
+    plain["contamination_texts"] = {"count": len(config.contamination_texts),
+                                    "sha256": stable_hash(config.contamination_texts)}
     (out / "pipeline_report.json").write_text(
-        json.dumps({**report.to_dict(), "pipeline_config": to_plain(config)}, indent=2, ensure_ascii=False) + "\n",
+        json.dumps({**report.to_dict(), "pipeline_config": plain}, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     return report

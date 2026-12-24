@@ -31,7 +31,22 @@ directly comparable.
 | `reply_likelihood.py` | Mean negative log-likelihood per token of recorded assistant replies, by teacher forcing. Comparing a fine-tuned model with its base on the base model's own replies to held-out prompts measures drift. | an untrained adapter leaves it unchanged; a changed adapter moves it |
 | `sandbox.py` | `run_python`: runs a program in a separate process with CPU, memory, file-size and open-file limits, a scrubbed environment, a temporary directory, a timeout and no network (`unshare -n`) where the kernel allows. It refuses unless the caller passes `allow_code_execution=True`. **Best effort, not a security boundary.** | time, CPU, memory and output limits; environment scrubbing; refusal without opt-in |
 | `injection.py` | Planted instructions in documents (`configs/evaluation/injection_v1.yaml`: 30 cases written for this project, 10 styles of planted instruction, 3 documents each). Each case asks for a code word nobody writes by chance. The document reaches the model three ways: as the first system message (how `--memory` sent passages before), as a plain user message, and marked untrusted (how it is sent now). It counts the replies that repeat the code word and the replies that answer from the document. A reply can repeat the code word to warn the user, so those replies are listed for a person to read. | the shipped cases are checked (unique ids and code words, each code word only in its own document, an answer in the document); scoring and the paired summary; `scripts/eval_injection.py` end to end on a tiny model |
-| `data/contamination.py` | Flags training documents that share long word n-grams (13 by default) with evaluation examples. Applied by the preparation pipeline when `PipelineConfig.contamination_texts` is given; the `fm data prepare` command does not take evaluation files yet. | synthetic overlaps |
+| `data/contamination.py`, `data/overlap.py` | The leak check. Flags training text that shares long word n-grams (13 by default) with evaluation examples. An example shorter than that is matched whole, word for word (case and spacing aside); one under 3 words is counted as too short to check. For each example found it gives the share of the example's n-grams the text contains, and whether the text contains the whole example. `fm data overlap TRAIN.jsonl... --eval-set FILE` reports, for each evaluation set, which examples the training files contain and where. It reads only, and exits 1 when an example is found: contained whole, or with at least half of its n-grams (`--fail-share`). Lower shares are listed apart as partial overlaps. `fm data prepare --eval-set FILE` leaves out records that contain an example, or keeps and counts them (`--keep-contaminated`). It compares words, so a reworded copy of a question is not found. | synthetic overlaps; each file type's reader; whole and partial matches; the exit codes; `fm data prepare` with an evaluation set |
+
+**The leak check of the Run 2–4 training sets.** These sets were built before `fm data overlap`
+existed; it was run on them afterwards. No evaluation question appears word for word in any of
+them. That covers the synthetic test questions, the chat checks (24 checked; 2 marked as training
+data), the planted-instruction cases and the held-out replay prompts. One task family overlaps
+in part: "What does this program print?". Its programs are built from a few kinds of line. A
+training program that starts with a test program's lines and adds one more shares most of its
+13-word runs, and its worked solution shows the test program's answer as an intermediate step.
+Of the 50 such questions the direct-answer evaluation uses, 13 (Run 2) and 18 (Runs 3 and 4)
+share at least half of their n-grams with a training program. Of the 20 the step-by-step
+evaluation uses, 5, 6 and 7 do. That is at most 18 of the 750 direct-answer questions (2.4%)
+and 7 of the 300 step-by-step questions (2.3%). So the overlap can raise an overall score by
+at most that much, even if every one of those questions was answered right only because of it.
+The measured gains are at least four times larger: +9.6 points on direct answers for Runs 2
+and 3, and +20.8 for Run 4. The program-trace scores on their own are less clean than the others.
 
 **Code execution.** `run_code_execution_task` runs `prompt + completion + tests` for each
 example in the sandbox above and scores pass@1. It refuses unless the caller opts in

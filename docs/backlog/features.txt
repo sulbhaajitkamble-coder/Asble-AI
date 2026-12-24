@@ -587,7 +587,7 @@ Dataset manifests | Licence, provenance and hashes for every dataset | Know what
 Manifest validation | Check manifests against a schema | Mistakes are caught early | | S | | P0 | An invalid manifest is refused | I
 Quality filters | Length, language and character filters | Cleaner training data | | M | | P1 | Filtered counts are reported | I
 Deduplication | Exact and near-duplicate removal | No repeated examples | | M | | P1 | Duplicates are removed and counted | I
-Contamination check | Compare training data with evaluation sets (in the pipeline library) | Honest evaluation | EVAL | M | | P0 | `fm data prepare` takes evaluation sets and reports the overlap | P
+Contamination check | Compare training data with evaluation sets (in the pipeline library) | Honest evaluation | EVAL | M | | P0 | `fm data prepare` takes evaluation sets and reports the overlap | I
 Packing | Pack examples into training sequences | Efficient training | | S | | P2 | Packed sequences keep example boundaries | I
 Mixtures | Mix datasets by weight | Balanced training data | | S | | P2 | Mixed counts follow the weights | I
 Synthetic verifiable tasks | 15 task kinds with independent verifiers | Training and testing without third-party data | | M | | P1 | Every answer is checked by its verifier | I

@@ -194,11 +194,18 @@ Every step is a deliberate owner action; none of it runs automatically.
    ```bash
    fm data validate data/my-corpus/manifest.yaml --verify-hashes
    ```
-3. **Optionally tokenise into shards.** This filters, deduplicates, splits and tokenises the
-   whole dataset (the contamination check against evaluation sets is available through the
-   Python API, `PipelineConfig.contamination_texts`, not yet through this command):
+3. **Check that no evaluation example is in it.** `fm data overlap` reads the training files and
+   the evaluation sets, and lists every evaluation example a training record contains. It exits
+   1 if it finds one:
    ```bash
-   fm data prepare data/my-corpus/manifest.yaml --tokenizer byte_level --out data/my-corpus/prepared --confirm
+   fm data overlap data/my-corpus/*.jsonl --eval-set data/my-eval/test.jsonl --out reports/overlap.json
+   ```
+   **Optionally tokenise into shards.** This filters, deduplicates, splits and tokenises the
+   whole dataset. With `--eval-set` it also leaves out the records that contain an evaluation
+   example, and counts them in the report:
+   ```bash
+   fm data prepare data/my-corpus/manifest.yaml --tokenizer byte_level --out data/my-corpus/prepared \
+     --eval-set data/my-eval/test.jsonl --confirm
    ```
 4. **Write a dedicated run configuration.** Copy a template from `configs/training/`
    (`pretraining`, `sft`, `preference`, `tokenizer`) to a new file, then set `template: false`,

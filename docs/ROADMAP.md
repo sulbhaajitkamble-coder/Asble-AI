@@ -28,6 +28,9 @@ priority, the test that will mark it done, and its status today.
   audit logs, a systemd unit), profiles LIGHT/PRO/MAX, the rule-based router, the remote client,
   the Hugging Face Hub commands, coding mode, backups, and plugins (experimental). What is tested
   and what is not: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#platform-asble-ai).
+* **The leak check as commands:** `fm data overlap` reports which evaluation examples training
+  files contain, and `fm data prepare --eval-set` leaves them out. On the Run 2–4 training sets no
+  evaluation question appears word for word; see [EVALUATION.md](EVALUATION.md).
 
 ## Next
 
@@ -55,11 +58,9 @@ priority, the test that will mark it done, and its status today.
 10. **A BPE vocabulary (owner approval).** Train `bpe_32k` on licensed data, evaluate its
    compression across the intended languages, then size the `research` profile to it. Only
    needed for training this project's own architecture from scratch.
-11. **Contamination inputs for `fm data prepare`.** Let the command take evaluation files, so
-   the n-gram check runs from the CLI as well as from the API.
-12. **Scalable deduplication.** Replace the in-memory near-duplicate index with an on-disk
+11. **Scalable deduplication. Replace the in-memory near-duplicate index with an on-disk
    MinHash-LSH index for corpora larger than memory.
-13. **Package the configuration profiles** into the wheel, so a regular install works without
+12. **Package the configuration profiles** into the wheel, so a regular install works without
    `FM_CONFIG_DIR`.
 
 ## Inference and serving

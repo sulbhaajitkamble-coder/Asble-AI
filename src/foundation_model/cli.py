@@ -249,9 +249,46 @@ def cmd_data_prepare(args: argparse.Namespace) -> int:
     from foundation_model.data.pipeline import PipelineConfig, prepare_dataset
 
     manifest = DatasetManifest.load(args.manifest)
-    report = prepare_dataset(manifest, _tokenizer(args.tokenizer), args.out,
-                             PipelineConfig(max_records=args.max_records), confirm=args.confirm)
+    config = PipelineConfig(max_records=args.max_records, drop_contaminated=not args.keep_contaminated)
+    if args.eval_set:
+        from foundation_model.data.overlap import load_eval_set
+
+        for path in args.eval_set:
+            eval_set = load_eval_set(path)
+            config.contamination_texts.extend(eval_set.texts)
+            config.contamination_sources.append({"path": eval_set.path, "sha256": eval_set.sha256,
+                                                 "examples": len(eval_set.texts),
+                                                 "skipped_as_training_data": eval_set.skipped})
+    report = prepare_dataset(manifest, _tokenizer(args.tokenizer), args.out, config, confirm=args.confirm)
     _print_json(report.to_dict())
+    return 0
+
+
+def cmd_data_overlap(args: argparse.Namespace) -> int:
+    from foundation_model.core.errors import DatasetError
+    from foundation_model.data.overlap import load_eval_set, overlap_report
+
+    if args.ngram < 1 or args.min_words < 1 or args.examples < 0 or not 0 < args.fail_share <= 1:
+        raise DatasetError("--ngram and --min-words must be at least 1, --examples at least 0, and --fail-share "
+                           "above 0 and at most 1")
+    if args.out and Path(args.out).exists():
+        raise DatasetError(f"{args.out} already exists; choose a new report file")
+    report = overlap_report(args.train, [load_eval_set(p) for p in args.eval_set], n=args.ngram,
+                            min_words=args.min_words, fail_share=args.fail_share, examples=args.examples)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _print_json(report)
+    found = sum(e["found_in_training"] for e in report["evaluation"])
+    whole = sum(e["found_whole"] for e in report["evaluation"])
+    partial = sum(e["partial_overlap"] for e in report["evaluation"])
+    note = (f"; {partial} more share some {args.ngram}-word runs with training text, below --fail-share "
+            f"{args.fail_share} (listed under partial)" if partial else "")
+    if found:
+        print(f"overlap: {found} evaluation example(s) appear in the training data, {whole} of them word for word "
+              f"({report['training_records_with_overlap']} training record(s)){note}", file=sys.stderr)
+        return 1
+    print(f"no evaluation example appears in the training data{note}", file=sys.stderr)
     return 0
 
 
@@ -610,8 +647,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tokenizer", default="byte_level")
     p.add_argument("--out", required=True)
     p.add_argument("--max-records", type=int)
+    p.add_argument("--eval-set", action="append", default=[], metavar="FILE",
+                   help="evaluation set (.jsonl, .yaml, .txt) whose examples no record may contain (repeatable); "
+                        "see fm data overlap")
+    p.add_argument("--keep-contaminated", action="store_true",
+                   help="count records that contain an evaluation example but keep them")
     p.add_argument("--confirm", action="store_true")
     p.set_defaults(func=cmd_data_prepare)
+    p = dsub.add_parser("overlap", help="report which evaluation examples appear in training files (reads only; "
+                                        "exit 1 if any do)")
+    p.add_argument("train", nargs="+", help="training JSONL files (records with text or messages)")
+    p.add_argument("--eval-set", action="append", required=True, metavar="FILE",
+                   help="evaluation set: .jsonl (question, prompt, text or user turns), .yaml (question, prompt, "
+                        "text and document fields, top-level lists), .txt (blank-line separated); repeatable")
+    p.add_argument("--ngram", type=int, default=13, help="words per n-gram for long examples (default 13)")
+    p.add_argument("--min-words", type=int, default=3,
+                   help="shorter examples are too short to check; they are counted (default 3)")
+    p.add_argument("--fail-share", type=float, default=0.5,
+                   help="an example a training text does not contain whole counts as found when the text has this "
+                        "share of its n-grams (default 0.5)")
+    p.add_argument("--examples", type=int, default=3, help="matches to show per evaluation set (default 3)")
+    p.add_argument("--out", help="also write the report to this new JSON file")
+    p.set_defaults(func=cmd_data_overlap)
     p = dsub.add_parser("synth", help="generate the synthetic verifiable task dataset (local; never overwrites)")
     p.add_argument("--out", required=True)
     p.add_argument("--seed", type=int, default=1234)
