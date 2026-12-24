@@ -239,19 +239,25 @@ class RemoteClient:
     def usage(self) -> dict[str, Any]:
         return as_dict(self._request("GET", "/v1/usage", timeout=30))
 
-    def explain(self, model: str | None, text: str, *, allow_external: bool = False) -> dict[str, Any]:
-        return as_dict(self._request("POST", "/api/v1/router/explain", timeout=30, json_body={
-            "model": model, "messages": [{"role": "user", "content": text}], "allow_external": allow_external}))
+    def explain(self, model: str | None, text: str, *, allow_external: bool = False,
+                private: bool = False) -> dict[str, Any]:
+        body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": text}],
+                                "allow_external": allow_external and not private}
+        if private:
+            body["private"] = True
+        return as_dict(self._request("POST", "/api/v1/router/explain", timeout=30, json_body=body))
 
     def chat(self, messages: list[dict[str, Any]], *, model: str | None = None, max_tokens: int | None = None,
-             think: bool | None = None, allow_external: bool = False, temperature: float | None = None) -> dict[str, Any]:
+             think: bool | None = None, allow_external: bool = False, temperature: float | None = None,
+             private: bool = False) -> dict[str, Any]:
         return as_dict(self._request("POST", "/v1/chat/completions",
                                      json_body=self._body(messages, model, max_tokens, think, allow_external,
-                                                          temperature, stream=False)))
+                                                          temperature, stream=False, private=private)))
 
     @staticmethod
     def _body(messages: list[dict[str, Any]], model: str | None, max_tokens: int | None, think: bool | None,
-              allow_external: bool, temperature: float | None, *, stream: bool) -> dict[str, Any]:
+              allow_external: bool, temperature: float | None, *, stream: bool,
+              private: bool = False) -> dict[str, Any]:
         body: dict[str, Any] = {"messages": messages, "stream": stream}
         if stream:
             body["stream_options"] = {"include_usage": True}
@@ -265,7 +271,9 @@ class RemoteClient:
         options: dict[str, Any] = {}
         if think is not None:
             options["think"] = think
-        if allow_external:
+        if private:  # an older server refuses the field (422) rather than ignore it: privacy fails closed
+            options["private"] = True
+        elif allow_external:
             options["allow_external"] = True
         if options:
             body["asble"] = options
@@ -273,12 +281,13 @@ class RemoteClient:
 
     def stream_chat(self, messages: list[dict[str, Any]], *, model: str | None = None, max_tokens: int | None = None,
                     think: bool | None = None, allow_external: bool = False,
-                    temperature: float | None = None) -> Iterator[StreamEvent]:
+                    temperature: float | None = None, private: bool = False) -> Iterator[StreamEvent]:
         """The answer as it is written.  Closing the iterator closes the connection, and the server
         stops writing after its current token."""
         import httpx
 
-        body = self._body(messages, model, max_tokens, think, allow_external, temperature, stream=True)
+        body = self._body(messages, model, max_tokens, think, allow_external, temperature, stream=True,
+                          private=private)
         for attempt in range(RETRIES):
             started = False
             try:

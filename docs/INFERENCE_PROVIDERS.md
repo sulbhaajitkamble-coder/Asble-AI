@@ -17,7 +17,9 @@ Nothing is sent outside your server unless **all** of these hold:
 3. the request consented: `--allow-external` on the client, or `"asble": {"allow_external": true}` in
    the API (unless you turned `confirm_each_request` off);
 4. the price is known and fits the per-request limit and the month's budget. **The budget starts at
-   0**, so even with routing on, nothing billable is sent until you set one.
+   0**, so even with routing on, nothing billable is sent until you set one;
+5. the conversation is not private (`asble remote chat --private`, or `/private` in the chat): a
+   private one is never sent outside, even with routing on and `confirm_each_request` off.
 
 The kill switch (`asble router kill-switch on`) stops all of it at once. The full set of checks:
 [MODEL_ROUTING.md](MODEL_ROUTING.md).

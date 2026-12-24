@@ -544,7 +544,8 @@ def _router_explain(args: argparse.Namespace) -> int:
     home = _home(args)
     manager = ModelManager(home.store)
     decision = Router(home, memory_check=manager.memory_check).decide(
-        args.model, [{"role": "user", "content": " ".join(args.text)}], consent_external=args.allow_external)
+        args.model, [{"role": "user", "content": " ".join(args.text)}],
+        consent_external=args.allow_external and not args.private, private=args.private)
     data = decision.public(here="this computer")
     if args.json:
         _json(data)
@@ -599,6 +600,7 @@ def build_router(parser: argparse.ArgumentParser, group: Group) -> None:
     explain.add_argument("text", nargs="+")
     explain.add_argument("--model", help="a profile (asble-max) or model, as a request would name it")
     explain.add_argument("--allow-external", action="store_true", help="as if the request allowed external providers")
+    explain.add_argument("--private", action="store_true", help="as if the question were from a private conversation")
     setter = _cmd(sub, group, "set", "Change policy settings (monthly_budget_usd=5, order=selected,profile,...).",
                   _router_set)
     setter.add_argument("pairs", nargs="+", metavar="NAME=VALUE")
@@ -979,7 +981,8 @@ def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.N
     done: dict[str, Any] = {}
     in_reasoning = False
     stream = client.stream_chat(messages, model=args.model, think=None if args.think is None else args.think == "on",
-                                allow_external=args.allow_external, max_tokens=args.max_tokens)
+                                allow_external=args.allow_external, max_tokens=args.max_tokens,
+                                private=bool(getattr(args, "private", False)))
     try:
         for event in stream:
             if event.kind == "route":
@@ -1020,6 +1023,7 @@ def _piped_input(*, wait: float | None, limit: int = 256 * 1024) -> str:
 
 
 def _remote_ask(args: argparse.Namespace) -> int:
+    _no_external_if_private(args)
     home = _home(args)
     client = _remote_store(args).client(args.server)
     question = " ".join(args.question)
@@ -1038,7 +1042,7 @@ def _remote_ask(args: argparse.Namespace) -> int:
     messages.append({"role": "user", "content": question + _attachments(args.file)})
     if args.json:
         _json(client.chat(messages, model=args.model, think=None if args.think is None else args.think == "on",
-                          allow_external=args.allow_external, max_tokens=args.max_tokens))
+                          allow_external=args.allow_external, max_tokens=args.max_tokens, private=args.private))
         return 0
     _answer, route, done = _stream_answer(client, messages, args, show_reasoning=not args.hide_thinking)
     if done:
@@ -1047,9 +1051,16 @@ def _remote_ask(args: argparse.Namespace) -> int:
     return 0
 
 
+def _no_external_if_private(args: argparse.Namespace) -> None:
+    if args.private and args.allow_external:
+        raise PlatformError("--private and --allow-external contradict each other: a private conversation is never "
+                            "sent to an external provider")
+
+
 def _remote_chat(args: argparse.Namespace) -> int:
     from foundation_model.services.sessions import ConversationStore
 
+    _no_external_if_private(args)
     home = _home(args)
     client = _remote_store(args).client(args.server)
     status = client.status()
@@ -1059,11 +1070,14 @@ def _remote_chat(args: argparse.Namespace) -> int:
         conversation = store.latest() if args.resume == "last" else store.get(args.resume)
     else:
         conversation = store.new(client.config.name)
+    conversation.private = args.private = bool(conversation.private or args.private)
     print(f"Connected to {client.config.name} ({client.config.url}). Answers are written there: "
           f"{status.get('location')}, profile {status.get('selected_profile')}.")
     print("Type /help for commands; Ctrl-C stops an answer, Ctrl-D leaves. Conversations are saved on this computer.")
     if args.resume:
         _show_resumed(conversation, client.config.name)
+    if conversation.private:
+        print(PRIVATE_NOTE)
     pending = _attachments(args.file)
     while True:
         try:
@@ -1078,11 +1092,23 @@ def _remote_chat(args: argparse.Namespace) -> int:
             break
         if command == "/help":
             print("/new  start over · /model NAME  use a profile or model (asble-light, asble-pro, asble-max, ...) · "
-                  "/think on|off · /file PATH  attach a text file to the next message · /exit")
+                  "/think on|off · /private  never send this conversation outside the server · "
+                  "/file PATH  attach a text file to the next message · /exit")
             continue
         if command == "/new":
             conversation = store.new(client.config.name)
+            conversation.private = args.private = False
             print("(new conversation)")
+            continue
+        if command.startswith("/private"):
+            if command.split(maxsplit=1)[1:] == ["off"]:
+                print("(a private conversation stays private: its earlier turns go with every message; "
+                      "/new starts one that is not)" if conversation.private else "(this conversation is not private)")
+            else:
+                conversation.private = args.private = True
+                if conversation.messages:
+                    store.save(conversation)
+                print(PRIVATE_NOTE)
             continue
         if command.startswith("/model"):
             args.model = command.split(maxsplit=1)[1].strip() if " " in command else None
@@ -1111,7 +1137,11 @@ def _remote_chat(args: argparse.Namespace) -> int:
         try:
             answer, route, done = _stream_answer(client, [*messages, user], args)
         except PlatformError as exc:
-            print(f"error: {exc}", file=sys.stderr)
+            hint = ""
+            if conversation.private and getattr(exc, "status", None) == 422 and "private" in str(exc):
+                hint = (" (this server is older than this program and cannot keep a conversation private: update it "
+                        "with the installer, or /new for a conversation that is not private)")
+            print(f"error: {exc}{hint}", file=sys.stderr)
             continue
         if answer.strip() or done:  # a finished answer is kept even if the model wrote nothing
             conversation.messages += [user, {"role": "assistant", "content": answer}]
@@ -1125,6 +1155,10 @@ def _remote_chat(args: argparse.Namespace) -> int:
         print(f"saved as {conversation.id} (asble conversations show {conversation.id}; "
               f"asble remote chat --resume {conversation.id} continues it)")
     return 0
+
+
+PRIVATE_NOTE = ("(private: this conversation is never sent to an external provider, whatever the server's routing "
+                "allows; a question that only an external model could answer is refused)")
 
 
 def _show_resumed(conversation: Any, server: str) -> None:
@@ -1150,6 +1184,9 @@ def _chat_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--memory", action="store_true", help="add passages from your document memory (asble memory)")
     parser.add_argument("--allow-external", action="store_true",
                         help="allow this question to go to an external provider, if the server allows it")
+    parser.add_argument("--private", action="store_true",
+                        help="never send this conversation or question to an external provider, whatever the "
+                             "server's routing allows")
 
 
 def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:

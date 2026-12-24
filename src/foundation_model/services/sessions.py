@@ -30,9 +30,11 @@ class Conversation:
     updated_at: str
     messages: list[dict[str, Any]] = field(default_factory=list)
     routes: list[dict[str, Any]] = field(default_factory=list)  # one per answer, from the server
+    private: bool = False  # never sent to an external provider; once private, it stays private
 
     def markdown(self) -> str:
-        lines = [f"# {self.title}", "", f"Server: {self.server}. Started {self.created_at}.", ""]
+        lines = [f"# {self.title}", "", f"Server: {self.server}. Started {self.created_at}."
+                 + (" Private: never sent to an external provider." if self.private else ""), ""]
         answers = iter(self.routes)
         for message in self.messages:
             role = message.get("role")
@@ -98,7 +100,7 @@ class ConversationStore:
             if isinstance(data, dict):
                 out.append({"id": data.get("id"), "title": data.get("title"), "server": data.get("server"),
                             "updated_at": data.get("updated_at"),
-                            "messages": len(data.get("messages") or [])})
+                            "messages": len(data.get("messages") or []), "private": bool(data.get("private"))})
         return out
 
     def delete(self, conversation_id: str) -> None:

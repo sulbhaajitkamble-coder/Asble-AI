@@ -15,7 +15,9 @@ A model on this server is eligible when it is installed and fits in free memory.
 model is eligible only when **all** of these hold: the kill switch is off, external routing is on,
 the provider is configured, enabled and allowed, a token is set, the request consented (unless
 the owner turned per-request consent off), the price is known (or unknown prices are allowed),
-and the estimated cost fits the per-request limit and the month's remaining budget.
+and the estimated cost fits the per-request limit and the month's remaining budget.  A private
+request (``private``, from a conversation marked private) never goes to an external model, whatever
+the policy and the consent say: it is answered on this server or not at all.
 
 A model the request named explicitly is never replaced by another one unless the owner set
 ``fallback_from_selected``.  When the profile's own model is not usable and a fallback is used,
@@ -273,7 +275,8 @@ class Router:
 
     # ------------------------------------------------------------------ deciding
     def decide(self, requested: str | None, messages: Sequence[Any], *, consent_external: bool = False,
-               max_tokens: int = 1024, adapter: bool | None = None, context: int | None = None) -> RouteDecision:
+               max_tokens: int = 1024, adapter: bool | None = None, context: int | None = None,
+               private: bool = False) -> RouteDecision:
         try:
             profile, selected = self.resolve_requested(requested)
         except PlatformError as exc:
@@ -329,6 +332,11 @@ class Router:
                 return RouteDecision(ok=True, profile=profile.name, reasons=reasons, location="server",
                                      ref=candidate.ref, model=installed.name, step=candidate.step,
                                      fallback=not first, adapter=use_adapter, task=task, installed=installed)
+            if private:
+                reasons.append(f"{candidate.step}: {candidate.ref} runs at an external provider, and this "
+                               "conversation is private: it is never sent outside this server")
+                first = False
+                continue
             external, why = self._external(candidate.ref, policy, consent=consent_external,
                                            prompt_tokens=prompt_tokens, max_tokens=max_tokens)
             reasons.append(f"{candidate.step}: {why}")

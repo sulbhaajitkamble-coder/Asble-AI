@@ -56,7 +56,10 @@ MODEL qwen3-0.6b (light) | RUNTIME Asble engine · server | SPEED 11.6 tok/s | T
   | CONTEXT | conversation length / limit |
   | SERVER | which server, marked `(remote)` |
 * Remote chat commands: `/new`, `/model NAME` (for example `/model asble-max`), `/think on|off`,
-  `/file PATH` and `/exit`. Conversations are saved on this computer: see `asble conversations list`.
+  `/private`, `/file PATH` and `/exit`. Conversations are saved on this computer: see `asble conversations list`.
+* `asble remote chat --private` (or `/private` during a chat) marks the conversation private: it is
+  never sent to an external provider, whatever the server's routing allows, and it stays private,
+  also when resumed. `asble remote ask --private` does the same for one question.
 * `asble remote chat --resume ID` continues a saved conversation, and `--resume last` the one saved
   most recently. It first shows where the conversation stopped (the last question and answer); the
   earlier turns are sent again with each new message, so a long conversation fills the context.

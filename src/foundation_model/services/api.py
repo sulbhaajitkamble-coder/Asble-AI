@@ -149,6 +149,7 @@ class AsbleOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     allow_external: bool = False  # this request may be sent to an external provider
+    private: bool = False  # never send this request outside this server, whatever the router policy says
     think: bool | None = None  # reasoning on or off, for models that can switch
     adapter: bool | None = None  # apply the model's LoRA adapter (default: yes, if one is installed)
     default_system: bool = True  # add Asble's honest system prompt when the request has none
@@ -192,6 +193,7 @@ class ExplainRequest(BaseModel):
     model: str | None = None
     messages: list[dict[str, Any]] = Field(default_factory=list)
     allow_external: bool = False
+    private: bool = False
     max_tokens: int = Field(default=1024, ge=1, le=100_000)
 
 
@@ -532,9 +534,10 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             raise
 
     def decide(model: str | None, messages: list[Any], options: _Options, allow_external: bool,
-               adapter: bool | None) -> RouteDecision:
-        decision = ctx.router.decide(model, messages, consent_external=allow_external,
-                                     max_tokens=options.max_new_tokens, adapter=adapter, context=options.context)
+               adapter: bool | None, *, private: bool = False) -> RouteDecision:
+        decision = ctx.router.decide(model, messages, consent_external=allow_external and not private,
+                                     max_tokens=options.max_new_tokens, adapter=adapter, context=options.context,
+                                     private=private)
         if not decision.ok:
             raise APIError(decision.status, decision.error or "no model could take this request",
                            "invalid_request_error" if decision.status == 404 else "server_error",
@@ -581,7 +584,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             profile_guess = ctx.router.resolve_requested(req.model)[0] if req.model is None or req.model.startswith(
                 "asble") else None
             options = _options_from(req, key, settings, profile_guess.max_new_tokens if profile_guess else 1024)
-            decision = decide(req.model, messages, options, extra.allow_external, extra.adapter)
+            decision = decide(req.model, messages, options, extra.allow_external, extra.adapter, private=extra.private)
         if decision.location == "external":
             ctx.audit.event("external_request", request_id=rid, key_name=key.name, provider=decision.provider,
                             model=decision.model, estimated_cost_usd=decision.estimated_cost_usd)
@@ -919,7 +922,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         from foundation_model.conversation.messages import Message
 
         messages = [Message(str(m.get("role", "user")), str(m.get("content") or "")) for m in req.messages[:50]]
-        decision = ctx.router.decide(req.model, messages, consent_external=req.allow_external, max_tokens=req.max_tokens)
+        decision = ctx.router.decide(req.model, messages, consent_external=req.allow_external and not req.private,
+                                     max_tokens=req.max_tokens, private=req.private)
         return {"decision": decision.public(here=ctx.here()),
                 "note": "a rule-based decision; nothing was generated or sent"}
 

@@ -216,6 +216,7 @@ The server, the clients and their commands (`asble help` lists every group with 
 | Client-only install (`ASBLE_MODE=client` on Windows, a pip install elsewhere) | PARTIALLY IMPLEMENTED | the pip install resolved from GitHub; **not run on Windows** |
 | Command registry A–T: grouped help, help by letter, suggestions for misspellings, aliases, `--json`, completion for bash, zsh and PowerShell | IMPLEMENTED | tested; completion covers groups and commands, not model names |
 | Dashboard and monitor (`asble dashboard`, `asble monitor`) | IMPLEMENTED | figures read from the operating system and the server; captured live |
+| Private conversations (`--private`, `/private`, `"asble": {"private": true}`): never routed to an external model | IMPLEMENTED | 4 tests: the router, the server (consent and a named external model do not override it; the provider is never called) and the chat (stays private when resumed) |
 | Resume a saved remote conversation (`asble remote chat --resume ID` or `last`) | IMPLEMENTED | tested against a running server: the earlier turns are sent with the new question and saved in the same file |
 | Memory headroom per profile (`asble monitor`, `server/metrics`) | IMPLEMENTED | the server's own load estimate and 90% limit; counts what the loaded model would free; 4 tests and a live reading |
 | Full-screen terminal interface (Textual) | NOT IMPLEMENTED | the screens are line-based (Rich and prompt_toolkit), [TUI_GUIDE.md](TUI_GUIDE.md) |

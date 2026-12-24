@@ -176,7 +176,7 @@ Routing explanation in the API | Return a routing explanation without generating
 Model-based classifier | Classify questions with a small model instead of keywords | Better task detection | | L | Must be labelled a model, measured and optional | P3 | The classifier beats the keyword rules on a labelled set | N
 Routing by speed | Prefer the faster model when quality is equal | Shorter waits | PERF | M | | P3 | Measured waits fall with the same answer quality | N
 Routing by load | Send requests elsewhere when the server is busy | Fewer 429 answers | | M | Must not send text outside without consent | P3 | Under load, requests go to an allowed alternative | N
-Private conversations | Mark a conversation as never external | Sensitive work stays on the server | REMOTE | S | | P1 | A private conversation is never routed outside, even with routing on | N
+Private conversations | Mark a conversation as never external | Sensitive work stays on the server | REMOTE | S | | P1 | A private conversation is never routed outside, even with routing on | I
 
 == PROVIDERS: External providers and budgets
 deps: services/providers.py, services/usage.py
