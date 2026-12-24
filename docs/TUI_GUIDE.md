@@ -57,6 +57,11 @@ MODEL qwen3-0.6b (light) | RUNTIME Asble engine · server | SPEED 11.6 tok/s | T
   | SERVER | which server, marked `(remote)` |
 * Remote chat commands: `/new`, `/model NAME` (for example `/model asble-max`), `/think on|off`,
   `/private`, `/file PATH` and `/exit`. Conversations are saved on this computer: see `asble conversations list`.
+* When a different model answers than the previous answer of the conversation, the chat says so under
+  the route line, with the server's reason: for example
+  `model changed: qwen2.5-coder-1.5b answers this time, not qwen2.5-1.5b (task rule: code ...)`, a
+  fallback, the first choice available again, or another profile on the server. A model you chose
+  with `/model` is not announced. A resumed conversation is compared with its last saved answer.
 * `asble remote chat --private` (or `/private` during a chat) marks the conversation private: it is
   never sent to an external provider, whatever the server's routing allows, and it stays private,
   also when resumed. `asble remote ask --private` does the same for one question.

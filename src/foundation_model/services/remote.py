@@ -349,6 +349,31 @@ def fallback_note(info: dict[str, Any]) -> str | None:
     return "fallback, because " + "; ".join(skipped) if skipped else "fallback: the first choice could not be used"
 
 
+def model_change_note(info: dict[str, Any], previous: dict[str, Any] | None) -> str | None:
+    """A notice when another model answers than the conversation's previous answer, so that the model
+    never changes silently; ``None`` when it is the same.  ``previous`` is that answer's route, as the
+    conversation saved it; the reason comes from the server's own routing reasons."""
+    route = as_dict(info.get("route"))
+    before, now = as_dict(previous).get("model"), route.get("model")
+    if not before or not now or before == now:
+        return None
+    previous = as_dict(previous)
+    reasons = [str(r) for r in as_list(route.get("reasons"))]
+    if route.get("step") == "task":
+        why = next((r for r in reasons if r.startswith("task rule:")), "a task rule chose it")
+    elif previous.get("step") == "task":
+        why = "this question matched no task rule, so the profile's own model answers"
+    elif route.get("fallback"):
+        why = "the first choice could not be used"
+    elif previous.get("fallback"):
+        why = "the first choice can be used again"
+    elif route.get("profile") != previous.get("profile"):
+        why = f"the server now uses the {route.get('profile')} profile"
+    else:
+        why = "the server's routing chose it"
+    return f"model changed: {now} answers this time, not {before} ({why})"
+
+
 def route_label(info: dict[str, Any], server: str) -> str:
     """``REMOTE · vps · qwen2.5-1.5b (pro)`` or ``REMOTE · external: office/big-model (billable)``."""
     route = as_dict(info.get("route"))

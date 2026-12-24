@@ -972,8 +972,9 @@ def _footer(route_info: dict[str, Any], done: dict[str, Any], server: str, conte
 
 
 def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.Namespace, *,
-                   show_reasoning: bool = True) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    from foundation_model.services.remote import fallback_note, route_label
+                   show_reasoning: bool = True,
+                   previous_route: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    from foundation_model.services.remote import fallback_note, model_change_note, route_label
 
     tty = sys.stdout.isatty()
     answer: list[str] = []
@@ -987,9 +988,10 @@ def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.N
         for event in stream:
             if event.kind == "route":
                 route = event.data
-                note = fallback_note(route)  # the model was changed: say so, and why
+                notes = [n for n in (model_change_note(route, previous_route),  # not the previous answer's model
+                                     fallback_note(route)) if n]  # not the first choice: say so, and why
                 print(("\033[2m" if tty else "") + route_label(route, client.config.name)
-                      + (f"\n  {note}" if note else "") + ("\033[0m" if tty else ""), file=sys.stderr, flush=True)
+                      + "".join(f"\n  {n}" for n in notes) + ("\033[0m" if tty else ""), file=sys.stderr, flush=True)
             elif event.kind == "reasoning" and show_reasoning:
                 if not in_reasoning:
                     print(("\033[2m" if tty else "") + "(reasoning) ", end="", file=sys.stderr)
@@ -1079,6 +1081,7 @@ def _remote_chat(args: argparse.Namespace) -> int:
     if conversation.private:
         print(PRIVATE_NOTE)
     pending = _attachments(args.file)
+    requested = args.model  # what the previous answer asked for (--model, or /model)
     while True:
         try:
             text = input("\nyou> ")
@@ -1134,8 +1137,11 @@ def _remote_chat(args: argparse.Namespace) -> int:
                 messages.insert(0, memory)
         user = {"role": "user", "content": command + pending}
         pending = ""
+        # The previous answer's route, unless /model changed the request since (then the change is the user's).
+        previous_route = conversation.routes[-1] if conversation.routes and args.model == requested else None
+        requested = args.model
         try:
-            answer, route, done = _stream_answer(client, [*messages, user], args)
+            answer, route, done = _stream_answer(client, [*messages, user], args, previous_route=previous_route)
         except PlatformError as exc:
             hint = ""
             if conversation.private and getattr(exc, "status", None) == 422 and "private" in str(exc):
