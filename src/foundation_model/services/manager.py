@@ -21,9 +21,22 @@ from foundation_model.app.store import InstalledModel, Store
 from foundation_model.app.system import RUNTIME_OVERHEAD_BYTES, Machine, machine, memory_needed
 from foundation_model.services.paths import PlatformError
 
-__all__ = ["Busy", "ModelManager", "NotEnoughMemory", "NullScreen"]
+__all__ = ["LOAD_LIMIT", "Busy", "ModelManager", "NotEnoughMemory", "NullScreen", "model_memory_needed"]
 
 GIB = 1024**3
+LOAD_LIMIT = 0.9  # a model is loaded only if it needs at most this share of the memory that is free
+
+
+def model_memory_needed(installed: InstalledModel, context: int) -> int:
+    """Estimated bytes to chat with ``installed`` with ``context`` tokens of history.
+
+    From the catalog's figures for its precision when the catalog has them, else from the size of
+    its weights; the same estimate decides whether the server loads it.
+    """
+    entry = installed.catalog
+    if entry is not None and installed.precision in entry.weights_bytes:
+        return memory_needed(entry, installed.precision, context)
+    return int(installed.weights_bytes * 1.15) + RUNTIME_OVERHEAD_BYTES
 
 
 class Busy(PlatformError):
@@ -54,7 +67,7 @@ class _Loaded:
 
 
 class ModelManager:
-    def __init__(self, store: Store, *, threads: int = 0, wait_seconds: float = 300.0, headroom: float = 0.9,
+    def __init__(self, store: Store, *, threads: int = 0, wait_seconds: float = 300.0, headroom: float = LOAD_LIMIT,
                  host: Callable[[], Machine] = machine, loader: Callable[..., Any] | None = None,
                  on_event: Callable[..., None] | None = None) -> None:
         self.store = store
@@ -92,11 +105,7 @@ class ModelManager:
     # ------------------------------------------------------------------ memory
     def memory_check(self, installed: InstalledModel, context: int) -> tuple[int, int]:
         """``(needed, available)`` bytes; available counts the memory the current model would free."""
-        entry = installed.catalog
-        if entry is not None and installed.precision in entry.weights_bytes:
-            needed = memory_needed(entry, installed.precision, context)
-        else:
-            needed = int(installed.weights_bytes * 1.15) + RUNTIME_OVERHEAD_BYTES
+        needed = model_memory_needed(installed, context)
         host = self.host()
         available = host.memory_available
         current = self._current

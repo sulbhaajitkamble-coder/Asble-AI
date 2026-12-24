@@ -1161,7 +1161,7 @@ def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
 
 # ======================================================================================== R MONITORING
 def _monitor(args: argparse.Namespace) -> int:
-    from foundation_model.services.monitor import CpuSampler, snapshot
+    from foundation_model.services.monitor import CpuSampler, headroom_report, snapshot
 
     remote = None
     if not args.local:
@@ -1170,8 +1170,12 @@ def _monitor(args: argparse.Namespace) -> int:
             remote = store.client(args.server)
     sampler = CpuSampler(interval=0.5)
 
+    home = _home(args) if remote is None else None
+
     def read() -> dict[str, Any]:
         data = remote.metrics() if remote is not None else snapshot(sampler)
+        if home is not None:
+            data["headroom"] = headroom_report(home)
         data["source"] = f"remote server {remote.config.name}" if remote is not None else "this computer"
         return data
 
@@ -1207,6 +1211,17 @@ def _monitor_text(data: dict[str, Any]) -> str:
                                                                     f"{model.get('context')}" if model.get("model") else ""),
                   f"speed    reading {server.get('reading_tokens_per_second') or '-'} tok/s · writing "
                   f"{server.get('writing_tokens_per_second') or '-'} tok/s (averages of the answers so far)"]
+    headroom = as_dict(data.get("headroom"))
+    if headroom.get("profiles"):
+        lines.append(f"profiles {headroom.get('note')}")
+        for row in headroom["profiles"]:
+            row = as_dict(row)
+            model = f"{row.get('model')} {row.get('precision') or ''}".strip()
+            needs = f"needs {_size(row['needed_bytes'])}" if row.get("needed_bytes") else ""
+            verdict = str(row.get("verdict"))
+            if verdict == "not installed" and row.get("next_step"):
+                verdict += f" ({row['next_step']})"
+            lines.append(f"  {row.get('profile', ''):<8} {model:<20} {needs:<15} {verdict}")
     return "\n".join(lines)
 
 

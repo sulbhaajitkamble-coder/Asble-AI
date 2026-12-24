@@ -49,7 +49,7 @@ from foundation_model.core.metadata import __version__
 from foundation_model.services.audit import AuditLog
 from foundation_model.services.keys import KeyRecord, KeyStore
 from foundation_model.services.manager import Busy, ModelManager, NotEnoughMemory
-from foundation_model.services.monitor import CpuSampler, snapshot, storage_report
+from foundation_model.services.monitor import CpuSampler, headroom_report, snapshot, storage_report
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
 from foundation_model.services.providers import OpenAICompatibleClient, ProviderError, estimate_cost
 from foundation_model.services.ratelimit import RateLimiter
@@ -908,6 +908,9 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                           "external_requests": int(counters["external_requests"]),
                           "writing_tokens_per_second": round(counters["completion_tokens"] / writing, 2) if writing else None,
                           "reading_tokens_per_second": round(counters["prompt_tokens"] / reading, 2) if reading else None}
+        loaded = snap["server"]["model"].get("model")
+        snap["headroom"] = await run_in_threadpool(lambda: headroom_report(
+            ctx.home, memory_check=ctx.manager.memory_check, loaded=loaded, limit=ctx.manager.headroom))
         return snap
 
     @app.post("/api/v1/router/explain")

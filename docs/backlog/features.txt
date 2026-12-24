@@ -300,7 +300,7 @@ Latency per profile | Time to first token and total time per profile | Choose pr
 Load time metric | Record how long each model load took | Spot slow disks | services/manager.py | S | | P2 | Status shows the last load time | N
 Queue length | How many requests are waiting | See when the server is overloaded | | S | | P2 | Monitor shows waiting requests | N
 systemd watchdog | The service reports liveness to systemd | systemd restarts a hung server | DEPLOY | M | | P2 | A hung server is restarted | N
-Memory headroom | Show free memory against the loaded model's needs | Know whether MAX can load | services/manager.py | S | | P1 | Monitor shows headroom | N
+Memory headroom | Show free memory against the loaded model's needs | Know whether MAX can load | services/manager.py | S | | P1 | Monitor shows headroom | I
 Error breakdown | Count errors by type | Find the most common failure | | S | | P2 | Monitor shows 401, 429 and 503 counts | N
 Usage chart | Tokens per day per key | See usage patterns | services/usage.py | S | | P3 | A chart of the last 30 days | N
 Client-side health | `asble remote test` checks the connection and key | Fast diagnosis from the client | REMOTE | S | | P0 | Reports unreachable, bad key or OK | I

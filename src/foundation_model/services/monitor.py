@@ -3,6 +3,9 @@
 Linux reads ``/proc``; elsewhere the figures the standard library offers are used and the rest is
 ``None`` (shown as "unknown", never invented).  CPU use is measured between two readings of
 ``/proc/stat``: the first call of a :class:`CpuSampler` waits ``interval`` seconds.
+
+:func:`headroom_report` sets each profile's model against the memory that is free now, by the
+estimate and the limit the server loads models by (:mod:`foundation_model.services.manager`).
 """
 
 from __future__ import annotations
@@ -11,12 +14,19 @@ import os
 import shutil
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from foundation_model.app.system import machine
+from foundation_model.app.system import Machine, machine
 
-__all__ = ["CpuSampler", "directory_bytes", "process_memory", "snapshot", "storage_report"]
+if TYPE_CHECKING:
+    from foundation_model.app.store import InstalledModel
+    from foundation_model.services.paths import Home
+
+__all__ = ["CpuSampler", "directory_bytes", "headroom_report", "process_memory", "snapshot", "storage_report"]
+
+ROOMY = 0.6  # a model that needs at most this share of the free memory "fits"; up to the load limit it is "tight"
 
 
 def _cpu_times() -> tuple[int, int] | None:
@@ -119,3 +129,64 @@ def snapshot(sampler: CpuSampler | None = None) -> dict[str, Any]:
             "memory": {"total_bytes": host.memory_total or None, "available_bytes": host.memory_available or None},
             "process": process_memory(), "system": {"name": host.system, "uptime_seconds": uptime},
             "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
+def headroom_report(home: Home, *, host: Machine | None = None,
+                    memory_check: Callable[[InstalledModel, int], tuple[int, int]] | None = None,
+                    loaded: str | None = None, limit: float | None = None) -> dict[str, Any]:
+    """Each profile's model against the memory that is free now.
+
+    ``needed_bytes`` is the estimate the server loads models by, for the profile's context.  With
+    the server's ``memory_check``, the free memory counts what the loaded model (``loaded``)
+    would give back when it is replaced; without it (no server here) it is the memory free now.
+    The verdict is ``loaded``, ``fits`` (at most 60% of the free memory), ``tight`` (it loads, up to
+    the load limit, with little to spare), ``too big now`` (the server would refuse to load it),
+    ``not installed``, ``external`` (it runs at a provider) or ``unknown`` (the free memory or the
+    model's size cannot be read here).  Estimates, not measurements.
+    """
+    from foundation_model.services.manager import LOAD_LIMIT, model_memory_needed
+    from foundation_model.services.profiles import ProfileStore, parse_ref, profile_report
+
+    limit = LOAD_LIMIT if limit is None else limit
+    host = host or machine()
+    store = home.store
+    rows: list[dict[str, Any]] = []
+    for profile in ProfileStore(home).all().values():
+        kind, value = parse_ref(profile.model)
+        row: dict[str, Any] = {"profile": profile.name, "model": value, "context": profile.context}
+        if kind in ("hf", "endpoint"):
+            row.update(installed=False, verdict="external")
+            rows.append(row)
+            continue
+        report = profile_report(profile, store, host, location="local")
+        installed = store.get(value) if kind == "catalog" else None
+        if installed is None and kind == "path":
+            from foundation_model.app.store import describe_checkpoint
+
+            installed = describe_checkpoint(Path(value))
+        if installed is None:
+            row.update(installed=False, precision=report.get("precision"),
+                       needed_bytes=report.get("memory_needed_bytes"), verdict="not installed",
+                       next_step=report.get("next_step"))
+            rows.append(row)
+            continue
+        if memory_check is not None:
+            needed, free = memory_check(installed, profile.context)
+        else:
+            needed, free = model_memory_needed(installed, profile.context), host.memory_available
+        row.update(installed=True, model=installed.name, precision=installed.precision, needed_bytes=needed,
+                   free_bytes=free or None)
+        if loaded is not None and installed.name == loaded:
+            row["verdict"] = "loaded"
+        elif free <= 0 or needed <= 0:
+            row["verdict"] = "unknown"
+        elif needed <= free * ROOMY:
+            row["verdict"] = "fits"
+        elif needed <= free * limit:
+            row["verdict"] = "tight"
+        else:
+            row["verdict"] = "too big now"
+        rows.append(row)
+    return {"free_bytes": host.memory_available or None, "load_limit": limit, "profiles": rows,
+            "note": f"estimates for each profile's context; a model loads only if it needs at most "
+                    f"{round(limit * 100)}% of the free memory"}

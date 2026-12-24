@@ -92,6 +92,25 @@ model    qwen3-0.6b · int8 · context 8192
 speed    reading 122.34 tok/s · writing 19.9 tok/s (averages of the answers so far)
 ```
 
+Since this reading the monitor also sets each profile's model against the free memory, so you
+can see before you ask whether MAX can load. This reading is from this project's container, where
+no model is installed under `ASBLE_HOME`:
+
+```
+profiles estimates for each profile's context; a model loads only if it needs at most 90% of the free memory
+  light    qwen3-0.6b bf16      needs 2.9 GB    not installed (asble pull qwen3-0.6b)
+  pro      qwen2.5-1.5b bf16    needs 4.1 GB    not installed (asble pull qwen2.5-1.5b)
+  max      qwen3-4b bf16        needs 10.0 GB   not installed (asble pull qwen3-4b)
+```
+
+The figure is the estimate the server loads by: the weights at the model's precision, the cache
+for the profile's context and the runtime. For an installed model the verdict is `fits` (at most
+60% of the free memory), `tight` (it loads, with little to spare), `too big now` (the server would
+refuse to load it now) or `loaded`; on a server, the free memory counts what the loaded model
+would give back when it is replaced. For a model that is not installed, the precision is the one
+`asble pull` would choose here (on an 8 GB server, int8 for the 4B model). These are estimates,
+not measurements.
+
 It refreshes every few seconds until Ctrl-C:
 
 * `--once` prints one reading;
