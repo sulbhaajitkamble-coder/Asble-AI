@@ -237,7 +237,7 @@ The server, the clients and their commands (`asble help` lists every group with 
 | Backups and restore (`asble backup ...`) | IMPLEMENTED | checksummed archives without weights or (unless asked) credentials; restore asks for `--yes` and keeps what it replaces; tested on a copy of a real home |
 | Plugins (`asble plugins ...`) | EXPERIMENTAL | loaded only after the owner trusts their exact files (SHA-256); no sandbox; the server never loads plugins |
 | Datasets group (J) | NOT IMPLEMENTED | dataset tools are in `fm data` |
-| Training commands (`asble train status/monitor/logs/compare/report`) | PARTIALLY IMPLEMENTED | read-only views of real runs; `train start` refuses (training stays locked) |
+| Training commands (`asble train status/monitor/logs/compare/report`) | PARTIALLY IMPLEMENTED | read-only views of real runs; `train start` refuses (training stays locked). `train compare` also shows each run's measured results (task accuracy, plain-worded arithmetic, drift) beside the same measurement of its base model or step-0 checkpoint, from the evaluation reports that name the run's checkpoint; a report counts as the same measurement only with the same test or records file, settings, thinking setting and precision (5 tests) |
 | Security and VPS audits (`asble security audit`, `asble vps audit`) | IMPLEMENTED | read-only |
 | HTTPS | PARTIALLY IMPLEMENTED | through a reverse proxy you run; the server checks `Host` and can trust `X-Forwarded-For` from it; no proxy route is shipped |
 | Web application | NOT IMPLEMENTED | the API is ready for one (CORS origins setting); none exists |

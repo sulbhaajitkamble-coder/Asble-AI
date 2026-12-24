@@ -17,7 +17,7 @@ The `asble` command only reads training state; it never starts, resumes or chang
 | `asble train status` | the lock, the runs on disk, their approvals and results |
 | `asble train monitor RUN` | a run's metrics as they are written |
 | `asble train logs RUN` | a run's last metrics |
-| `asble train compare` | runs side by side, from their own summaries (no figure is computed or invented) |
+| `asble train compare` | runs side by side, from their own summaries, and each run's measured results beside the same measurement of the model it started from, read from the evaluation reports that name its checkpoint (no figure is estimated or filled in) |
 | `asble train report RUN` | one run's summary, and its report document |
 | `asble train start` | refuses: `TRAINING LOCKED: Explicit owner approval is required. No training has been started.` |
 | `asble checkpoints list`, `asble checkpoints verify` | checkpoints and their hashes |

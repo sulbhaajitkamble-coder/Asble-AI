@@ -567,7 +567,7 @@ Locked message | TRAINING LOCKED message and exit code 3 | Clear refusals | | S 
 Training status | `asble train status` | See the lock and the runs | | S | | P1 | Shows every run with its approval and result | I
 Run monitor | `asble train monitor RUN` | Follow a run's metrics | | S | Read-only | P1 | Shows new metrics as they are written | I
 Run logs | `asble train logs RUN` | See the latest metrics | | S | | P2 | Prints the last lines | I
-Run comparison | `asble train compare` from each run's own summary | Compare runs without invented figures | | S | | P1 | Figures come only from the runs' files | P
+Run comparison | `asble train compare` from each run's own summary and the evaluation reports that name it | Compare runs without invented figures | | S | | P1 | Figures come only from the runs' files | I
 Run report | `asble train report RUN` | Read one run's summary | | S | | P2 | Shows the summary and its report document | I
 Protected checkpoints | The original and best checkpoints cannot be overwritten | No lost work | | S | | P0 | Overwriting original is refused | I
 Graceful stop | `fm train stop` or one Ctrl-C | Stop a run cleanly | | S | | P1 | A stopped run can resume | I

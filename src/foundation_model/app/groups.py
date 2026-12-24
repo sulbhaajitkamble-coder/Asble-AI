@@ -1633,10 +1633,41 @@ def _train_monitor(args: argparse.Namespace) -> int:
         return 0
 
 
+def _report_document(run_id: str) -> Path | None:
+    """The run's report in docs/ (RUN_004_REPORT.md for run-004-...), if there is one."""
+    docs = Path(__file__).resolve().parents[3] / "docs"
+    number = "".join(c for c in run_id.split("-")[1] if c.isdigit()) if "-" in run_id else ""
+    doc = docs / f"RUN_{number.zfill(3)}_REPORT.md" if number else None
+    return doc if doc is not None and doc.is_file() else None
+
+
+def _result_figure(figure: dict[str, Any] | None, kind: str) -> str:
+    if not figure:
+        return "not measured"
+    if kind == "nll":
+        return f"{figure['nll_per_token']:.4f}"
+    return f"{figure['correct']}/{figure['n']} {100 * figure['accuracy']:.1f}%"
+
+
+def _result_change(row: dict[str, Any]) -> str:
+    if "change_points" in row:
+        return f"{row['change_points']:+.1f} points"
+    if "change_relative" in row:
+        return f"{100 * row['change_relative']:+.1f}%"
+    return ""
+
+
 def _train_compare(args: argparse.Namespace) -> int:
+    from foundation_model.services.run_results import load_measurements, report_dirs, run_results
     from foundation_model.services.training_status import run_report, training_status
 
     reports = [run_report(_find_run(r)) for r in args.runs] if args.runs else training_status()["runs"]
+    measurements = load_measurements(report_dirs([Path(r["path"]) for r in reports]))
+    for report in reports:
+        report["results"] = run_results(report, measurements)
+        doc = _report_document(report["run_id"])
+        if doc is not None:
+            report["report_document"] = str(doc)
     if args.json:
         _json(reports)
         return 0
@@ -1646,6 +1677,24 @@ def _train_compare(args: argparse.Namespace) -> int:
     print(_table(rows, ["run", "stage", "steps", "tokens", "best eval loss", "last loss", "tokens/s", "best checkpoint"]))
     print("\nLosses are only comparable between runs on the same data and tokenizer (these figures are read from "
           "each run's own summary).")
+    measured: list[list[Any]] = []
+    for r in reports:
+        results = r["results"]
+        if not results["measurements"]:
+            measured.append([r["run_id"], "", results.get("note", ""), "", "", ""])
+        for i, row in enumerate(results["measurements"]):
+            measured.append([r["run_id"] if i == 0 else "", results["checkpoint"] if i == 0 else "", row["measurement"],
+                             _result_figure(row["result"], row["kind"]), _result_figure(row["before"], row["kind"]),
+                             _result_change(row)])
+    print("\n" + _table(measured, ["run", "checkpoint", "measurement", "result", "before", "change"]))
+    print("\nRead from the evaluation reports that name each run's checkpoint (artifacts/reports). \"before\" is the "
+          "same measurement (same test file, settings and system prompt) of the model the run started from: its base "
+          "model, or the step-0 checkpoint of a model trained from scratch. Drift is the base model's own held-out "
+          "replies in nats per token: a rise means the run moved away from them. Claims a model makes about itself "
+          "are counted by hand, in the run's report document:")
+    for r in reports:
+        if r.get("report_document"):
+            print(f"  {r['run_id']}: {r['report_document']}")
     return 0
 
 
@@ -1653,10 +1702,8 @@ def _train_report(args: argparse.Namespace) -> int:
     from foundation_model.services.training_status import run_report
 
     report = run_report(_find_run(args.run))
-    docs = Path(__file__).resolve().parents[3] / "docs"
-    number = "".join(c for c in args.run.split("-")[1] if c.isdigit()) if "-" in args.run else ""
-    doc = docs / f"RUN_{number.zfill(3)}_REPORT.md" if number else None
-    if doc is not None and doc.is_file():
+    doc = _report_document(args.run)
+    if doc is not None:
         report["report_document"] = str(doc)
     _json(report)
     return 0
@@ -1682,7 +1729,7 @@ def build_train(parser: argparse.ArgumentParser, group: Group) -> None:
     logs = _cmd(sub, group, "logs", "A run's last metrics.", _train_logs, json_output=True)
     logs.add_argument("run")
     logs.add_argument("-n", "--lines", type=int, default=20)
-    compare = _cmd(sub, group, "compare", "Runs side by side, from their own summaries.", _train_compare,
+    compare = _cmd(sub, group, "compare", "Runs side by side: their summaries and measured results.", _train_compare,
                    json_output=True)
     compare.add_argument("runs", nargs="*")
     report = _cmd(sub, group, "report", "One run's summary (and its report document).", _train_report)
