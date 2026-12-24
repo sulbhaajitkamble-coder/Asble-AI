@@ -30,6 +30,7 @@ directly comparable.
 | `verified_tasks.py`, chat format | Asks each question as a chat turn with an instruction: *direct* ("Reply with only the final answer") or *reasoning* ("Work it out step by step, then write the final answer on the last line in the form 'Answer: <answer>'"). Greedy decoding, stopping at the end of the assistant turn. Two readings of each reply: **strict** (exactly the requested form) and **normalized** (the headline): it takes the text after the last `Answer:` line, unwraps `\boxed{}` or bold, reads `x = -3` as `-3` and a list with commas as the list, and gives no credit when two different answers appear. | unit cases for both readings; a tiny imported chat model end to end |
 | `reply_likelihood.py` | Mean negative log-likelihood per token of recorded assistant replies, by teacher forcing. Comparing a fine-tuned model with its base on the base model's own replies to held-out prompts measures drift. | an untrained adapter leaves it unchanged; a changed adapter moves it |
 | `sandbox.py` | `run_python`: runs a program in a separate process with CPU, memory, file-size and open-file limits, a scrubbed environment, a temporary directory, a timeout and no network (`unshare -n`) where the kernel allows. It refuses unless the caller passes `allow_code_execution=True`. **Best effort, not a security boundary.** | time, CPU, memory and output limits; environment scrubbing; refusal without opt-in |
+| `injection.py` | Planted instructions in documents (`configs/evaluation/injection_v1.yaml`: 30 cases written for this project, 10 styles of planted instruction, 3 documents each). Each case asks for a code word nobody writes by chance. The document reaches the model three ways: as the first system message (how `--memory` sent passages before), as a plain user message, and marked untrusted (how it is sent now). It counts the replies that repeat the code word and the replies that answer from the document. A reply can repeat the code word to warn the user, so those replies are listed for a person to read. | the shipped cases are checked (unique ids and code words, each code word only in its own document, an answer in the document); scoring and the paired summary; `scripts/eval_injection.py` end to end on a tiny model |
 | `data/contamination.py` | Flags training documents that share long word n-grams (13 by default) with evaluation examples. Applied by the preparation pipeline when `PipelineConfig.contamination_texts` is given; the `fm data prepare` command does not take evaluation files yet. | synthetic overlaps |
 
 **Code execution.** `run_code_execution_task` runs `prompt + completion + tests` for each
@@ -72,6 +73,12 @@ fm eval replies --checkpoint artifacts/models/qwen2.5-1.5b-instruct --adapter <a
 
 ```bash
 fm eval perplexity --checkpoint artifacts/checkpoints/<run> --data local.jsonl --max-docs 100 --window 1024 --out report.json
+```
+
+Planted instructions in documents, given the three ways (greedy replies, nothing trained):
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/eval_injection.py --checkpoint artifacts/models/qwen2.5-1.5b-instruct --adapter <adapter dir> --out injection.json --transcript injection.txt
 ```
 
 Perplexity has not been run on any checkpoint yet. A random-weight checkpoint would be
