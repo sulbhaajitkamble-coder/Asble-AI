@@ -67,6 +67,7 @@ Inside the chat, type `/help` for the commands:
 | `/file PATH` | attach a file's text to your next message |
 | `/save [PATH]`, `/copy [N]` | save the conversation as Markdown, copy the last answer (or its code block N) |
 | `/code [N] PATH`, `/diff [N] PATH`, `/ls [FOLDER]` | save a code block of the last answer (asks first), show what it would change (writes nothing), list the workspace's files |
+| `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created (shows the change, asks first) |
 | `/stats`, `/info`, `/exit` | speed and token counts, the model's facts, leave |
 
 The bottom toolbar shows the model, precision, context used, tokens per second, reasoning on or off, and
@@ -83,6 +84,10 @@ asble code ~/projects/myapp
 * Paths outside the folder, links leading out of it, and `.git` are refused.
 * Saving a code block (`/code 1 src/app.py`) shows the diff and **asks before replacing** a file. A new
   file is written without asking only in a folder you trusted with `asble workspace trust FOLDER`.
+* `/undo-write` undoes the last write: it shows what it would change, asks, then puts the earlier
+  content back byte for byte, or removes a file the write created. It warns when the file changed after
+  the write (undoing also loses those changes). Only the last write is kept, for as long as the chat
+  runs.
 * **Nothing is ever run**: no shell commands, no tests, no generated code. Read the code before you
   run it.
 * `asble code` uses Qwen2.5-Coder-1.5B when it is installed and you named no model.

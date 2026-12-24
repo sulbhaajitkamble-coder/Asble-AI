@@ -62,6 +62,17 @@ class ChatOptions:
 
 
 @dataclass
+class LastWrite:
+    """What the chat's last file write replaced, for ``/undo-write``."""
+
+    path: Path
+    label: str
+    before: bytes | None  # None: the write created the file
+    after: bytes
+    at: str
+
+
+@dataclass
 class LoadedModel:
     name: str
     label: str  # what the screen calls it: its first alias, else its name
@@ -234,6 +245,7 @@ class ChatApp:
         self._prompt_session: Any = None
         self._carried: list[Turn] = []  # the conversation, kept while no model is loaded
         self.workspace = Workspace.open(options.workspace, home=store.home) if options.workspace else None
+        self.last_write: LastWrite | None = None  # for /undo-write
 
     # ------------------------------------------------------------------ models
     def open(self, model: InstalledModel) -> None:
@@ -555,7 +567,7 @@ class ChatApp:
         if target.exists() and not self.screen.confirm(f"{target} exists. Replace it?"):
             return
         try:
-            target.write_text(transcript_markdown(self.session), encoding="utf-8")
+            self._write(target, transcript_markdown(self.session))
         except OSError as exc:
             self.screen.error(f"Could not save: {exc}")
             return
@@ -603,7 +615,7 @@ class ChatApp:
         if target.exists() and not self.screen.confirm(f"{target} exists. Replace it?"):
             return
         try:
-            target.write_text(block.code, encoding="utf-8")
+            self._write(target, block.code)
         except OSError as exc:
             self.screen.error(f"Could not save: {exc}")
             return
@@ -633,11 +645,57 @@ class ChatApp:
             self.screen.note("Not written.")
             return
         try:
-            target.write_text(code, encoding="utf-8")
+            self._write(target, code, label=rel)
         except OSError as exc:
             self.screen.error(f"Could not save: {exc}")
             return
         self.screen.ok(f"Saved code block {index} ({lines} lines) to {rel}. It was not run; read it before you run it.")
+
+    def _write(self, target: Path, text: str, *, label: str | None = None) -> None:
+        """Write ``text`` to ``target``, keeping what it replaced for /undo-write."""
+        before = target.read_bytes() if target.exists() else None
+        target.write_text(text, encoding="utf-8")
+        self.last_write = LastWrite(target, label or str(target), before, target.read_bytes(), time.strftime("%H:%M:%S"))
+
+    def cmd_undo_write(self, arg: str) -> None:
+        """Put back what the last /code or /save replaced, or remove the file it created (asks first)."""
+        last = self.last_write
+        if last is None:
+            self.screen.note("This chat has written no file yet, so there is nothing to undo.")
+            return
+        try:  # in coding mode, still inside the workspace (links followed) and not a protected file
+            target = self.workspace.writable(last.path) if self.workspace is not None else last.path
+            now = target.read_bytes() if target.exists() else None
+        except (OSError, WorkspaceError) as exc:
+            self.screen.error(f"Cannot undo the write to {last.label}: {exc}")
+            return
+        if now != last.after:
+            self.screen.warn(f"{last.label} changed after the write at {last.at}: undoing the write also loses "
+                             "those changes.")
+        if last.before is None:
+            question = f"Remove {last.label}, which the write at {last.at} created?"
+        else:
+            if now is not None:
+                change, _added, _removed = file_diff(target, last.before.decode("utf-8", errors="replace"),
+                                                     label=last.label)
+                if change:
+                    self.screen.line(change)
+            question = f"Put back the content {last.label} had before the write at {last.at}?"
+        if not self.screen.confirm(question):
+            self.screen.note("Nothing was changed.")
+            return
+        try:
+            if last.before is None:
+                if now is not None:
+                    target.unlink()
+            else:
+                target.write_bytes(last.before)
+        except OSError as exc:
+            self.screen.error(f"Could not undo the write: {exc}")
+            return
+        self.last_write = None  # one level: the write before it is not kept
+        self.screen.ok(f"Removed {last.label}." if last.before is None
+                       else f"{last.label} has its content from before the write at {last.at} again.")
 
     def cmd_diff(self, arg: str) -> None:
         parts = arg.split(maxsplit=1)

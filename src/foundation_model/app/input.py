@@ -30,6 +30,7 @@ COMMANDS: dict[str, str] = {
     "/save": "/save [PATH]  save the conversation as Markdown",
     "/code": "/code [N] PATH  save a code block of the last answer to a file (asks first)",
     "/diff": "/diff [N] PATH  compare a code block of the last answer with a file (writes nothing)",
+    "/undo-write": "put back what the last /code or /save replaced, or remove the file it created (asks first)",
     "/ls": "/ls [FOLDER]  list the workspace's files (coding mode: asble code FOLDER)",
     "/copy": "/copy [N]  copy the last answer, or its code block N, to the clipboard",
     "/retry": "ask the last question again",

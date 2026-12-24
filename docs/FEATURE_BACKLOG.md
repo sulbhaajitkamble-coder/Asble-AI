@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 261 are IMPLEMENTED, 42 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 201 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 262 are IMPLEMENTED, 42 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 200 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -36,14 +36,14 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 21 | [Backups and restore](#21-backups-and-restore) | 17 | 9 | 0 | 0 | 8 | 0 |
 | 22 | [Conversations](#22-conversations) | 17 | 9 | 0 | 0 | 8 | 0 |
 | 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 7 | 1 | 1 | 8 | 0 |
-| 24 | [Coding mode](#24-coding-mode) | 17 | 10 | 0 | 0 | 7 | 0 |
+| 24 | [Coding mode](#24-coding-mode) | 17 | 11 | 0 | 0 | 6 | 0 |
 | 25 | [Tools](#25-tools) | 17 | 9 | 1 | 0 | 7 | 0 |
 | 26 | [Plugins](#26-plugins) | 17 | 1 | 0 | 0 | 7 | 9 |
 | 27 | [Training (owner approval)](#27-training-owner-approval) | 18 | 13 | 3 | 0 | 2 | 0 |
 | 28 | [Datasets](#28-datasets) | 17 | 10 | 2 | 0 | 5 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **261** | **42** | **1** | **201** | **9** |
+| | **All** | **514** | **262** | **42** | **1** | **200** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -2572,10 +2572,10 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: app/workspace.py, app/chat.py
   - Security: Read-only
   - Done when: /git status shows the working tree state
-- **CODING-016 Undo the last write**: NOT IMPLEMENTED · P1 · complexity S
+- **CODING-016 Undo the last write**: IMPLEMENTED · P1 · complexity S
   - Purpose: Restore the file a write replaced
   - Benefit: Easy recovery
-  - Depends on: app/workspace.py, app/chat.py
+  - Depends on: app/chat.py
   - Security: reads and writes only inside one folder; nothing is ever run
   - Done when: /undo-write restores the previous content
 - **CODING-017 Project map**: NOT IMPLEMENTED · P3 · complexity M

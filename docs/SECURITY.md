@@ -186,6 +186,8 @@ server log.
   never attached to a message.
 * Saving a code block shows the diff and asks before replacing a file. A new file is written without
   asking only in a folder the owner trusted (`asble workspace trust`).
+* `/undo-write` asks before it puts back or removes anything, and it checks the path again first: a
+  file that became a link leading out of the folder is refused.
 * Nothing is run: no shell command, no test, no generated code.
 
 ## 10. Plugins (`services/plugins.py`), experimental

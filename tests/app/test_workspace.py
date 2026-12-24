@@ -188,3 +188,45 @@ def test_asble_code_refuses_wide_or_missing_folders_and_workspace_trust_round_tr
     assert [row["folder"] for row in listed] == [str(project.resolve())]
     assert main(["workspace", "untrust", str(project), "--home", home]) == 0
     assert "no longer trusted" in capsys.readouterr().out
+
+
+def test_undo_write_puts_back_what_the_last_write_replaced(tiny_store: Any, coder: FakeRuntime, project: Path) -> None:
+    coder.replies = ["```python\nprint('new')\n```", "```python\nx = 1\n```"]
+    _app, out = _chat(tiny_store, project, [
+        "/undo-write",  # nothing written yet
+        "Improve it", "/code app.py", "y",
+        "/undo-write", "n",  # asks first; "no" changes nothing
+        "/undo-write", "y",
+        "/undo-write",  # one level only
+        "Another", "/code new.py", "y",
+        "/undo-write", "y",  # a file the write created is removed
+        "/exit"])
+    assert "has written no file yet" in out and out.count("nothing to undo") == 2
+    assert "+print('old')" in out and "-print('new')" in out  # the change it would make, shown before asking
+    assert "Put back the content app.py had before the write at" in out and "Nothing was changed." in out
+    assert "app.py has its content from before the write at" in out
+    assert (project / "app.py").read_text() == "print('old')\n"
+    assert "Remove new.py, which the write at" in out and "Removed new.py." in out and not (project / "new.py").exists()
+
+
+def test_undo_write_warns_about_later_changes_and_stays_inside_the_workspace(
+        tiny_store: Any, coder: FakeRuntime, project: Path, tmp_path: Path) -> None:
+    coder.replies = ["```python\nprint('new')\n```"]
+    screen = PlainScreen(out=io.StringIO(), err=io.StringIO(), stdin=io.StringIO(""), interactive=True)
+    app = ChatApp(tiny_store, screen, ChatOptions(threads=1, workspace=str(project)))
+    app.open(tiny_store.get("medium"))
+    app.send("Improve it")
+    screen.stdin = io.StringIO("y\ny\ny\n")  # type: ignore[attr-defined]
+    app.command("/code app.py")
+    (project / "app.py").write_text("print('edited by hand')\n")
+    app.command("/undo-write")
+    out = screen.out.getvalue() + screen.err.getvalue()  # type: ignore[attr-defined]
+    assert "app.py changed after the write at" in out and "also loses those changes" in out
+    assert (project / "app.py").read_text() == "print('old')\n"
+    app.command("/code app.py")  # write again, then make the file a link that leads outside
+    (project / "app.py").unlink()
+    (project / "app.py").symlink_to(tmp_path / "outside.txt")
+    app.command("/undo-write")
+    out = screen.out.getvalue() + screen.err.getvalue()  # type: ignore[attr-defined]
+    assert "Cannot undo the write to app.py" in out and "outside the workspace" in out
+    assert (tmp_path / "outside.txt").read_text() == "private notes\n"
