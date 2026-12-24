@@ -227,7 +227,13 @@ sudo asble pull qwen3-4b
 
 The server holds **one model in memory at a time**. Switching unloads the current one first, and a
 model that does not fit in free memory is refused rather than loaded. Every download shows its size
-and licence and asks first. Details: [PRODUCT_PROFILES.md](PRODUCT_PROFILES.md), [MODEL_ROUTING.md](MODEL_ROUTING.md).
+and licence and asks first.
+
+If the VPS runs other programs that need the memory, the server can give it back when nobody is
+chatting: `sudo asble server config --set idle_unload_minutes=30` unloads the model after 30 minutes
+without requests (then `sudo systemctl restart asble-server`). The next question loads it again, so
+its answer starts later, by the model's load time. A model that a request is using or waiting for is
+never unloaded. The default, 0, keeps the model loaded. Details: [PRODUCT_PROFILES.md](PRODUCT_PROFILES.md), [MODEL_ROUTING.md](MODEL_ROUTING.md).
 
 ## Update, roll back, remove
 

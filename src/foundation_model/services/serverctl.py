@@ -98,12 +98,17 @@ def run_server(home: Home, *, overrides: dict[str, Any] | None = None, log_level
     ctx.audit.event("server_started", host=settings.host, port=settings.port, pid=os.getpid())
     if settings.preload:
         threading.Thread(target=preload_selected, args=(ctx,), name="asble-preload", daemon=True).start()
+    stop_idle_watch = threading.Event()
+    if settings.idle_unload_minutes > 0:
+        threading.Thread(target=ctx.manager.watch_idle, args=(stop_idle_watch,), name="asble-idle-unload",
+                         daemon=True).start()
     print(f"Asble server on http://{settings.host}:{settings.port} (API keys required; /health is open)",
           file=sys.stderr, flush=True)
     server = uvicorn.Server(uvicorn_config(app, settings.host, settings.port, log_level=log_level))
     try:
         server.run()
     finally:
+        stop_idle_watch.set()
         ctx.audit.event("server_stopped", pid=os.getpid())
         with contextlib.suppress(Exception):
             ctx.manager.unload()

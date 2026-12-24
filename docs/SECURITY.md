@@ -197,7 +197,8 @@ server log.
 * **Logs.** The usage ledger records counts, tokens and costs, never prompt or answer text. The audit
   log records security events (`server_started`, `server_stopped`, `auth_failed`, `scope_denied`,
   `admin_load`, `admin_unload`, `profile_selected`, `external_request`, `preload_failed`,
-  `preload_skipped`, and `key_created` and `key_revoked` from `asble server keys`) and never a key, a
+  `preload_skipped`, `model_loaded`, `model_unloaded` (with `reason: idle` after an idle unload),
+  and `key_created` and `key_revoked` from `asble server keys`) and never a key, a
   token or prompt text. Entries name the API key involved by its name (`key_name`).
 * **The service.** systemd runs it as the system user `asble` (no login), with `NoNewPrivileges`,
   `ProtectSystem=strict` (it may write only `/opt/asble`), `ProtectHome`, `PrivateTmp`,

@@ -193,6 +193,7 @@ Set on the server with `sudo asble server config --set NAME=VALUE`:
 | `max_new_tokens_limit` | 4,096 |
 | `generation_time_limit_seconds` | 900 |
 | `wait_seconds` (for a busy model) | 300 |
+| `idle_unload_minutes` (unload the model after this long without requests; 0 keeps it loaded) | 0 |
 
 Browser access (CORS) is off unless you list a web app's origin in `cors_origins`; `*` is refused. The
 interactive documentation page (`/docs`) is off unless `enable_docs` is set.

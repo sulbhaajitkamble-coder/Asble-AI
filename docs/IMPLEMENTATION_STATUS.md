@@ -208,6 +208,7 @@ The server, the clients and their commands (`asble help` lists every group with 
 | Audit entries for creating and revoking keys (`key_created`, `key_revoked`); entries name the key that acted (`key_name`) | IMPLEMENTED | 3 tests; before this, entries dropped the key's name with the field `key` |
 | Usage ledger (counts and costs, never text), audit log (never prompts or secrets), refused requests counted as errors | IMPLEMENTED | tested; checked live with `asble monitor` |
 | Model manager: one model in memory, free-memory check before loading | IMPLEMENTED | tested; used live |
+| Idle unload (`idle_unload_minutes`, off by default): the server unloads a model nobody has used for that long, never while a request uses or waits for it; the next request loads it again | IMPLEMENTED | 10 tests with a fake clock and real threads, and the setting through `asble server config`; not yet used on the VPS |
 | Model registry, storage manifest and weight verification (`asble model registry`, `asble storage ...`) | IMPLEMENTED | tested |
 | Model Hub (`asble hub search/trending/popular/recent/inspect/providers/collections/favorites`) | IMPLEMENTED | stand-in Hub in tests; read-only against the live Hub; paginated, cached for an hour; no token sent |
 | Profiles LIGHT, PRO, MAX and user profiles (`asble profile ...`) | IMPLEMENTED | tested; `profile show` reports model, publisher, weight origin, training status, runtime, precision, context, licence and memory |

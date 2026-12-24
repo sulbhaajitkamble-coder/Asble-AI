@@ -94,6 +94,7 @@ class PlatformSettings:
     wait_seconds: float = 300.0
     threads: int = 0
     preload: bool = True
+    idle_unload_minutes: float = 0.0  # unload the model after this long without requests; 0 keeps it loaded
     enable_docs: bool = False
     cors_origins: list[str] = field(default_factory=list)
 
@@ -116,6 +117,10 @@ class PlatformSettings:
                      "max_messages", "max_new_tokens_limit"):
             if getattr(self, name) < 1:
                 raise PlatformError(f"{name} must be at least 1")
+        idle = self.idle_unload_minutes
+        if isinstance(idle, bool) or not isinstance(idle, (int, float)) or not 0 <= idle <= 10080:
+            raise PlatformError("idle_unload_minutes must be a number of minutes from 0 (keep the model loaded) to "
+                                "10080 (a week)")
         if self.location_label not in ("server", "vps", "local"):
             raise PlatformError("location_label is server, vps or local")
         if "*" in self.cors_origins:
@@ -251,7 +256,8 @@ class ServerContext:
         self.usage = UsageLedger(home.usage_dir)
         self.audit = AuditLog(home.audit_dir)
         self.manager = manager or ModelManager(self.store, threads=settings.threads, wait_seconds=settings.wait_seconds,
-                                               on_event=self.audit.event)
+                                               on_event=self.audit.event,
+                                               idle_unload_seconds=float(settings.idle_unload_minutes) * 60)
         self.router = Router(home, memory_check=self.manager.memory_check, spent_usd=self.usage.spent_usd)
         self.limiter = RateLimiter(settings.requests_per_minute, burst=max(3, settings.requests_per_minute))
         self.auth_failures = RateLimiter(settings.auth_failures_per_minute, burst=settings.auth_failures_per_minute)
@@ -959,7 +965,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         if key.allows("admin"):
             data["limits"] = {k: getattr(settings, k) for k in (
                 "requests_per_minute", "max_request_bytes", "max_prompt_chars", "max_messages", "max_new_tokens_limit",
-                "generation_time_limit_seconds", "wait_seconds")}
+                "generation_time_limit_seconds", "wait_seconds", "idle_unload_minutes")}
             data["keys_active"] = len(ctx.keys.active())
             data["home"] = str(ctx.home.root)
         return data

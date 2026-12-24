@@ -5,6 +5,10 @@ whole request.  A two-core CPU writes one answer at a time anyway, so requests t
 model is never swapped while another request is using it.  Loading a different model unloads the
 current one first, so two models are never held at once.  When the lock is not free within
 ``wait_seconds`` the request is refused as busy rather than queued without limit.
+
+With ``idle_unload_seconds`` set, a model nobody has used for that long is unloaded, to give its
+memory back to the machine's other programs; the next request loads it again.  It is never
+unloaded while a request is using it or waiting for it.
 """
 
 from __future__ import annotations
@@ -69,7 +73,8 @@ class _Loaded:
 class ModelManager:
     def __init__(self, store: Store, *, threads: int = 0, wait_seconds: float = 300.0, headroom: float = LOAD_LIMIT,
                  host: Callable[[], Machine] = machine, loader: Callable[..., Any] | None = None,
-                 on_event: Callable[..., None] | None = None) -> None:
+                 on_event: Callable[..., None] | None = None, idle_unload_seconds: float = 0.0,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self.store = store
         self.threads = threads
         self.wait_seconds = wait_seconds
@@ -77,9 +82,12 @@ class ModelManager:
         self.host = host
         self._loader = loader
         self.on_event = on_event or (lambda *_a, **_k: None)
+        self.idle_unload_seconds = max(0.0, float(idle_unload_seconds))  # 0: keep the model loaded
+        self._clock = clock
         self._lock = threading.Lock()  # held by the request using the model
         self._state = threading.Lock()  # guards the fields below
         self._current: _Loaded | None = None
+        self._last_used = clock()  # when the last request finished, or the model was loaded
         self.waiting = 0
         self.max_waiting = 16
         self.requests_served = 0
@@ -93,7 +101,10 @@ class ModelManager:
         with self._state:
             current = self._current
             data: dict[str, Any] = {"loaded": current is not None, "waiting": self.waiting,
-                                    "busy": self._lock.locked(), "requests_served": self.requests_served}
+                                    "busy": self._lock.locked(), "requests_served": self.requests_served,
+                                    "idle_unload_seconds": self.idle_unload_seconds}
+            if current is not None:
+                data["idle_seconds"] = round(max(0.0, self._clock() - self._last_used), 1)
         if current is not None:
             model = current.model
             data.update(model=current.name, adapter=bool(model.adapter), precision=model.precision,
@@ -136,15 +147,16 @@ class ModelManager:
                          native_context=int(native) if native else None)
         with self._state:
             self._current = loaded
+            self._last_used = self._clock()
         self.on_event("model_loaded", model=installed.name, adapter=bool(getattr(model, "adapter", None)),
                       precision=installed.precision, seconds=round(loaded.load_seconds, 1))
         return loaded
 
-    def _unload_locked(self) -> None:
+    def _unload_locked(self, **event: Any) -> None:
         with self._state:
             current, self._current = self._current, None
         if current is not None:
-            self.on_event("model_unloaded", model=current.name)
+            self.on_event("model_unloaded", model=current.name, **event)
             del current
             gc.collect()
 
@@ -174,6 +186,8 @@ class ModelManager:
             with self._state:
                 self.requests_served += 1
         finally:
+            with self._state:
+                self._last_used = self._clock()
             self._lock.release()
 
     def preload(self, installed: InstalledModel, *, adapter: bool, context: int) -> dict[str, Any]:
@@ -190,3 +204,43 @@ class ModelManager:
             return had
         finally:
             self._lock.release()
+
+    def _idle_for(self) -> float | None:
+        """Seconds the loaded model has gone unused, or None if it may not be unloaded now (call with ``_state``)."""
+        if self._current is None or self.waiting:
+            return None
+        return self._clock() - self._last_used
+
+    def unload_if_idle(self) -> bool:
+        """Unload the model if nobody has used it for ``idle_unload_seconds``; True if it was unloaded.
+
+        Never waits: a model that a request is using, or that requests are waiting for, stays loaded."""
+        if self.idle_unload_seconds <= 0:
+            return False
+        with self._state:
+            idle = self._idle_for()
+        if idle is None or idle < self.idle_unload_seconds:
+            return False
+        if not self._lock.acquire(blocking=False):
+            return False  # a request is using it
+        try:
+            with self._state:  # look again: a request may have finished or started waiting meanwhile
+                idle = self._idle_for()
+            if idle is None or idle < self.idle_unload_seconds:
+                return False
+            self._unload_locked(reason="idle", idle_seconds=round(idle))
+            return True
+        finally:
+            self._lock.release()
+
+    def watch_idle(self, stop: threading.Event, interval: float | None = None) -> None:
+        """Run :meth:`unload_if_idle` every ``interval`` seconds until ``stop`` is set (the server's thread)."""
+        if self.idle_unload_seconds <= 0:
+            return
+        period = interval if interval is not None else min(60.0, max(5.0, self.idle_unload_seconds / 10))
+        while not stop.wait(period):
+            try:
+                self.unload_if_idle()
+            except Exception as exc:  # noqa: BLE001 - the server keeps running; the error is audited
+                with contextlib.suppress(Exception):
+                    self.on_event("idle_unload_failed", error=str(exc)[:300])
