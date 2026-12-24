@@ -233,6 +233,7 @@ The server, the clients and their commands (`asble help` lists every group with 
 | Coding mode (`asble code`, `asble workspace trust/untrust`) | IMPLEMENTED | one folder; refuses paths outside it and files that usually hold secrets; asks before replacing; never runs anything |
 | Tools (`asble tools list/run/log`) | IMPLEMENTED | built-in tools that you run yourself, or that a model asks for in the chat (each call after a yes); `log` lists the audited calls |
 | Document memory (`asble memory`, `--memory` in remote chat and ask) | IMPLEMENTED | BM25 search, passages cited; kept on the client |
+| Nightly backups (`asble backup timer`, `backup create --keep N`) | PARTIALLY IMPLEMENTED | a systemd service and timer: 03:30 local time, catches up after downtime, no network, writes only ASBLE_HOME, keeps the newest 14. `--keep` removes only files named as backups, and the command does not replace another unit of the same name. Checked with `systemd-analyze verify` and 14 tests; not yet enabled and run on the VPS |
 | Backups and restore (`asble backup ...`) | IMPLEMENTED | checksummed archives without weights or (unless asked) credentials; restore asks for `--yes` and keeps what it replaces; tested on a copy of a real home |
 | Plugins (`asble plugins ...`) | EXPERIMENTAL | loaded only after the owner trusts their exact files (SHA-256); no sandbox; the server never loads plugins |
 | Datasets group (J) | NOT IMPLEMENTED | dataset tools are in `fm data` |

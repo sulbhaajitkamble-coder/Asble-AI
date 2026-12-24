@@ -29,6 +29,8 @@ On the server, run it as root (`sudo asble backup create`), because the state be
 service user.
 
 * `--to DIR` writes the archive somewhere else, for example a mounted disk.
+* `--keep N` then removes all but the newest N backups in that folder. Only files named like Asble's
+  backups are removed, never anything else there.
 * `--include-credentials` adds tokens and keys. Such an archive holds secrets: keep it as safely as the
   machine itself, and never put it in a repository or a shared folder.
 
@@ -37,6 +39,33 @@ Keep a copy away from the machine. From your computer, with the server's real ad
 ```bash
 scp root@YOUR-SERVER:/opt/asble/backups/asble-state-*.tar.gz .
 ```
+
+## Each night
+
+On the server, a systemd timer can make the backup for you:
+
+```bash
+sudo asble backup timer --write /etc/systemd/system
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now asble-backup.timer
+```
+
+```bash
+systemctl list-timers asble-backup.timer
+```
+
+* It backs up at 03:30, the machine's local time, up to 15 minutes later (`--at 02:00` picks another
+  time). A run missed while the machine was off happens when it starts again.
+* It keeps the newest 14 backups (`--keep N`), removed as `--keep` does above.
+* The backup runs as the `asble` user, without network access, and writes only inside ASBLE_HOME. Like
+  `asble backup create`, it holds state, not model weights or credentials.
+* Run `asble backup timer` without `--write` to read the two files first. It does not replace a
+  different unit of the same name unless you add `--force`.
+* `journalctl -u asble-backup.service` shows the last run.
+
+The two units pass `systemd-analyze verify`. The timer has not yet run on the VPS.
 
 ## Check and list them
 

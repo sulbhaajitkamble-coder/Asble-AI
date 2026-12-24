@@ -444,7 +444,7 @@ Safe archive members | Refuse absolute paths, .., links and model folders inside
 Weights left out | Archives never contain model weights | Small archives; weights come back with asble pull | | S | | P1 | No file under models/ is in an archive | I
 Credentials on request | --include-credentials adds the credentials folder | Full recovery when the owner chooses | | S | The archive then holds secrets and must be kept private | P1 | Without the flag no credential is archived | I
 Guide for moving servers | Document moving Asble to a new server with a backup | Painless migration | docs/BACKUPS.md | S | | P2 | The guide covers backup, copy, restore and pull | I
-Scheduled backups | Back up on a timer | Recent backups without remembering | DEPLOY | S | | P1 | A systemd timer creates a backup each night | N
+Scheduled backups | Back up on a timer (`asble backup timer`; `backup create --keep N`) | Recent backups without remembering | DEPLOY | S | Removes only files named as backups; never replaces another unit | P1 | A systemd timer creates a backup each night | P
 Off-site copy | Copy backups to another machine or storage | Survives the loss of the server | | M | Destination credentials must stay private | P2 | One command copies the latest backup | N
 Backup retention | Keep the last N backups | Bounded disk use | | S | | P2 | Older archives are removed after a new one | N
 Weights on request | Optionally include model weights | Restore without downloading again | | S | Archives become very large | P3 | --include-models adds the weights | N

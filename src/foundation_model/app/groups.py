@@ -1444,15 +1444,51 @@ def _storage_verify(args: argparse.Namespace) -> int:
 
 
 def _backup_create(args: argparse.Namespace) -> int:
-    from foundation_model.services.storage import backup_create
+    from foundation_model.services.storage import backup_create, backup_prune
 
+    if args.keep is not None and args.keep < 1:
+        raise PlatformError("--keep must be at least 1")
     result = backup_create(_home(args), include_credentials=args.include_credentials,
                            destination=Path(args.to).expanduser() if args.to else None)
+    if args.keep is not None:
+        result["removed"] = backup_prune(Path(result["path"]).parent, args.keep)
     if args.json:
         _json(result)
         return 0
     print(f"backup {result['path']} ({_size(result['bytes'])}, {result['files']} files)\nsha256 {result['sha256']}")
     print(f"not included: {result['not_included']}")
+    if result.get("removed"):
+        print(f"removed {len(result['removed'])} older file(s), keeping the newest {args.keep} backups")
+    return 0
+
+
+def _backup_timer(args: argparse.Namespace) -> int:
+    from foundation_model.services.serverctl import BACKUP_UNIT, backup_timer_units
+
+    units = backup_timer_units(launcher=args.launcher, home=_home(args).root, user=args.user, at=args.at,
+                               keep=args.keep)
+    if not args.write:
+        for name, text in units.items():
+            print(f"# ---- {name} ----\n{text}")
+        print("# Write both files with: sudo asble backup timer --write /etc/systemd/system (same options)")
+        return 0
+    folder = Path(args.write).expanduser()
+    if not folder.is_dir():
+        raise PlatformError(f"{folder} is not a folder")
+    for name, text in units.items():  # refuse to replace a different unit unless asked
+        target = folder / name
+        if target.exists() and target.read_text(encoding="utf-8") != text and not args.force:
+            raise PlatformError(f"{target} exists with other contents; nothing was written (add --force to replace it)")
+    for name, text in units.items():
+        target = folder / name
+        if target.exists() and target.read_text(encoding="utf-8") == text:
+            print(f"{target}: unchanged")
+            continue
+        target.write_text(text, encoding="utf-8")
+        target.chmod(0o644)
+        print(f"wrote {target}")
+    print(f"next: sudo systemctl daemon-reload && sudo systemctl enable --now {BACKUP_UNIT}.timer\n"
+          f"check: systemctl list-timers {BACKUP_UNIT}.timer; the last run: journalctl -u {BACKUP_UNIT}.service")
     return 0
 
 
@@ -1519,7 +1555,16 @@ def build_backup(parser: argparse.ArgumentParser, group: Group) -> None:
     create.add_argument("--include-credentials", action="store_true",
                         help="also provider tokens and remote keys (keep that backup safe)")
     create.add_argument("--to", help="folder for the backup (default ASBLE_HOME/backups)")
+    create.add_argument("--keep", type=int, help="then remove all but the newest N backups in that folder")
     _cmd(sub, group, "list", "Backups in ASBLE_HOME/backups.", _backup_list, json_output=True)
+    timer = _cmd(sub, group, "timer", "A systemd timer that backs up each night (prints the units, or writes them).",
+                 _backup_timer)
+    timer.add_argument("--launcher", default="/usr/local/bin/asble")
+    timer.add_argument("--user", default="asble")
+    timer.add_argument("--at", default="03:30", help="the machine's local time, 24-hour HH:MM (default 03:30)")
+    timer.add_argument("--keep", type=int, default=14, help="how many backups to keep (default 14)")
+    timer.add_argument("--write", metavar="FOLDER", help="write the two files there, such as /etc/systemd/system")
+    timer.add_argument("--force", action="store_true", help="replace a different unit of the same name")
     verify = _cmd(sub, group, "verify", "Check a backup's SHA-256 and contents.", _backup_verify, json_output=True)
     verify.add_argument("file")
     restore = _cmd(sub, group, "restore", "Put a backup's files back (replaced files are moved aside).",

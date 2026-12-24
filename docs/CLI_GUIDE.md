@@ -136,7 +136,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | M | CODING MODE (`workspace`) | `code`, `workspace list`, `trust`, `untrust` | IMPLEMENTED |
 | N | MEMORY | `memory add`, `list`, `search`, `forget` (your documents, BM25 search, cited) | IMPLEMENTED |
 | O | STORAGE | `storage status`, `manifest`, `verify` | IMPLEMENTED |
-| O | BACKUPS (`backup`) | `backup create`, `list`, `verify`, `restore` | IMPLEMENTED |
+| O | BACKUPS (`backup`) | `backup create` (`--keep N`), `list`, `verify`, `restore`, `timer` (each night, systemd) | IMPLEMENTED |
 | P | API | `api endpoints`, `openapi`, `example` | IMPLEMENTED |
 | Q | SECURITY | `security audit` | IMPLEMENTED |
 | R | MONITORING (`monitor`) | `monitor [--once] [--local] [--server NAME]` | IMPLEMENTED |

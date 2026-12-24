@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import tarfile
 import time
@@ -31,6 +32,7 @@ __all__ = [
     "BACKUP_FORMAT",
     "backup_create",
     "backup_list",
+    "backup_prune",
     "backup_restore",
     "backup_verify",
     "file_sha256",
@@ -174,6 +176,27 @@ def backup_restore(home: Home, path: Path) -> dict[str, Any]:
             restored.append(member.name)
     return {"restored": len(restored), "previous_files_moved_to": str(aside) if aside.exists() else None,
             "backup": check["info"]}
+
+
+_BACKUP_NAME = re.compile(r"asble-state-\d{8}-\d{6}\.tar\.gz")
+
+
+def backup_prune(directory: Path, keep: int) -> list[str]:
+    """Remove all but the newest ``keep`` backups in ``directory``, each with its ``.sha256`` file.
+
+    Only files named exactly as ``backup_create`` names them are considered, so nothing else in the
+    folder is ever touched.  Returns the removed paths."""
+    if keep < 1:
+        raise PlatformError("--keep must be at least 1")
+    backups = sorted((p for p in directory.iterdir() if _BACKUP_NAME.fullmatch(p.name) and p.is_file()
+                      and not p.is_symlink()), key=lambda p: p.name, reverse=True) if directory.is_dir() else []
+    removed = []
+    for path in backups[keep:]:
+        for victim in (path, path.parent / (path.name + ".sha256")):
+            if victim.is_file() and not victim.is_symlink():
+                victim.unlink()
+                removed.append(str(victim))
+    return removed
 
 
 def backup_list(home: Home) -> list[dict[str, Any]]:

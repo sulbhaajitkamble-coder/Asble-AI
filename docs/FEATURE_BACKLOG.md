@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 269 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 194 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 269 are IMPLEMENTED, 42 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 193 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -33,7 +33,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 18 | [Remote client](#18-remote-client) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 19 | [Windows client](#19-windows-client) | 17 | 1 | 6 | 0 | 10 | 0 |
 | 20 | [Installers and updates](#20-installers-and-updates) | 17 | 6 | 4 | 0 | 7 | 0 |
-| 21 | [Backups and restore](#21-backups-and-restore) | 17 | 9 | 0 | 0 | 8 | 0 |
+| 21 | [Backups and restore](#21-backups-and-restore) | 17 | 9 | 1 | 0 | 7 | 0 |
 | 22 | [Conversations](#22-conversations) | 17 | 9 | 0 | 0 | 8 | 0 |
 | 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 7 | 1 | 1 | 8 | 0 |
 | 24 | [Coding mode](#24-coding-mode) | 17 | 11 | 0 | 0 | 6 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 10 | 2 | 0 | 5 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **269** | **41** | **1** | **194** | **9** |
+| | **All** | **514** | **269** | **42** | **1** | **193** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -2221,11 +2221,11 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: docs/BACKUPS.md
   - Security: archives hold settings, key hashes, usage and memory; credentials only when asked for
   - Done when: The guide covers backup, copy, restore and pull
-- **BACKUP-010 Scheduled backups**: NOT IMPLEMENTED · P1 · complexity S
-  - Purpose: Back up on a timer
+- **BACKUP-010 Scheduled backups**: PARTIALLY IMPLEMENTED · P1 · complexity S
+  - Purpose: Back up on a timer (`asble backup timer`; `backup create --keep N`)
   - Benefit: Recent backups without remembering
   - Depends on: DEPLOY
-  - Security: archives hold settings, key hashes, usage and memory; credentials only when asked for
+  - Security: Removes only files named as backups; never replaces another unit
   - Done when: A systemd timer creates a backup each night
 - **BACKUP-011 Off-site copy**: NOT IMPLEMENTED · P2 · complexity M
   - Purpose: Copy backups to another machine or storage

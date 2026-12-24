@@ -250,7 +250,17 @@ sudo asble backup create
 ```
 
 This backs up settings, profiles, router policy, key hashes, usage, audit log and memory, without the
-model weights. See [BACKUPS.md](BACKUPS.md).
+model weights. To back up each night instead, keeping the newest 14:
+
+```bash
+sudo asble backup timer --write /etc/systemd/system
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now asble-backup.timer
+```
+
+See [BACKUPS.md](BACKUPS.md#each-night).
 
 ## Problems
 

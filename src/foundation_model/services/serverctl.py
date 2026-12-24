@@ -22,10 +22,11 @@ from typing import Any
 
 from foundation_model.services.paths import Home, PlatformError
 
-__all__ = ["SERVICE_NAME", "health", "port_free", "preload_selected", "run_server", "systemd_unit",
-           "uvicorn_config"]
+__all__ = ["BACKUP_UNIT", "SERVICE_NAME", "backup_timer_units", "health", "port_free", "preload_selected", "run_server",
+           "systemd_unit", "uvicorn_config"]
 
 SERVICE_NAME = "asble-server"
+BACKUP_UNIT = "asble-backup"
 
 
 def port_free(host: str, port: int) -> bool:
@@ -109,6 +110,79 @@ def run_server(home: Home, *, overrides: dict[str, Any] | None = None, log_level
     return 0
 
 
+def _check_unit_values(user: str, paths: list[tuple[str, str]]) -> None:
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user):
+        raise PlatformError(f"{user!r} is not a system user name")
+    for label, path in paths:
+        if not path.startswith("/") or not re.fullmatch(r"[A-Za-z0-9._/+-]+", path):
+            raise PlatformError(f"{label} {path!r} must be an absolute path without spaces or special characters")
+
+
+def backup_timer_units(*, launcher: str, home: Path, user: str = "asble", at: str = "03:30",
+                       keep: int = 14) -> dict[str, str]:
+    """``asble-backup.service`` and ``asble-backup.timer``: a state backup each night at ``at`` (the
+    machine's local time, up to 15 minutes later), keeping the newest ``keep``.  A run missed while
+    the machine was off happens when it starts again.  The backup has no network and writes only
+    inside ``home``.  Values are checked as for the server's unit."""
+    if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", at):
+        raise PlatformError(f"time {at!r}: use 24-hour HH:MM, such as 03:30")
+    if not 1 <= keep <= 365:
+        raise PlatformError("--keep must be between 1 and 365")
+    _check_unit_values(user, [("launcher", launcher), ("home", str(home))])
+    service = f"""[Unit]
+Description=Asble AI state backup (settings, key hashes, usage, memory; not model weights)
+Documentation=https://github.com/sulbhaajitkamble-coder/Asble-AI/blob/main/docs/BACKUPS.md
+
+[Service]
+Type=oneshot
+User={user}
+Group={user}
+Environment=ASBLE_HOME={home}
+Environment=ASBLE_SHARED_HOME={home}
+Environment=PYTHONUNBUFFERED=1
+ExecStart={launcher} backup create --keep {keep}
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths={home}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+UMask=0077
+"""
+    timer = f"""[Unit]
+Description=Asble AI state backup each night
+Documentation=https://github.com/sulbhaajitkamble-coder/Asble-AI/blob/main/docs/BACKUPS.md
+
+[Timer]
+OnCalendar=*-*-* {at}:00
+RandomizedDelaySec=15min
+Persistent=true
+Unit={BACKUP_UNIT}.service
+
+[Install]
+WantedBy=timers.target
+"""
+    return {f"{BACKUP_UNIT}.service": service, f"{BACKUP_UNIT}.timer": timer}
+
+
 def systemd_unit(*, launcher: str, home: Path, user: str = "asble", memory_max: str = "6G",
                  read_write: list[str] | None = None) -> str:
     """The unit file text.  ``memory_max`` caps the server so the rest of the machine keeps working.
@@ -117,11 +191,8 @@ def systemd_unit(*, launcher: str, home: Path, user: str = "asble", memory_max: 
     value add settings of its own to the unit."""
     if not re.fullmatch(r"[1-9][0-9]*[KMGT]?|[1-9][0-9]?%", memory_max):
         raise PlatformError(f"memory limit {memory_max!r}: use a size such as 6G or 5500M, or a percentage such as 75%")
-    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user):
-        raise PlatformError(f"{user!r} is not a system user name")
-    for label, path in [("launcher", launcher), ("home", str(home)), *(("writable path", p) for p in read_write or [])]:
-        if not path.startswith("/") or not re.fullmatch(r"[A-Za-z0-9._/+-]+", path):
-            raise PlatformError(f"{label} {path!r} must be an absolute path without spaces or special characters")
+    _check_unit_values(user, [("launcher", launcher), ("home", str(home)),
+                              *(("writable path", p) for p in read_write or [])])
     writable = " ".join(sorted({str(home), *(read_write or [])}))
     return f"""[Unit]
 Description=Asble AI server (OpenAI-compatible API on 127.0.0.1)
