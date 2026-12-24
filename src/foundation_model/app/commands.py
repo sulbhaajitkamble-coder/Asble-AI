@@ -17,6 +17,7 @@ from foundation_model.app.catalog import (
     CatalogError,
     CatalogModel,
     PinnedAdapter,
+    find,
     of_kind,
     resolve,
 )
@@ -32,8 +33,8 @@ from foundation_model.app.system import (
     memory_needed,
 )
 
-__all__ = ["bench", "doctor", "download_adapter", "info", "model_pairs", "offer_adapter", "offer_pull", "remove",
-           "set_default", "show_models", "show_plan"]
+__all__ = ["bench", "bench_history", "doctor", "download_adapter", "info", "measure", "model_pairs", "offer_adapter",
+           "offer_pull", "remove", "set_default", "show_models", "show_plan"]
 
 KIND_TITLES = (("chat", "Chat"), ("code", "Coding"), ("reasoning", "Reasoning: thinks step by step before it answers"))
 
@@ -378,8 +379,8 @@ BENCH_TEXT = ("The quick brown fox jumps over the lazy dog. Pack my box with fiv
               "How vexingly quick daft zebras jump! Sphinx of black quartz, judge my vow. ")
 
 
-def bench(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens: int = 64) -> int:
-    """Reading and writing speed of the loaded model on this computer (measured now)."""
+def measure(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens: int = 64) -> dict[str, Any]:
+    """Reading and writing speed of the loaded model on this computer, measured now (greedy, no stop)."""
     from foundation_model.generation.config import GenerationConfig
 
     runtime = app_open.model.runtime
@@ -395,17 +396,81 @@ def bench(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens: i
             written = chunk.completion_tokens or written
         ended = time.monotonic()
     read_at = marks.get("read", ended)
-    reading = len(ids) / max(read_at - started, 1e-9)
-    writing = written / max(ended - read_at, 1e-9)
+    return {"prompt_tokens": len(ids), "new_tokens": new_tokens, "written_tokens": written,
+            "reading_seconds": round(read_at - started, 4), "writing_seconds": round(ended - read_at, 4),
+            "reading_tokens_per_second": round(len(ids) / max(read_at - started, 1e-9), 2),
+            "writing_tokens_per_second": round(written / max(ended - read_at, 1e-9), 3)}
+
+
+def bench(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens: int = 64,
+          save_home: Path | None = None, label: str | None = None, as_json: bool = False) -> int:
+    """Measure the loaded model's speed and show it; with ``save_home``, keep it in the bench history
+    there and compare it with the last saved result measured the same way (``app/benchmarks.py``)."""
+    import json
+
+    from foundation_model.app import benchmarks
+    from foundation_model.app.system import machine
+
+    measured = measure(screen, app_open, prompt_tokens=prompt_tokens, new_tokens=new_tokens)
+    entry = benchmarks.record(measured, model=app_open.model, host=machine(), threads=_threads(), label=label)
+    before, saved_to = None, None
+    if save_home is not None:
+        before = benchmarks.previous(benchmarks.load(save_home), entry)
+        saved_to = benchmarks.save(save_home, entry)
+    if as_json:
+        print(json.dumps(entry, indent=2, sort_keys=True, ensure_ascii=False))
+        return 0
     adapter = app_open.model.adapter
+    notes = ["Measured just now on this computer; other programs running at the same time slow it down."]
+    if saved_to is not None:
+        notes.append(f"Saved as {entry['machine_name']} in {saved_to} (asble bench --history lists the saved results).")
+        if before is not None:
+            notes.append("Same machine, model, precision, adapter and threads: "
+                         f"{benchmarks.describe_change(entry, before)}.")
     screen.panel(f"bench · {app_open.model.label}", [
         ("model", f"{app_open.model.title}, {app_open.model.precision}"),
         ("adapter", f"{adapter.get('name')} (LoRA, applied unmerged)" if adapter else "none"),
-        ("reading", f"{reading:,.0f} tokens/s ({len(ids)} tokens in {read_at - started:.2f} s)"),
-        ("writing", f"{writing:,.1f} tokens/s ({written} tokens in {ended - read_at:.2f} s, greedy)"),
-        ("threads", str(_threads()))],
-        notes=["Measured just now on this computer; other programs running at the same time slow it down."])
+        ("reading", f"{measured['reading_tokens_per_second']:,.0f} tokens/s ({measured['prompt_tokens']} tokens in "
+                    f"{measured['reading_seconds']:.2f} s)"),
+        ("writing", f"{measured['writing_tokens_per_second']:,.1f} tokens/s ({measured['written_tokens']} tokens in "
+                    f"{measured['writing_seconds']:.2f} s, greedy)"),
+        ("threads", str(entry["threads"]))], notes=notes)
     return 0
+
+
+def bench_history(screen: Any, home: Path, *, model: str | None = None, label: str | None = None,
+                  as_json: bool = False) -> int:
+    """The saved ``asble bench --save`` results, oldest first (loads no model)."""
+    import json
+
+    from foundation_model.app import benchmarks
+
+    name = None
+    if model:
+        entry = find(model)
+        name = entry.name if entry is not None else model
+    entries = benchmarks.matching(benchmarks.load(home), name, label)
+    if as_json:
+        print(json.dumps(entries, indent=2, sort_keys=True, ensure_ascii=False))
+        return 0
+    if not entries:
+        which = " and ".join(part for part in (name and f"model {name}", label and f"machine {label}") if part)
+        screen.note(f"No saved results{' for ' + which if which else ''} yet: "
+                    "asble bench --save measures the speed and keeps the result.")
+        return 0
+    rows = [(str(e.get("time", "?"))[:16].replace("T", " "), str(e.get("machine_name", "?")), str(e.get("model", "?")),
+             str(e.get("precision", "?")), str(e.get("adapter") or "none"), str(e.get("threads", "?")),
+             _speed(e.get("reading_tokens_per_second"), 0), _speed(e.get("writing_tokens_per_second"), 1),
+             str(e.get("asble_version", "?"))) for e in entries]
+    screen.table("saved benchmark results, oldest first (tokens per second)",
+                 ["when (UTC)", "machine", "model", "precision", "adapter", "threads", "reading", "writing", "version"],
+                 rows, footer=f"{len(entries)} result{'' if len(entries) == 1 else 's'} in "
+                              f"{benchmarks.history_path(home)}; speeds depend on what else ran at the time")
+    return 0
+
+
+def _speed(value: Any, decimals: int) -> str:
+    return f"{value:,.{decimals}f}" if isinstance(value, (int, float)) else "?"
 
 
 def _threads() -> int:

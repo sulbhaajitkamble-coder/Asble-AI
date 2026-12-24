@@ -219,8 +219,11 @@ class Home:
 
     def iter_state_files(self) -> Iterator[Path]:
         """Every file of the platform's own state (not the model weights), for backups."""
+        from foundation_model.app.benchmarks import history_path
+
         singles = [self.store.settings_path, self.storage_manifest_path, self.profiles_path, self.router_path,
-                   self.providers_path, self.remotes_path, self.favorites_path, self.store.history_path]
+                   self.providers_path, self.remotes_path, self.favorites_path, self.store.history_path,
+                   history_path(self.root)]
         for path in singles:
             if path.is_file():
                 yield path

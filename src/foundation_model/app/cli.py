@@ -13,6 +13,7 @@
     asble default MODEL           the model plain `asble` starts
     asble doctor                  this computer: processor, memory, disk; which models fit
     asble bench [MODEL]           measure reading and writing speed on this computer
+                                  (--save keeps the result; --history lists the saved ones, to compare machines)
 
 -NAME means --model NAME when NAME is a model in the catalog.  The models are open models
 trained by their publishers (Qwen, DeepSeek, Hugging Face); Asble downloads them only when you say
@@ -37,7 +38,7 @@ __all__ = ["main", "rewrite_model_flags", "split_command"]
 COMMANDS = ("chat", "run", "code", "models", "list", "pull", "rm", "info", "default", "doctor", "bench", "help")
 VALUE_OPTIONS = {"-m", "--model", "--home", "--threads", "--context", "--temperature", "--top-p", "--top-k",
                  "--repetition-penalty", "--max-new-tokens", "--seed", "--max-seconds", "--system", "--adapter",
-                 "--precision", "--dtype", "--think", "--prompt-tokens", "--new-tokens"}
+                 "--precision", "--dtype", "--think", "--prompt-tokens", "--new-tokens", "--label"}
 
 
 def rewrite_model_flags(argv: Sequence[str]) -> list[str]:
@@ -151,6 +152,13 @@ def build_parsers() -> dict[str, argparse.ArgumentParser]:
     bench.add_argument("name", nargs="?", help="installed model (default: the default model)")
     bench.add_argument("--prompt-tokens", type=int, default=512)
     bench.add_argument("--new-tokens", type=int, default=64)
+    bench.add_argument("--save", action="store_true",
+                       help="keep the result in the bench history and compare it with the last one measured the same way")
+    bench.add_argument("--history", action="store_true",
+                       help="list the saved results instead of measuring (no model is loaded); MODEL shows only its own")
+    bench.add_argument("--label", metavar="MACHINE",
+                       help="this machine's name in the history (default: its host name); with --history, only its results")
+    bench.add_argument("--json", action="store_true", help="print the result, or the saved results, as JSON")
     _chat_options(bench)
     make("help", doc).add_argument("topic", nargs="?", help="a command or group, such as server, profile or remote")
     return parsers
@@ -390,12 +398,18 @@ def cmd_doctor(args: argparse.Namespace, store: Store, screen: Any) -> int:
 
 
 def cmd_bench(args: argparse.Namespace, store: Store, screen: Any) -> int:
-    from foundation_model.app.commands import bench
+    from foundation_model.app.commands import bench, bench_history
 
+    if args.history:
+        if args.save:
+            screen.error("--history lists the saved results and --save measures a new one: use one at a time.")
+            return 2
+        return bench_history(screen, store.home, model=args.name or args.model, label=args.label, as_json=args.json)
     app = _open_app(args, store, screen, args.name or args.model or os.environ.get("ASBLE_MODEL"))
     if app is None:
         return 2
-    return bench(screen, app, prompt_tokens=args.prompt_tokens, new_tokens=args.new_tokens)
+    return bench(screen, app, prompt_tokens=args.prompt_tokens, new_tokens=args.new_tokens,
+                 save_home=store.home if args.save else None, label=args.label, as_json=args.json)
 
 
 def cmd_help(args: argparse.Namespace, store: Store, screen: Any) -> int:

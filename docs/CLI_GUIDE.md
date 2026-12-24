@@ -25,7 +25,7 @@ shows one group, and `asble help LETTER` shows the groups filed under that lette
 | `asble info MODEL` | where a model comes from: publisher, licence, revision, files and hashes |
 | `asble default MODEL` | the model plain `asble` starts |
 | `asble doctor` | this computer's processor, memory and disk, and which models fit |
-| `asble bench [MODEL]` | measure reading and writing speed here |
+| `asble bench [MODEL]` | measure reading and writing speed here (`--save` keeps the result, `--history` lists the saved ones) |
 
 Useful options for `asble` and `asble run`:
 
@@ -37,6 +37,24 @@ Useful options for `asble` and `asble run`:
 
 `asble run` reads piped text only if it starts arriving within 2 seconds. Pass `--stdin` to wait for it
 however long it takes.
+
+### Benchmark history
+
+`asble bench --save` keeps each result in `bench_history.jsonl` in the Asble home. A saved result
+records when, the machine (its name, processor, threads, memory and system), the program, Python and
+PyTorch versions, the model, precision and adapter, the token counts and the two speeds. It holds no
+prompt or answer text. When an earlier result was measured the same way (same machine name, model,
+precision, adapter and threads), the new one is compared with it, for example
+`writing +23% against the result saved 2026-12-24 20:03 UTC`.
+
+* `asble bench --history` lists the saved results, oldest first; `asble bench --history light` only
+  that model's, `--label vps` only that machine's, `--json` as JSON. It loads no model.
+* `--label NAME` names the machine (the default is its host name), so results from a laptop and a
+  server can be told apart when you copy one file next to the other.
+* `asble bench --json` prints one result as JSON; add `--save` to keep it as well.
+
+Speeds depend on what else runs at the time, and a comparison says only what was measured, not why it
+changed.
 
 Inside the chat, type `/help` for the commands:
 
