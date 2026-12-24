@@ -7,9 +7,15 @@ from __future__ import annotations
 import pytest
 from qwen_testkit import MERGES, QWEN_SPLIT
 
-from foundation_model.conversation.chatml import ChatMLTemplate, chat_template_for, strip_reasoning
+from foundation_model.conversation.chatml import (
+    ChatMLTemplate,
+    apply_think_option,
+    chat_template_for,
+    strip_reasoning,
+    thinking_state,
+)
 from foundation_model.conversation.deepseek import DeepSeekR1Template
-from foundation_model.conversation.messages import Message
+from foundation_model.conversation.messages import Message, ToolCall
 from foundation_model.core.errors import TokenizerError
 from foundation_model.interop.hf_import import TOKENIZER_PROFILES
 from foundation_model.tokenizer.decoder import bytes_to_unicode
@@ -91,6 +97,94 @@ def test_qwen3_rendering_matches_the_published_template(qwen3: PretrainedBPEToke
     assert rendered.input_ids == qwen3.reference_encode(qwen3_published(pairs, generation=generation))
     assert template.generation_prefix == generation
 
+
+
+TRAINING = [("system", "Be brief."), ("user", "the user is here"),
+            ("assistant", "<think>\nhe is here\n</think>\n\nHello there."), ("user", "and again")]
+
+
+def qwen3_published_example(pairs: list[tuple[str, str]]) -> str:
+    """Qwen3's template for a conversation that ends with an assistant message (a training example)."""
+    text = ""
+    for i, (role, content) in enumerate(pairs):
+        if role == "assistant":
+            reasoning = ""
+            if "</think>" in content:
+                reasoning = content.split("</think>")[0].rstrip("\n").split("<think>")[-1].lstrip("\n")
+                content = content.split("</think>")[-1].lstrip("\n")
+            if i == len(pairs) - 1:  # after the last user message: written after its reasoning block
+                text += f"<|im_start|>assistant\n<think>\n{reasoning.strip()}\n</think>\n\n{content}<|im_end|>\n"
+                continue
+        text += f"<|im_start|>{role}\n{content}<|im_end|>\n"
+    return text
+
+
+def _trained(tok: PretrainedBPETokenizer, ids: list[int], mask: list[int], start: int) -> str:
+    return tok.decode([t for t, m in zip(ids[start:], mask[start:], strict=True) if m])
+
+
+@pytest.mark.parametrize("mode, think", [("hybrid", True), ("hybrid", False), ("always", True)])
+def test_a_last_answer_without_reasoning_is_written_after_an_empty_block_that_is_not_trained(
+        qwen3: PretrainedBPETokenizer, mode: str, think: bool) -> None:
+    template = ChatMLTemplate(qwen3, thinking=mode, think=think)
+    pairs = [*TRAINING, ("assistant", "Hi again.")]
+    rendered = template.render([Message(r, c) for r, c in pairs], add_generation_prompt=False)
+    assert rendered.input_ids == qwen3.reference_encode(qwen3_published_example(pairs))
+    last = rendered.message_spans[-1][0]
+    assert _trained(qwen3, rendered.input_ids, rendered.assistant_mask, last) == "Hi again.<|im_end|>"
+    assert _trained(qwen3, rendered.input_ids[:last], rendered.assistant_mask[:last], rendered.message_spans[2][0]) == (
+        "Hello there.<|im_end|>")  # an earlier turn: without its reasoning, as before
+
+
+def test_with_thinking_off_the_trained_answer_follows_the_generation_prompt_exactly(
+        qwen3: PretrainedBPETokenizer) -> None:
+    template = ChatMLTemplate(qwen3, thinking="hybrid", think=False)
+    question = [Message(r, c) for r, c in TRAINING]
+    prompt = template.render(question).input_ids
+    example = template.render([*question, Message("assistant", "42")], add_generation_prompt=False)
+    assert example.input_ids[:len(prompt)] == prompt
+    assert example.assistant_mask[len(prompt) - 1] == 0 and example.assistant_mask[len(prompt)] == 1
+    assert qwen3.decode(example.input_ids[len(prompt):]) == "42<|im_end|>\n"
+
+
+@pytest.mark.parametrize("mode, trained", [
+    ("hybrid", "<think>\nit is 4\n</think>\n\n4<|im_end|>"),  # with thinking on, the model writes the block
+    ("always", "it is 4\n</think>\n\n4<|im_end|>"),             # its prompt already holds <think>\n
+])
+def test_a_last_answer_s_own_reasoning_is_kept_and_trained(qwen3: PretrainedBPETokenizer, mode: str,
+                                                           trained: str) -> None:
+    template = ChatMLTemplate(qwen3, thinking=mode)
+    pairs = [("user", "2+2?"), ("assistant", "<think>\nit is 4\n</think>\n\n4")]
+    rendered = template.render([Message(r, c) for r, c in pairs], add_generation_prompt=False)
+    assert rendered.input_ids == qwen3.reference_encode(qwen3_published_example(pairs))
+    assert _trained(qwen3, rendered.input_ids, rendered.assistant_mask, 0) == trained
+
+
+def test_a_last_tool_call_is_written_after_the_empty_block(qwen3: PretrainedBPETokenizer) -> None:
+    template = ChatMLTemplate(qwen3, thinking="hybrid", think=False)
+    call = ToolCall(name="calc", arguments={"x": 1})
+    rendered = template.render([Message("user", "go"), Message("assistant", "", tool_calls=[call])],
+                               add_generation_prompt=False)
+    payload = '<tool_call>\n{"name": "calc", "arguments": {"x": 1}}\n</tool_call>'
+    assert rendered.input_ids == qwen3.reference_encode(
+        f"<|im_start|>user\ngo<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n{payload}<|im_end|>\n")
+    assert _trained(qwen3, rendered.input_ids, rendered.assistant_mask, 0) == payload + "<|im_end|>"
+
+
+def test_the_think_option_switches_hybrid_models_only(qwen3: PretrainedBPETokenizer) -> None:
+    hybrid = ChatMLTemplate(qwen3, thinking="hybrid")
+    assert thinking_state(hybrid) == "on"
+    apply_think_option(hybrid, None)  # the model's default stays
+    assert thinking_state(hybrid) == "on"
+    apply_think_option(hybrid, "off")
+    assert thinking_state(hybrid) == "off" and hybrid.generation_prefix == "<think>\n\n</think>\n\n"
+    for mode in ("always", "none"):
+        template = ChatMLTemplate(qwen3, thinking=mode)
+        assert thinking_state(template) == mode
+        with pytest.raises(ValueError, match="thinking switch"):
+            apply_think_option(template, "off")
+    with pytest.raises(ValueError, match="on or off"):
+        apply_think_option(hybrid, "maybe")
 
 def test_thinking_can_be_switched_only_on_hybrid_models(qwen3: PretrainedBPETokenizer) -> None:
     hybrid = ChatMLTemplate(qwen3, thinking="hybrid")

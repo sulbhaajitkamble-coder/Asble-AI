@@ -77,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plain-max-new-tokens", type=int, default=320)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--think", choices=["on", "off"],
+                        help="a model with a thinking switch: reason first or not (default: the model's own)")
     parser.add_argument("--out", required=True, help="JSON report")
     parser.add_argument("--transcript", help="plain-text transcript of the chat checks")
     args = parser.parse_args(argv)
@@ -84,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     import torch
     import yaml
 
+    from foundation_model.conversation.chatml import apply_think_option, thinking_state
     from foundation_model.core.config import sha256_file
     from foundation_model.core.identity import system_prompt
     from foundation_model.core.metadata import utc_now_iso
@@ -109,6 +112,11 @@ def main(argv: list[str] | None = None) -> int:
     training = meta.training if isinstance(meta.training, dict) else {}
     system = system_prompt(training.get("source_repo"), training.get("trained_by"))
     runtime = InferenceRuntime.from_checkpoint(args.checkpoint, adapter=args.adapter)
+    try:
+        apply_think_option(runtime.template, args.think)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     runtime.backend.model.eval()
     status = runtime.status()
     report: dict[str, Any] = {
@@ -116,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         "created_at": utc_now_iso(),
         "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter},
         "system_prompt": system,
+        "thinking": thinking_state(runtime.template),
         "checks_file": {"path": args.checks, "sha256": sha256_file(args.checks)},
         "notes": "Nothing here is scored automatically except plain_arithmetic_test; the replies are for reading.",
     }

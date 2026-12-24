@@ -43,3 +43,14 @@ def test_chat_checks_and_plain_arithmetic_are_written_out(tmp_path: Path, tiny_c
     assert plain["overall"]["n"] == 2 and set(plain["tasks"]) == {"addition", "multiplication"}  # one per task
     assert [s["asked"] for s in plain["samples"]] == ["What is 1 plus 2?", "What's 12 times 34?"]
     assert "[spot_checks] [train] Q: Who are you?" in transcript.read_text(encoding="utf-8")
+
+
+def test_the_light_profile_s_thinking_off_can_be_evaluated(tmp_path: Path, tiny_checkpoints: dict[str, Path]) -> None:
+    checks = tmp_path / "checks.yaml"
+    checks.write_text(yaml.safe_dump({"identity_heldout": ["Who built you?"]}), encoding="utf-8")
+    out = tmp_path / "report.json"
+    args = ["--checks", str(checks), "--max-new-tokens", "3", "--threads", "1", "--out", str(out)]
+    assert _script().main(["--checkpoint", str(tiny_checkpoints["qwen3-1.7b"]), "--think", "off", *args]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["thinking"] == "off"
+    plain = next(p for name, p in tiny_checkpoints.items() if name != "qwen3-1.7b")
+    assert _script().main(["--checkpoint", str(plain), "--think", "off", *args]) == 2  # no switch to turn

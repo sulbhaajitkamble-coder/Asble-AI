@@ -22,13 +22,17 @@ the generation prompt is ``<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\n``
 published template writes it for ``enable_thinking=False``.  ``thinking="always"`` models
 (Qwen3 "Thinking-2507") get ``<|im_start|>assistant\\n<think>\\n``: their output starts
 inside the block.  Earlier assistant turns are rendered without their reasoning, as the
-published templates do; :func:`strip_reasoning` removes it.
+published templates do; :func:`strip_reasoning` removes it.  A conversation that ends with
+an assistant message (a training example) writes that message after its reasoning block,
+empty when it has none, again as the published templates do: what is trained on then
+follows exactly the prompt the model answers from with thinking off.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 
 from foundation_model.conversation.messages import Message, ToolCall, validate_conversation
 from foundation_model.conversation.templates import (
@@ -40,7 +44,8 @@ from foundation_model.conversation.templates import (
 from foundation_model.core.errors import ToolCallParseError
 from foundation_model.tokenizer.interface import BaseTokenizer
 
-__all__ = ["THINKING_MODES", "ChatMLTemplate", "chat_template_for", "strip_reasoning"]
+__all__ = ["THINKING_MODES", "ChatMLTemplate", "apply_think_option", "chat_template_for", "strip_reasoning",
+           "thinking_state"]
 
 
 THINKING_MODES = ("none", "hybrid", "always")
@@ -58,6 +63,25 @@ def strip_reasoning(text: str, *, lstrip: bool = True) -> str:
         return answer.lstrip("\n") if lstrip else answer
     return text
 
+
+
+def thinking_state(template: object) -> str:
+    """How a template's model answers: ``on`` or ``off`` (a model with a switch), ``always`` or ``none``."""
+    mode = str(getattr(template, "thinking", "none"))
+    if mode == "hybrid":
+        return "on" if getattr(template, "think", True) else "off"
+    return mode
+
+
+def apply_think_option(template: object, value: str | None) -> None:
+    """Apply a command's ``--think on|off`` (``None``: the model's default; ValueError without a switch)."""
+    if value is None:
+        return
+    if value not in ("on", "off"):
+        raise ValueError(f"--think must be on or off, got {value!r}")
+    if getattr(template, "thinking", "none") != "hybrid":
+        raise ValueError("--think needs a model with a thinking switch (a hybrid Qwen3 model)")
+    template.set_thinking(value == "on")  # type: ignore[attr-defined]
 
 class ChatMLTemplate:
     """Renders conversations in ChatML and parses assistant output (Qwen2 / Qwen2.5 / Qwen3 layout)."""
@@ -168,6 +192,48 @@ class ChatMLTemplate:
         train = [0] + [0] * head + mask_body + [1 if is_assistant else 0] + [0] * len(self._newline)
         return tokens, train
 
+    def _render_last_assistant(self, message: Message) -> tuple[list[int], list[int]]:
+        """A conversation's last message, when it is the assistant's, on a thinking model.
+
+        The published Qwen3 templates write it after its reasoning block, empty when the
+        message has none: ``<|im_start|>assistant\\n<think>\\n\\n</think>\\n\\nANSWER<|im_end|>``.
+        That is the generation prompt with thinking off followed by the answer, so a model
+        fine-tuned on such turns learns the format it answers in.
+
+        An empty block is context, never a target: training it would teach the model to skip
+        its reasoning when thinking is on.  A message's own reasoning is trained, except the
+        ``<think>\\n`` that an always-thinking model's generation prompt already holds.
+        """
+        assert self.think_start is not None and self.think_end is not None
+        text = message.content
+        if THINK_END in text:
+            reasoning = text.split(THINK_END)[0].rstrip("\n").split(THINK_START)[-1].lstrip("\n").strip("\n")
+            answer = text.split(THINK_END)[-1].lstrip("\n")
+        else:
+            reasoning, answer = "", text
+        role_line = self._text("assistant\n")
+        block = self._text(f"\n{reasoning}\n")
+        ids = [*role_line, self.think_start, *block, self.think_end]
+        if not reasoning:
+            block_train = [0] * (len(block) + 2)
+        elif self.thinking == "always":
+            held = self._header_length("\n", block)  # the generation prompt holds <think>\n
+            block_train = [0] + [0] * held + [1] * (len(block) - held) + [1]
+        else:
+            block_train = [1] * (len(block) + 2)
+        after = 1 if reasoning else 0  # the blank line after </think>: generated only after reasoning
+        if message.tool_calls:
+            separator = self._text("\n\n")
+            joint, body_train = self._render_with_calls(replace(message, content=answer), separator)
+            head = len(separator)
+        else:
+            joint = self._text(f"\n\n{answer}")
+            head = self._header_length("\n\n", joint)
+            body_train = [1] * (len(joint) - head)
+        tokens = [self.im_start, *ids, *joint, self.im_end, *self._newline]
+        train = [0] + [0] * len(role_line) + block_train + [after] * head + body_train + [1] + [0] * len(self._newline)
+        return tokens, train
+
     def _render_with_calls(self, message: Message, header: list[int]) -> tuple[list[int], list[int]]:
         if self.tool_call_start is None or self.tool_call_end is None:
             raise ToolCallParseError("this vocabulary has no <tool_call> tokens")
@@ -189,9 +255,12 @@ class ChatMLTemplate:
         ids: list[int] = []
         mask: list[int] = []
         spans = []
-        for message in items:
+        for index, message in enumerate(items):
             start = len(ids)
-            tokens, train = self.render_message(message)
+            if self.thinking != "none" and message.role == "assistant" and index == len(items) - 1:
+                tokens, train = self._render_last_assistant(message)
+            else:
+                tokens, train = self.render_message(message)
             ids.extend(tokens)
             mask.extend(train)
             spans.append((start, len(ids)))

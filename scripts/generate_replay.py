@@ -41,10 +41,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repetition-penalty", type=float, default=1.05)
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--max-minutes", type=float, default=90.0, help="stop starting new batches after this")
+    parser.add_argument("--think", choices=["on", "off"],
+                        help="a model with a thinking switch: reason first or not (default: the model's own)")
     args = parser.parse_args(argv)
 
     import torch
 
+    from foundation_model.conversation.chatml import apply_think_option, thinking_state
     from foundation_model.conversation.messages import Message
     from foundation_model.core.config import sha256_file
     from foundation_model.core.identity import system_prompt
@@ -70,6 +73,11 @@ def main(argv: list[str] | None = None) -> int:
         print("error: replay needs a trained base model, not random weights", file=sys.stderr)
         return 2
     template = runtime.template
+    try:
+        apply_think_option(template, args.think)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     model = runtime.backend.model  # type: ignore[union-attr]
     model.eval()
     engine = GenerationEngine(model, runtime.tokenizer)
@@ -116,7 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     report = {"created_at": utc_now_iso(), "checkpoint": args.checkpoint, "model": status.model_name,
               "weights_sha256": meta.weights_sha256, "prompts_file": args.prompts,
               "prompts_sha256": sha256_file(args.prompts), "prompts": len(prompts), "system_prompt": system,
-              "sampling": sampling, "seed": args.seed, "dtype": args.dtype, "kept_train": len(kept["train"]),
+              "sampling": sampling, "thinking": thinking_state(template), "seed": args.seed, "dtype": args.dtype,
+              "kept_train": len(kept["train"]),
               "kept_held_out": len(kept["held_out"]), "dropped": dropped, "stopped_early": stopped_early,
               "generated_tokens": tokens, "seconds": round(elapsed, 1),
               "tokens_per_second": round(tokens / elapsed, 2) if elapsed else 0.0,

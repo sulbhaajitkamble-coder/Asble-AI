@@ -45,6 +45,9 @@ def test_chat_task_evaluation_reports_strict_and_normalized_scores(chat_model: P
     assert report["generation"]["max_new_tokens"] == 4
     assert report["model"]["weights_status"] == "trained"  # imported weights are labelled as trained by their maker
     assert len(report["samples"]) == 4
+    assert report["thinking"] == "none"  # Qwen2.5 has no thinking switch...
+    assert fm_main(["eval", "tasks", "--checkpoint", str(chat_model), "--chat", "direct", "--think", "off",
+                    "--test", str(tmp_path / "data" / "test.jsonl")]) == 2  # ...so --think is refused
 
 
 def test_reply_likelihood_is_unchanged_by_an_untrained_adapter(chat_model: Path, tmp_path: Path) -> None:

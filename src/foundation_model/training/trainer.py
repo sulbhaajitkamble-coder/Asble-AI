@@ -55,11 +55,11 @@ from foundation_model.architecture.experts.moe import MoEFeedForward
 from foundation_model.architecture.model.language_model import FoundationLM
 from foundation_model.conversation.chatml import chat_template_for
 from foundation_model.core.config import load_model_config
-from foundation_model.core.errors import ConfigError, DatasetError, TrainingLockedError
+from foundation_model.core.errors import CheckpointError, ConfigError, DatasetError, TrainingLockedError
 from foundation_model.core.metadata import utc_now_iso
 from foundation_model.data.manifests import DatasetManifest
 from foundation_model.data.packing import TokenShard
-from foundation_model.runtime.model_loader import load_checkpoint
+from foundation_model.runtime.model_loader import load_checkpoint, read_checkpoint_metadata
 from foundation_model.tokenizer.tokenizer_registry import load_tokenizer
 from foundation_model.training import data as tdata
 from foundation_model.training.approval import Stage, TrainingRequest, begin_training_run
@@ -130,6 +130,27 @@ def micro_batch_weights(batches: list[dict[str, Any]], *, per_token: bool) -> li
     if total == 0 or len(set(counts)) == 1:
         return None
     return [c / total for c in counts]
+
+
+def run_chat_template(tokenizer: Any, base: Path | None) -> Any:
+    """The chat template that a run's conversations are written in: the tokenizer's format,
+    with the thinking mode recorded in the base checkpoint (``resume_from``), if any.
+
+    The thinking mode decides how a Qwen3 model's last assistant turn is written (after its
+    reasoning block, empty with thinking off), so that what is trained on follows the prompt
+    the model answers from.  A base without recorded chat settings (or none) has none.
+    """
+    thinking = "none"
+    if base is not None:
+        try:
+            _config, meta = read_checkpoint_metadata(base)
+        except CheckpointError:
+            meta = None  # not an inspectable checkpoint: the starting point reports the problem itself
+        extras = meta.extras if meta is not None and isinstance(meta.extras, dict) else {}
+        chat = extras.get("chat")
+        if isinstance(chat, dict):
+            thinking = str(chat.get("thinking", "none"))
+    return chat_template_for(tokenizer, thinking=thinking)
 
 
 class Trainer:
@@ -496,10 +517,10 @@ class Trainer:
                     examples: Iterator[Any] = tdata.packed_text_windows(
                         (r.get(field_name, r.get("text", "")) for r in records), tokenizer, cfg.seq_len)
                 elif cfg.data.format == "conversations":
-                    template = chat_template_for(tokenizer)
+                    template = run_chat_template(tokenizer, cfg.resolve_path(cfg.resume_from))
                     examples = (tdata.conversation_example(r, template, max_tokens) for r in records)
                 else:  # preferences
-                    template = chat_template_for(tokenizer)
+                    template = run_chat_template(tokenizer, cfg.resolve_path(cfg.resume_from))
                     examples = (tdata.preference_example(r, template, max_tokens) for r in records)
                 for ex in examples:
                     produced += ex is not None
@@ -709,4 +730,4 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     return report
 
 
-__all__ = ["MAX_PREFLIGHT_MICRO_BATCHES", "Trainer", "TrainingSummary", "preflight"]
+__all__ = ["MAX_PREFLIGHT_MICRO_BATCHES", "Trainer", "TrainingSummary", "preflight", "run_chat_template"]

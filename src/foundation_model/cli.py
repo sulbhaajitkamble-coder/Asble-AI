@@ -384,6 +384,7 @@ def cmd_data_synth(args: argparse.Namespace) -> int:
 
 
 def _eval_tasks_chat(args: argparse.Namespace) -> int:
+    from foundation_model.conversation.chatml import apply_think_option, thinking_state
     from foundation_model.core.identity import system_prompt
     from foundation_model.evaluation.verified_tasks import chat_evaluation_report
     from foundation_model.runtime.inference import InferenceRuntime
@@ -396,6 +397,11 @@ def _eval_tasks_chat(args: argparse.Namespace) -> int:
     runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype, adapter=args.adapter)
     if getattr(runtime.template, "format_name", None) != "chatml":
         print("error: this checkpoint has no chat template; evaluate it without --chat", file=sys.stderr)
+        return 2
+    try:
+        apply_think_option(runtime.template, args.think)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 2
     status = runtime.status()
     model = runtime.backend.model  # type: ignore[union-attr]
@@ -413,9 +419,10 @@ def _eval_tasks_chat(args: argparse.Namespace) -> int:
     report = chat_evaluation_report(model, runtime.tokenizer, runtime.template, args.test, model_label=label,
                                     mode=args.chat, system=system, limit_per_task=args.limit_per_task,
                                     batch_size=args.batch_size, progress=progress, max_new_tokens=args.max_new_tokens)
+    report["thinking"] = thinking_state(runtime.template)
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"model: {status.model_name} ({args.chat} mode)")
+    print(f"model: {status.model_name} ({args.chat} mode, thinking {report['thinking']})")
     print(f"{'task':<20}{'n':>6}{'accuracy':>10}{'strict':>8}{'95% CI':>18}{'majority':>10}")
     for task, t in report["tasks"].items():
         ci = f"[{t['ci95'][0]:.3f}, {t['ci95'][1]:.3f}]"
@@ -628,6 +635,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--system", help="with --chat: system prompt (default: the Asble prompt from the checkpoint)")
     p.add_argument("--no-system", action="store_true", help="with --chat: no system prompt")
     p.add_argument("--max-new-tokens", type=int, help="with --chat: reply length limit")
+    p.add_argument("--think", choices=["on", "off"],
+                   help="with --chat, a model with a thinking switch: reason first or not (default: the model's own)")
     p.add_argument("--checkpoint", help="local checkpoint directory")
     p.add_argument("--random-init", action="store_true", help="evaluate an untrained model (baseline)")
     p.add_argument("--model-config", default="small")
