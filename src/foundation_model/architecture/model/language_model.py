@@ -20,7 +20,7 @@ from foundation_model.architecture.model.output_head import LMHead
 from foundation_model.architecture.model.transformer import TransformerBackbone
 from foundation_model.core.config import ModelConfig
 from foundation_model.core.device import available_device_memory
-from foundation_model.core.errors import ResourceLimitError
+from foundation_model.core.errors import LargeModelRefusedError, ResourceLimitError
 from foundation_model.core.estimates import count_parameters, format_bytes, format_count
 from foundation_model.core.initialization import initialize_weights, seeded_rng
 from foundation_model.core.metadata import WeightsStatus
@@ -67,7 +67,7 @@ def check_allocation(
     needed = weight_bytes if weight_bytes is not None else \
         params * torch.empty((), dtype=dtype or torch.get_default_dtype()).element_size()
     if params > LARGE_MODEL_PARAMETER_THRESHOLD and not allow_large_allocation:
-        raise ResourceLimitError(
+        raise LargeModelRefusedError(
             f"Refusing to allocate '{config.name}' with {format_count(params)} parameters "
             f"({format_bytes(needed)} of weights) on {device}. Build it on the meta device for "
             "inspection (`with torch.device('meta'): ...`) or pass allow_large_allocation=True "

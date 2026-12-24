@@ -27,8 +27,16 @@ import yaml
 
 
 def main(argv: list[str] | None = None) -> int:
+    from foundation_model.core.errors import (
+        ALLOW_LARGE_MODEL_HELP,
+        ALLOW_LARGE_MODEL_OPTION,
+        LargeModelRefusedError,
+        large_model_hint,
+    )
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--checkpoint", required=True)
+    parser.add_argument(ALLOW_LARGE_MODEL_OPTION, action="store_true", help=ALLOW_LARGE_MODEL_HELP)
     parser.add_argument("--prompts", required=True, help="YAML file with a 'prompts' list")
     parser.add_argument("--out", required=True, help="new output directory")
     parser.add_argument("--dtype", choices=["bfloat16", "float32"], default="bfloat16")
@@ -67,7 +75,12 @@ def main(argv: list[str] | None = None) -> int:
     _config, meta = read_checkpoint_metadata(args.checkpoint)
     training = meta.training if isinstance(meta.training, dict) else {}
     system = system_prompt(training.get("source_repo"), training.get("trained_by"))
-    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype)
+    try:
+        runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype,
+                                                   allow_large_allocation=args.allow_large_model)
+    except LargeModelRefusedError as exc:
+        print(f"error: {large_model_hint(exc)}", file=sys.stderr)
+        return 2
     status = runtime.status()
     if not status.weights_trained:
         print("error: replay needs a trained base model, not random weights", file=sys.stderr)

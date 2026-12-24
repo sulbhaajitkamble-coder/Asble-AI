@@ -24,7 +24,8 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
 * **Imports have no side effects.** A test imports every module in a fresh interpreter and
   checks that no training run starts and no file or thread is created; the configuration and
   approval-gate modules do not even import PyTorch. The largest profiles are never allocated
-  automatically; anything above 2B parameters needs `allow_large_allocation=True`.
+  automatically; anything above 2B parameters needs `allow_large_allocation=True` (on the command
+  line, `--allow-large-model`). The `asble` chat and server pass it only for the model you chose.
 
 ## 2. Checkpoints (`runtime/model_loader.py`)
 

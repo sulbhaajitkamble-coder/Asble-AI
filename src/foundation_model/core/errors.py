@@ -51,6 +51,25 @@ class ResourceLimitError(FoundationModelError):
     """An operation would exceed a configured resource limit (memory, size, budget)."""
 
 
+class LargeModelRefusedError(ResourceLimitError):
+    """A model above the large-model threshold was not loaded, because the caller did not ask for it.
+
+    The command-line tools that can load such a model on purpose take :data:`ALLOW_LARGE_MODEL_OPTION`."""
+
+
+#: The option with which a command-line tool loads a model above the large-model threshold on purpose.
+ALLOW_LARGE_MODEL_OPTION = "--allow-large-model"
+ALLOW_LARGE_MODEL_HELP = ("load a model above 2 billion parameters, which is refused unless asked for "
+                          "(in bfloat16 it needs about 2 GB of memory per billion parameters)")
+
+
+def large_model_hint(exc: BaseException) -> str:
+    """The error text for a command-line user, naming the option when the large-model guard refused."""
+    if isinstance(exc, LargeModelRefusedError):
+        return f"{exc} To load it on purpose, run the same command with {ALLOW_LARGE_MODEL_OPTION}."
+    return str(exc)
+
+
 class UnsafeOperationError(FoundationModelError, PermissionError):
     """An operation was refused because it violates a safety rule (e.g. remote download)."""
 

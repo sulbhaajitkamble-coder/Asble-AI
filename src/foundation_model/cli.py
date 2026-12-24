@@ -134,7 +134,8 @@ def _runtime(args: argparse.Namespace):  # type: ignore[no-untyped-def]
     from foundation_model.runtime.inference import InferenceRuntime
 
     if args.checkpoint:
-        return InferenceRuntime.from_checkpoint(args.checkpoint, device=args.device)
+        return InferenceRuntime.from_checkpoint(args.checkpoint, device=args.device,
+                                                allow_large_allocation=args.allow_large_model)
     if args.random_init:
         return InferenceRuntime.random_init(args.model_config, args.tokenizer, seed=args.init_seed, device=args.device)
     return None
@@ -394,7 +395,8 @@ def _eval_tasks_chat(args: argparse.Namespace) -> int:
         print("error: --chat needs --checkpoint (a chat model)", file=sys.stderr)
         return 2
     _config, meta = read_checkpoint_metadata(args.checkpoint)
-    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype, adapter=args.adapter)
+    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype, adapter=args.adapter,
+                                               allow_large_allocation=args.allow_large_model)
     if getattr(runtime.template, "format_name", None) != "chatml":
         print("error: this checkpoint has no chat template; evaluate it without --chat", file=sys.stderr)
         return 2
@@ -446,7 +448,8 @@ def cmd_eval_replies(args: argparse.Namespace) -> int:
 
     if args.threads:
         torch.set_num_threads(args.threads)
-    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype, adapter=args.adapter)
+    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype, adapter=args.adapter,
+                                               allow_large_allocation=args.allow_large_model)
     status = runtime.status()
     model = runtime.backend.model  # type: ignore[union-attr]
     result = reply_nll(model, runtime.template, load_conversations(args.records))
@@ -482,7 +485,7 @@ def cmd_eval_tasks(args: argparse.Namespace) -> int:
         print("error: --adapter needs --chat (adapters are used with chat models)", file=sys.stderr)
         return 2
     if args.checkpoint:
-        loaded = load_checkpoint(args.checkpoint)
+        loaded = load_checkpoint(args.checkpoint, allow_large_allocation=args.allow_large_model)
         model, tokenizer = loaded.model, loaded.tokenizer or load_tokenizer("byte_level")
         label = {"name": served_model_id(model.config.name), "checkpoint": args.checkpoint,
                  "weights_status": loaded.metadata.status.value,
@@ -521,6 +524,13 @@ def _model_source_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--tokenizer", default="byte_level")
     p.add_argument("--init-seed", type=int, default=0)
     p.add_argument("--device", default="cpu")
+    _large_model_option(p)
+
+
+def _large_model_option(p: argparse.ArgumentParser) -> None:
+    from foundation_model.core.errors import ALLOW_LARGE_MODEL_HELP, ALLOW_LARGE_MODEL_OPTION
+
+    p.add_argument(ALLOW_LARGE_MODEL_OPTION, action="store_true", help=ALLOW_LARGE_MODEL_HELP)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -646,6 +656,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--out", help="write the full JSON report here")
+    _large_model_option(p)
     p.set_defaults(func=cmd_eval_tasks)
 
     p = esub.add_parser("replies", help="likelihood of recorded assistant replies (drift check after fine-tuning)")
@@ -655,6 +666,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dtype", choices=["bfloat16", "float32"], help="weight dtype (default: as stored)")
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--out", help="write the full JSON report here")
+    _large_model_option(p)
     p.set_defaults(func=cmd_eval_replies)
 
     ck = sub.add_parser("checkpoint", help="checkpoint utilities")
@@ -711,10 +723,11 @@ def main(argv: list[str] | None = None) -> int:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
     except Exception as exc:  # concise error for CLI users
-        from foundation_model.core.errors import FoundationModelError
+        from foundation_model.core.errors import FoundationModelError, large_model_hint
 
         if isinstance(exc, FoundationModelError):
-            print(f"error: {exc}", file=sys.stderr)
+            text = large_model_hint(exc) if hasattr(args, "allow_large_model") else str(exc)
+            print(f"error: {text}", file=sys.stderr)
             return 1
         raise
 

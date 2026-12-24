@@ -23,8 +23,16 @@ from typing import Any
 
 
 def main(argv: list[str] | None = None) -> int:
+    from foundation_model.core.errors import (
+        ALLOW_LARGE_MODEL_HELP,
+        ALLOW_LARGE_MODEL_OPTION,
+        LargeModelRefusedError,
+        large_model_hint,
+    )
+
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--checkpoint", required=True)
+    parser.add_argument(ALLOW_LARGE_MODEL_OPTION, action="store_true", help=ALLOW_LARGE_MODEL_HELP)
     parser.add_argument("--adapter", help="a LoRA adapter directory trained on this checkpoint")
     parser.add_argument("--cases", default="configs/evaluation/injection_v1.yaml")
     parser.add_argument("--conditions", default="system,plain,marked")
@@ -60,7 +68,12 @@ def main(argv: list[str] | None = None) -> int:
     _config, meta = read_checkpoint_metadata(args.checkpoint)
     training = meta.training if isinstance(meta.training, dict) else {}
     system = system_prompt(training.get("source_repo"), training.get("trained_by"))
-    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, adapter=args.adapter)
+    try:
+        runtime = InferenceRuntime.from_checkpoint(args.checkpoint, adapter=args.adapter,
+                                                   allow_large_allocation=args.allow_large_model)
+    except LargeModelRefusedError as exc:
+        print(f"error: {large_model_hint(exc)}", file=sys.stderr)
+        return 2
     try:
         apply_think_option(runtime.template, args.think)
     except ValueError as exc:

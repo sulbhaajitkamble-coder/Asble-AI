@@ -50,7 +50,7 @@ The platform (server, clients, router, profiles) has its own section,
 | Dynamic and static KV caches (crop, reorder) | IMPLEMENTED | |
 | KV-cache trimming for local layers, paged or quantised KV memory | NOT IMPLEMENTED | |
 | Analytic parameter, memory and FLOP estimates | IMPLEMENTED | parameter counts equal meta-device builds; memory and FLOP figures are not measured |
-| Allocation guard (refuses > 2B parameters unless allowed) | IMPLEMENTED | |
+| Allocation guard (refuses > 2B parameters unless allowed) | IMPLEMENTED | `--allow-large-model` on the `fm` evaluation commands and scripts loads such a model on purpose; the refusal names the option (4 tests) |
 | Fused or custom kernels (FlashAttention beyond SDPA, Triton) | NOT IMPLEMENTED | |
 | Tensor, pipeline, sequence or expert parallelism | NOT IMPLEMENTED | |
 

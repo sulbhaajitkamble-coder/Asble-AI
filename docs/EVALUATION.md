@@ -71,6 +71,13 @@ fm eval tasks --checkpoint artifacts/models/qwen2.5-1.5b-instruct --chat reasoni
 fm eval replies --checkpoint artifacts/models/qwen2.5-1.5b-instruct --adapter <adapter dir> --records <replay_heldout.jsonl> --out drift.json
 ```
 
+A model above 2 billion parameters, such as the max profile's qwen3-4b, is refused unless the
+command asks for it with `--allow-large-model`. `fm eval tasks`, `fm eval replies`,
+`fm generate`, `fm serve` and the scripts `generate_replay.py`, `eval_chat_checks.py` and
+`eval_injection.py` take it. The refusal names the option and the memory the weights need (in
+bfloat16, about 2 GB per billion parameters). Even with the option, a model whose weights would
+not fit in the free memory is still refused.
+
 ```bash
 fm eval perplexity --checkpoint artifacts/checkpoints/<run> --data local.jsonl --max-docs 100 --window 1024 --out report.json
 ```
