@@ -528,7 +528,7 @@ Running a tool by hand | `asble tools run NAME` | Use tools without a model | | 
 Calculator | Evaluate arithmetic safely | Exact sums | | S | No code evaluation | P2 | Expressions with sqrt and powers work | I
 Current time | Return the UTC date and time | Answers that need the date | | S | | P3 | Returns ISO-8601 time | I
 Text statistics | Count characters, words and lines | Quick text checks | | S | | P3 | Counts match wc | I
-Untrusted tool results | Mark tool output as untrusted data; the native template wraps it in untrusted markers | Lowers prompt-injection risk | conversation/templates.py | S | Heuristic | P1 | Every chat template, ChatML included, marks tool results as untrusted | P
+Untrusted tool results | Mark tool output as untrusted data; every chat template marks it (ChatML and DeepSeek-R1 in words, with planted markers escaped) | Lowers prompt-injection risk | conversation/chatml.py | S | Heuristic | P1 | Every chat template, ChatML included, marks tool results as untrusted | I
 Tool use by models | Let models call tools in the chat with approval | Models can compute and look things up | ENGINE | L | Every call shown and approved; nothing runs automatically | P2 | A model's calculator call runs after a yes | N
 Separate tool processes | Run tools in a restricted process | Untrusted tool code cannot reach the host | | L | | P2 | A tool cannot read files outside its folder | N
 Web search tool | Search the web on explicit request | Current information | PROVIDERS | M | External; needs consent each time | P3 | A search runs only after a yes | N

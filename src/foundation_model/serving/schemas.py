@@ -107,6 +107,10 @@ class ChatMessageIn(BaseModel):
     name: str | None = None
     tool_calls: list[dict[str, Any]] | None = None
     tool_call_id: str | None = None
+    # Asble extension: true marks a system or user message as untrusted text (a document, a web
+    # page): the chat template writes it as data.  It can only lower trust: a tool's output is
+    # always untrusted.
+    untrusted: bool | None = None
 
 
 class ChatCompletionRequest(_Request):

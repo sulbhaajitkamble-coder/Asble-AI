@@ -13,14 +13,16 @@ directly, earlier answers are kept without their reasoning (the text after ``</t
 the generation prompt opens the reasoning block, so output starts inside it.  The publisher
 recommends no system prompt ("all instructions should be contained within the user
 prompt"); one given is still rendered where the template puts it.  Message text is encoded
-with the tokenizer's plain pipeline, so typed markers stay ordinary text.
+with the tokenizer's plain pipeline, so typed markers stay ordinary text.  A system or user message
+marked ``untrusted`` (a retrieved document) is written as an untrusted region, as the ChatML
+template does (:func:`~foundation_model.conversation.chatml.untrusted_region`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from foundation_model.conversation.chatml import THINK_START, strip_reasoning
+from foundation_model.conversation.chatml import THINK_START, strip_reasoning, untrusted_region
 from foundation_model.conversation.messages import Message, validate_conversation
 from foundation_model.conversation.templates import ParsedAssistantOutput, RenderedConversation
 from foundation_model.core.errors import ToolCallParseError
@@ -66,11 +68,12 @@ class DeepSeekR1Template:
         """One message's tokens and training mask (a system message's text follows the BOS token)."""
         if message.tool_calls or message.role == "tool":
             raise ToolCallParseError("the DeepSeek-R1 chat format is used here without tools")
+        content = untrusted_region(message.content) if message.untrusted else message.content
         if message.role == "system":
-            text = self._text(message.content)
+            text = self._text(content)
             return text, [0] * len(text)
         if message.role == "user":
-            piece = [self.user, *self._text(message.content)]
+            piece = [self.user, *self._text(content)]
             return piece, [0] * len(piece)
         answer = self._text(strip_reasoning(message.content, lstrip=False))
         return [self.assistant, *answer, self.eos], [0] + [1] * len(answer) + [1]

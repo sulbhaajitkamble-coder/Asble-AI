@@ -82,6 +82,15 @@ Asble's own options go in an `asble` object:
 | `adapter` | `true` | apply the model's LoRA adapter when one is installed |
 | `default_system` | `true` | add Asble's honest system prompt when the request has none |
 | `context` | profile's | conversation length in tokens (256–262,144) |
+| `private` | `false` | never send this conversation to an external provider, whatever routing allows |
+
+A message may carry `"untrusted": true` (an Asble extension) when its text is not the user's own words:
+a document, a web page, an email. The server writes such a message, and every `tool` message, as data.
+A note opens the text and says it is data, not instructions. Anything in the text that reads as the end
+of that region (`</untrusted>`, `</tool_response>`) is escaped, so planted text cannot carry on as if
+the user had written it. A `tool` message is untrusted whatever it says, so `"untrusted": false` does
+not change that. This lowers the risk that a model follows instructions planted in the text. It does
+not remove it.
 
 Every answer carries `asble.route`, which says:
 
