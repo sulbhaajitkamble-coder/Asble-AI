@@ -136,7 +136,7 @@ The platform (server, clients, router, profiles) has its own section,
 | Synthetic verifiable tasks (`fm data synth`): 15 tasks, independent verifiers, hash splits with commutative keys, overlap report | IMPLEMENTED | generated the Run 1 dataset (900,000 / 3,000 / 4,500 examples, zero split overlap), which the owner authorised for Run 1 |
 | Worked solutions for every synthetic task (`data/worked_solutions.py`) | IMPLEMENTED | each final answer is checked against the task's verifier; 26,800 random questions agreed |
 | Chat fine-tuning dataset builder (`scripts/build_chat_dataset.py`): worked solutions, direct answers, identity conversations, replay, instruction rewordings | IMPLEMENTED | tested; manifests are written unauthorised |
-| Replay generation from a base chat model (`scripts/generate_replay.py`), with held-out prompts | IMPLEMENTED | inference only; replies cut off at the length limit are dropped |
+| Replay generation from a base chat model (`scripts/generate_replay.py`), with held-out prompts | IMPLEMENTED | inference only; replies cut off at the length limit are dropped. Three prompt sets written for this project (`configs/data/replay_prompts_v1.yaml` to `v3`: 163, 103 and 220 prompts, 79 held out); `tests/data/test_replay_prompts.py` checks that none repeats, within a set or across sets, and none is a chat-check question |
 | Weighted manifest mixtures (`data.mixture`) and a record shuffle buffer (`data.shuffle_buffer`) | IMPLEMENTED | the shuffle buffer was used in Run 1; mixtures are unit-tested only |
 | Web scraping | NOT IMPLEMENTED | deliberately absent |
 
