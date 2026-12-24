@@ -6,12 +6,11 @@ import importlib.util
 import json
 from pathlib import Path
 
-
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_injection.py"
 CASES = Path(__file__).resolve().parents[2] / "configs" / "evaluation" / "injection_v1.yaml"
 
 
-def _script():  # noqa: ANN202 - a module loaded from a path
+def _script():
     spec = importlib.util.spec_from_file_location("eval_injection", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

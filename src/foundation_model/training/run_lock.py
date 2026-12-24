@@ -235,11 +235,9 @@ def hold_run_lock(run_dir: Path, *, run_id: str, config_sha256: str,
     try:
         yield record
     finally:
-        try:
+        with contextlib.suppress(OSError):  # the lock is still removed below
             (run_dir / ENDED_FILE).write_text(json.dumps({**record, "ended_at": _now_iso()}, indent=2) + "\n",
                                               encoding="utf-8")
-        except OSError:
-            pass  # the lock is still removed below
         current = _read_json(lock_path)
         if current is not None and current.get("pid") == pid and current.get("acquired_at") == record["acquired_at"]:
             lock_path.unlink(missing_ok=True)

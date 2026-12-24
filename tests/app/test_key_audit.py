@@ -35,7 +35,7 @@ def test_the_key_commands_write_audit_entries(tmp_path: Path, capsys: pytest.Cap
     token = next(word for word in capsys.readouterr().out.split() if word.startswith("asb_"))
     assert dispatch(["server", "keys", "revoke", "laptop", "--home", str(home.root)]) == 0
     entries = AuditLog(home.audit_dir).tail(10)
-    assert [(e["event"], e["key_name"], e["scopes"] if "scopes" in e else None) for e in entries] == [
+    assert [(e["event"], e["key_name"], e.get("scopes")) for e in entries] == [
         ("key_created", "laptop", ["chat"]), ("key_revoked", "laptop", None)]
     text = (home.audit_dir / "audit.jsonl").read_text(encoding="utf-8")
     assert token not in text and token[:8] not in text

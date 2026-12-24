@@ -6,8 +6,8 @@ tests check the connection, the key handling and the REMOTE labelling, never ans
 from __future__ import annotations
 
 import contextlib
-import json
 import io
+import json
 import socket
 import stat
 import threading

@@ -18,8 +18,13 @@ from http_testkit import FileServer
 
 from foundation_model.adapters.lora import ADAPTER_CONFIG_FILE
 from foundation_model.app import catalog
-from foundation_model.app.adapter import (adapter_candidates, adapter_places, adapter_state, install_adapter,
-                                          installed_copy)
+from foundation_model.app.adapter import (
+    adapter_candidates,
+    adapter_places,
+    adapter_state,
+    install_adapter,
+    installed_copy,
+)
 from foundation_model.app.catalog import ADAPTERS_DIR, RUN_002_ADAPTER, CatalogError, PinnedAdapter, resolve
 from foundation_model.app.chat import ChatOptions, pick_adapter
 from foundation_model.app.store import Store

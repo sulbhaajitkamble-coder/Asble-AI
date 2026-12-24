@@ -11,7 +11,7 @@ import yaml
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_chat_checks.py"
 
 
-def _script():  # noqa: ANN202 - a module loaded from a path
+def _script():
     spec = importlib.util.spec_from_file_location("eval_chat_checks", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

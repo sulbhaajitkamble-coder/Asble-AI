@@ -11,7 +11,7 @@ import yaml
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "generate_replay.py"
 
 
-def _script():  # noqa: ANN202 - a module loaded from a path
+def _script():
     spec = importlib.util.spec_from_file_location("generate_replay", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

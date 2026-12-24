@@ -190,9 +190,8 @@ def test_the_trainer_refuses_before_the_gate_and_holds_the_lock_while_it_runs(tm
         return "summary"
 
     monkeypatch.setattr(trainer_module.Trainer, "_run_approved", stub_run)
-    with _hold(tmp_path / "runs" / "another-run"):
-        with pytest.raises(RunActiveError, match="another-run"):
-            trainer_module.Trainer(config, request).run()
+    with _hold(tmp_path / "runs" / "another-run"), pytest.raises(RunActiveError, match="another-run"):
+        trainer_module.Trainer(config, request).run()
     assert gate == [] and not run.exists()  # refused before the gate counted a run, and nothing was written
     assert trainer_module.Trainer(config, request).run() == "summary"
     lock = seen["lock"]
