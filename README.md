@@ -294,7 +294,7 @@ approval records and checkpoints refer to them.
 | Evaluation (perplexity, multiple choice, verified-answer tasks in plain and chat format, likelihood of recorded replies, statistics, honest reports) | Implemented. Results exist for Run 1 and for the imported 1.5B model on the held-out synthetic tasks; no public benchmark has been run |
 | Open-model import (safetensors reader, Qwen2 weight importer, pretrained BPE tokenizer wrapper, ChatML template) | Implemented; on three test prompts the imported 1.5B model matches an independent reference implementation (largest logit difference 7.2e-05, same top token at every position) |
 | Terminal chat (`asble`) and its one-command installers (`install.sh` for Linux, `install.ps1` for Windows) | Implemented. The chat runs imported models on the CPU: a catalog of 16 open models (`asble models`), downloaded only on request, each file checked against a pinned SHA-256, stored in bf16, int8 or int4. Five of them have been run with their real weights ([docs/MODEL_CHECKS.md](docs/MODEL_CHECKS.md)). The Linux installer ran end to end on Ubuntu 24.04 with the model already in place; the Windows installer has **not been run on Windows yet** |
-| LoRA adapters (training, saving, loading, merging; the base checkpoint is never changed) | Implemented and tested. Run 2 (2026-12-23) was their first training with real updates; see the [report](docs/RUN_002_REPORT.md). Its adapter is published on the [`adapter-run-002`](https://github.com/sulbhaajitkamble-coder/Asble-AI/tree/adapter-run-002) branch |
+| LoRA adapters (training, saving, loading, merging; the base checkpoint is never changed) | Implemented and tested. Run 2 (2026-12-23) was their first training with real updates; see the [report](docs/RUN_002_REPORT.md). Its adapter is published on the [`adapter-run-002`](https://github.com/sulbhaajitkamble-coder/Asble-AI/tree/adapter-run-002) branch. Run 3 (2026-12-24) matched it on the tasks and did much better on plain-worded arithmetic, but made as many false claims about itself, so Run 2's adapter stays the published one ([report](docs/RUN_003_REPORT.md)) |
 | Code-execution scoring | Partially implemented: opt-in only, in a best-effort sandbox that is **not a security boundary** |
 | Pre-training / SFT / DPO trainers | Pre-training ran for real once (Run 1). LoRA SFT ran for real once (Run 2). Full SFT and DPO are implemented and run end to end in dry-run tests with a no-op optimizer, but have **never run with real updates** |
 | Training controls (health monitor, stop command, resource budgets, preflight, protected `original`/`best` checkpoints, checkpoint tools) | Implemented, tested and used in Run 1 |
@@ -486,6 +486,7 @@ The engine, the models and training:
 * [Run 1 completion report](docs/RUN_001_REPORT.md)
 * [Run 2 plan (LoRA fine-tune of the 1.5B model)](docs/RUN_002_PLAN.md)
 * [Run 2 completion report](docs/RUN_002_REPORT.md)
+* [Run 3 plan](docs/RUN_003_PLAN.md) and [completion report](docs/RUN_003_REPORT.md)
 * [Running Asble on your own server](docs/DEPLOY_VPS.md)
 * [The `asble` terminal app: design, model catalog, storage](docs/CLI_DESIGN.md)
 * [Model checks: four catalog models on real weights](docs/MODEL_CHECKS.md)

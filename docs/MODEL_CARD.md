@@ -116,6 +116,11 @@ of the repository (66 MB, Apache-2.0, pinned by commit and SHA-256). The install
 
 The full report is [RUN_002_REPORT.md](RUN_002_REPORT.md).
 
+A second adapter, Run 3 (2026-12-24), scored the same on the direct answers (70.7%), 92.7% step by
+step, and 98 of 100 on arithmetic asked in plain words (Run 2: 82), but in the chat checks it made
+as many false claims about itself as Run 2 (5 of 22 replies). It is not published; see
+[RUN_003_REPORT.md](RUN_003_REPORT.md).
+
 ## Licence of this project's own work
 
 The project's code is under the MIT licence (see `LICENSE`), and so are its `asble-small`
