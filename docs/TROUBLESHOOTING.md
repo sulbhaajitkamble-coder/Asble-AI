@@ -36,6 +36,28 @@ sudo journalctl -u asble-server -n 50 --no-pager
 
 `sudo asble server status` shows whether it answers, the selected profile and the installed models.
 
+**`another program already listens on 127.0.0.1:8000`** while installing. Another service on the
+machine uses that port, and the installer changed nothing about it. Give Asble another port, run the
+same install command again, and use that port in the SSH tunnel too (`-L 8010:127.0.0.1:8010`):
+
+```bash
+sudo asble server config --set port=8010
+```
+
+**`the server did not answer on 127.0.0.1:8000; the lines above are its log`** while installing. The
+service started but did not come up; the log lines printed above that message say why (the same
+lines as `sudo journalctl -u asble-server -n 50 --no-pager`).
+
+**`the server's user asble cannot run Asble with /opt/asble/venv/bin/python, which was made from ...`**
+while installing. The Python environment was made with a Python that only root can reach, such as one
+in `/root` (pyenv, for example), so the service user cannot start it. Make `python3` the system's
+(`/usr/bin/python3`; on Debian or Ubuntu `sudo apt-get install -y python3 python3-venv`), delete the
+environment and run the install command again: models, keys and settings are kept.
+
+```bash
+sudo rm -rf /opt/asble/venv
+```
+
 **`host header not allowed (see allowed_hosts in the server settings)`.** You reached the server through
 a domain name (a reverse proxy) that it does not know. Add it:
 

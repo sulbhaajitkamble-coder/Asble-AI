@@ -52,7 +52,7 @@ short conversation).
 | Update | run the same command again: only the code changes | run the same command again |
 | Undo an update | the same command, ending in `\| sudo bash -s -- --rollback` | first `set ASBLE_ACTION=rollback`, then the same command |
 | Remove it | the same command, ending in `\| sudo bash -s -- --uninstall`; your models, settings and keys stay in `/opt/asble` (delete it to remove them too) | first `set ASBLE_ACTION=uninstall`, then the same command; your models, settings and keys stay in `%LOCALAPPDATA%\Asble` (delete it to remove them too) |
-| Tested | end to end on Ubuntu 24.04, including the published command fetching from GitHub, with the model already in place (the 3.1 GB download was tested only in part); **not yet on a VPS**, and the server option (`--server`) not yet under systemd | **not run on Windows yet**; under PowerShell 7.4 on Linux, its steps ran up to the Windows-only Path change |
+| Tested | end to end on Ubuntu 24.04, including the published command fetching from GitHub, with the model already in place (the 3.1 GB download was tested only in part); **not yet on a VPS**, and the server option (`--server`) rehearsed with a stand-in for systemd, not yet under a real one | **not run on Windows yet**; under PowerShell 7.4 on Linux, its steps ran up to the Windows-only Path change |
 
 In PowerShell, `$env:ASBLE_ACTION='uninstall'` replaces `set ASBLE_ACTION=uninstall`. `repair` builds the
 Python environment again. More detail, options and a manual install:

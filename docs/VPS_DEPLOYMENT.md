@@ -15,8 +15,15 @@ are clients: they hold no model and connect over an authenticated HTTPS or SSH-t
 
 Status: **IMPLEMENTED**, and tested here with a stand-in for systemd. The server itself, its keys, the
 router, streaming and the remote client were run for real, against real models, in a Linux container (4
-vCPU, 16 GB). The systemd service was started and removed through a stand-in for `systemctl`. It has
-**not yet been run on a real VPS**.
+vCPU, 16 GB). The one-command server install was rehearsed end to end in an Ubuntu 24.04 container
+(Python 3.12.3), with a stand-in for `systemctl` that starts the service the way its unit file says: as
+the `asble` user, with no capabilities and NoNewPrivileges, the system read-only except `/opt/asble`,
+a private `/tmp`, `/home` and `/root` hidden, a minimal `/dev`, two CPUs and a 5859M memory limit. It
+covered a first install with the model already in place, a second run after a failed one, an
+upgrade from the version of 23 December, a second client with its own key, a stop and start, and the
+uninstall. The unit file passes `systemd-analyze verify`, and `systemd-analyze security` rates it
+3.0 (OK). Not emulated: `RestrictAddressFamilies=`, `RestrictNamespaces=` and the other kernel-level
+restrictions, and `Restart=`. It has **not yet been run on a real VPS or by a real systemd**.
 
 ## What the server needs
 

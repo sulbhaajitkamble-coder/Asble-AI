@@ -196,7 +196,10 @@ server log.
   limit. Neither server has TLS of its own: use the SSH tunnel or a TLS reverse proxy.
 * No automated security scanner (DAST) has been run against either server (the scanner available
   here had no API key). The Asble Server has been run only on loopback in the development
-  container, never on a VPS or under systemd.
+  container, never on a VPS or by a real systemd. Its service sandbox was emulated there (the
+  `asble` user with no capabilities and NoNewPrivileges, the system read-only except
+  `/opt/asble`, private `/tmp`, `/home` and `/root` hidden, a minimal `/dev`); the
+  address-family and namespace restrictions were not.
 * Model behaviour (refusals, following the untrusted-data markers) has not been evaluated. The
   models are small, and they can follow instructions they find in documents or files.
 * Plugins have no sandbox (section 10).
