@@ -1,0 +1,6 @@
+#!/bin/sh
+# Refuses a commit whose added lines look like an API key, a token or a private key.
+# Turn it on in your copy of the repository with:  git config core.hooksPath .githooks
+python=python3
+command -v "$python" >/dev/null 2>&1 || python=python
+exec "$python" "$(git rev-parse --show-toplevel)/scripts/check_secrets.py"

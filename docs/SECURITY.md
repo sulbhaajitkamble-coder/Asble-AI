@@ -131,6 +131,14 @@ server log.
   automatically. `.env`, `artifacts/*` (checkpoints, tokenizers, reports), `data/`, `runs/` and
   weight files are git-ignored.
 * Tests use synthetic keys (for example `"AKIA" + "Q" * 16`), never real ones.
+* `scripts/check_secrets.py` finds what looks like a credential: Asble API keys, Hugging Face,
+  OpenAI, Anthropic and GitHub tokens, AWS access key ids and private key blocks. It names the file,
+  the line and the kind, never the credential. The pre-commit hook in `.githooks/` runs it on the
+  lines a commit adds and refuses the commit when it finds one; turn it on in your copy with
+  `git config core.hooksPath .githooks`. `python scripts/check_secrets.py --all` checks every
+  tracked file, and a test runs that check, so the test suite fails if a credential is committed.
+  A documented example that is not a real key can end its line with `secret-scan: allow`; a real
+  key is revoked, never allowed.
 * Training data must be described by a manifest whose licence review and authorisation are
   recorded by the owner. Personal data is flagged in the manifest for the owner's review; the
   code does not decide whether it may be used.

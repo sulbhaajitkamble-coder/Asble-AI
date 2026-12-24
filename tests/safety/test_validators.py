@@ -81,8 +81,8 @@ def test_streaming_redactor_bounds_its_holdback() -> None:
 
 # Synthetic secrets whose patterns contain whitespace (not real keys or passwords).
 SPANNING = {
-    "private_key": "key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsynthetic0123456789\nQWERTYsynthetic9876543210\n-----END RSA PRIVATE KEY-----\ndone",
-    "truncated_private_key": "key:\n-----BEGIN PRIVATE KEY-----\nMIIEowIBAAKCAQEAsynthetic0123456789\nQWERTY",
+    "private_key": "key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsynthetic0123456789\nQWERTYsynthetic9876543210\n-----END RSA PRIVATE KEY-----\ndone",  # secret-scan: allow
+    "truncated_private_key": "key:\n-----BEGIN PRIVATE KEY-----\nMIIEowIBAAKCAQEAsynthetic0123456789\nQWERTY",  # secret-scan: allow
     "bearer_token": "use Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789 now",
     "credential_assignment": "the password: hunter2hunter2 is set",
 }
