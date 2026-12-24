@@ -926,6 +926,73 @@ def _remote_models(args: argparse.Namespace) -> int:
     return 0
 
 
+def _admin_call(args: argparse.Namespace, call: Callable[[Any], Any]) -> Any:
+    """Run an admin call; a key without the admin scope gets the way to add one, not just the refusal."""
+    from foundation_model.services.remote import RemoteError
+
+    client = _remote_store(args).client(args.server)
+    try:
+        return call(client)
+    except RemoteError as exc:
+        if exc.status != 403:
+            raise
+        raise RemoteError(
+            f"the key for {client.config.name} may use models but not change the server. This needs a key with the "
+            "admin scope. On the server: sudo asble server keys create owner --scope admin. Here: asble remote add "
+            f"{client.config.name}-admin {client.config.url} --key-stdin, then add --server {client.config.name}-admin "
+            "to this command. Keep that key on this computer only.", 403) from exc
+
+
+def _remote_profile_use(args: argparse.Namespace) -> int:
+    data = as_dict(_admin_call(args, lambda client: client.select_profile(args.name)))
+    print(f"the server's default profile is now {data.get('selected')} ({data.get('title')}); requests that name "
+          "no model use it")
+    return 0
+
+
+def _remote_profile_list(args: argparse.Namespace) -> int:
+    data = _remote_store(args).client(args.server).profiles()
+    if args.json:
+        _json(data)
+        return 0
+    rows = [[("* " if p.get("profile") == data.get("selected") else "  ") + str(p.get("profile")),
+             str(p.get("actual_model") or p.get("model_ref") or ""), str(p.get("precision") or ""),
+             "yes" if p.get("installed") else "no", str(p.get("inference") or "")]
+            for p in data.get("profiles") or [] if isinstance(p, dict)]
+    print(_table(rows, ["profile", "model", "precision", "installed", "runs"]))
+    print("* the server's default (asble remote profile use NAME changes it, with an admin key)")
+    return 0
+
+
+def _remote_load(args: argparse.Namespace) -> int:
+    print(f"loading {args.model} on the server (this can take a few minutes for a big model) ...", flush=True)
+    data = as_dict(_admin_call(args, lambda client: client.load(args.model, adapter=not args.no_adapter,
+                                                                 context=args.context)))
+    loaded = as_dict(data.get("loaded"))
+    print(f"loaded {loaded.get('model', args.model)}" + (f" ({loaded['precision']})" if loaded.get("precision") else "")
+          + (" with its fine-tuned adapter" if loaded.get("adapter") else "")
+          + (f" in {loaded['load_seconds']} s" if loaded.get("load_seconds") is not None else ""))
+    return 0
+
+
+def _remote_unload(args: argparse.Namespace) -> int:
+    data = as_dict(_admin_call(args, lambda client: client.unload()))
+    print("the server unloaded its model; its memory is free" if data.get("unloaded") else
+          "the server had no model loaded")
+    return 0
+
+
+def _remote_logs(args: argparse.Namespace) -> int:
+    events = _admin_call(args, lambda client: client.audit(args.lines))
+    if args.json:
+        _json(events)
+        return 0
+    for event in events:
+        rest = " ".join(f"{k}={v}" for k, v in event.items() if k not in ("ts", "event"))
+        print(f"{event.get('ts')}  {event.get('event'):<20} {rest}")
+    return 0
+
+
 def _remote_usage(args: argparse.Namespace) -> int:
     _json(_remote_store(args).client(args.server).usage())
     return 0
@@ -1217,6 +1284,28 @@ def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
     models.add_argument("server", nargs="?")
     usage = _cmd(sub, group, "usage", "Your key's usage this month.", _remote_usage)
     usage.add_argument("server", nargs="?")
+    profile = _cmd(sub, group, "profile", "The server's profiles: list them, or choose its default (admin key).",
+                   lambda a: 0)
+    profile_sub = profile.add_subparsers(dest="profile_command", metavar="list|use", required=True)
+    listing = profile_sub.add_parser("list", help="the profiles and what each runs")
+    use_profile = profile_sub.add_parser("use", help="make NAME the server's default profile (admin key)")
+    use_profile.add_argument("name", help="light | pro | max, or another profile on the server")
+    for command, func in ((listing, _remote_profile_list), (use_profile, _remote_profile_use)):
+        command.add_argument("--server", help="which server (default: the one selected with asble remote use)")
+        command.add_argument("--home")
+        command.set_defaults(func=func)
+    listing.add_argument("--json", action="store_true")
+    load = _cmd(sub, group, "load", "Load a model on the server now, so the next answer does not wait (admin key).",
+                _remote_load)
+    load.add_argument("model", help="a profile (asble-pro) or a model on the server")
+    load.add_argument("--no-adapter", action="store_true", help="without the profile's fine-tuned adapter")
+    load.add_argument("--context", type=int, help="context length to load it with (default: the profile's)")
+    unload = _cmd(sub, group, "unload", "Free the server's model memory (admin key).", _remote_unload)
+    logs = _cmd(sub, group, "logs", "The server's audit log: keys refused, models loaded, settings changed "
+                                    "(admin key).", _remote_logs, json_output=True)
+    logs.add_argument("-n", "--lines", type=int, default=40)
+    for command in (load, unload, logs):
+        command.add_argument("--server", help="which server (default: the one selected with asble remote use)")
     chat = _cmd(sub, group, "chat", "Chat with the server's models (streamed; answers are labelled REMOTE).",
                 _remote_chat)
     _chat_args(chat)

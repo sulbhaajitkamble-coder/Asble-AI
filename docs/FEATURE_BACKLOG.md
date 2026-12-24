@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 264 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 199 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 265 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 198 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -30,7 +30,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 15 | [Logging and audit](#15-logging-and-audit) | 18 | 10 | 0 | 0 | 8 | 0 |
 | 16 | [Command line](#16-command-line) | 17 | 10 | 1 | 0 | 6 | 0 |
 | 17 | [Terminal interface](#17-terminal-interface) | 17 | 11 | 1 | 0 | 5 | 0 |
-| 18 | [Remote client](#18-remote-client) | 17 | 13 | 0 | 0 | 4 | 0 |
+| 18 | [Remote client](#18-remote-client) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 19 | [Windows client](#19-windows-client) | 17 | 1 | 6 | 0 | 10 | 0 |
 | 20 | [Installers and updates](#20-installers-and-updates) | 17 | 6 | 4 | 0 | 7 | 0 |
 | 21 | [Backups and restore](#21-backups-and-restore) | 17 | 9 | 0 | 0 | 8 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 10 | 2 | 0 | 5 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **264** | **41** | **1** | **199** | **9** |
+| | **All** | **514** | **265** | **41** | **1** | **198** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -1948,7 +1948,7 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: services/remote.py, services/sessions.py
   - Security: talks to the owner's server with a key stored in a 0600 file
   - Done when: A changed certificate is refused
-- **REMOTE-017 Remote admin from the client**: NOT IMPLEMENTED · P2 · complexity S
+- **REMOTE-017 Remote admin from the client**: IMPLEMENTED · P2 · complexity S
   - Purpose: Client commands for the API's admin endpoints (load, unload, profile)
   - Benefit: No SSH needed for routine changes
   - Depends on: API

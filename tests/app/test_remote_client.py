@@ -6,6 +6,7 @@ tests check the connection, the key handling and the REMOTE labelling, never ans
 from __future__ import annotations
 
 import contextlib
+import json
 import io
 import socket
 import stat
@@ -211,3 +212,35 @@ def test_a_key_from_the_environment_is_not_stored(laptop: Home, monkeypatch: pyt
     assert store.selected_name() == "office"
     store.remove("office")
     assert not store.key_path("office").exists() and store.selected_name() == "vps"
+
+
+def test_an_admin_key_changes_the_server_from_the_client(server_home: Home, laptop: Home, token: str,
+                                                         capsys: pytest.CaptureFixture[str]) -> None:
+    from foundation_model.services.profiles import ProfileStore
+
+    admin = KeyStore(server_home.keys_path).create("owner", ["admin"])[1]
+    with running_server(server_home) as url:
+        store = RemoteStore(laptop)
+        store.add("vps", url, key=token)
+        store.add("vps-admin", url, key=admin)
+        home = ["--home", str(laptop.root)]
+        assert dispatch(["remote", "profile", "use", "max", *home]) == 1  # a chat key may not
+        refused = capsys.readouterr().err
+        assert "admin scope" in refused and f"asble remote add vps-admin {url} --key-stdin" in refused
+        assert dispatch(["remote", "profile", "use", "max", "--server", "vps-admin", *home]) == 0
+        assert "default profile is now max" in capsys.readouterr().out
+        assert ProfileStore(server_home).selected_name() == "max"
+        assert dispatch(["remote", "profile", "list", *home]) == 0  # listing needs only a chat key
+        assert "* max" in capsys.readouterr().out
+        assert dispatch(["remote", "load", "qwen2.5-1.5b", "--server", "vps-admin", *home]) == 0
+        assert "loaded qwen2.5-1.5b" in capsys.readouterr().out
+        assert store.client("vps").status()["model"]["model"] == "qwen2.5-1.5b"
+        assert dispatch(["remote", "unload", "--server", "vps-admin", *home]) == 0
+        assert "unloaded its model" in capsys.readouterr().out
+        assert dispatch(["remote", "unload", "--server", "vps-admin", *home]) == 0
+        assert "had no model loaded" in capsys.readouterr().out
+        assert dispatch(["remote", "logs", "--server", "vps-admin", "--json", *home]) == 0
+        events = [e["event"] for e in json.loads(capsys.readouterr().out)]
+        assert {"profile_selected", "admin_load", "admin_unload", "scope_denied"} <= set(events)
+        assert dispatch(["remote", "profile", "use", "nonexistent", "--server", "vps-admin", *home]) == 1
+        assert "nonexistent" in capsys.readouterr().err

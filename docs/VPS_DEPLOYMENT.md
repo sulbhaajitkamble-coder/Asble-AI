@@ -146,6 +146,28 @@ asble remote chat
 Answers are labelled **REMOTE**, with where they ran (`vps`) and which model wrote them. `asble remote test`
 checks the connection and the key, and `asble remote status` shows the server.
 
+**5. Optional: change the server from here.** A key with the admin scope can choose the server's
+default profile, load or unload a model and read the audit log, without SSH. Create it on the server:
+
+```bash
+sudo asble server keys create owner --scope admin
+```
+
+Add it on this computer under a second name, so the everyday name keeps the chat key:
+
+```bash
+asble remote add vps-admin http://127.0.0.1:8000
+```
+
+```bash
+asble remote profile use max --server vps-admin
+```
+
+`asble remote load asble-max --server vps-admin` loads the model before the first question,
+`asble remote unload --server vps-admin` frees its memory, and `asble remote logs --server vps-admin`
+shows the audit log. `asble remote profile list` works with either key. Keep the admin key on your
+own computer only: with it, anyone can change what the server runs.
+
 ### Optional: HTTPS through a reverse proxy
 
 To reach the server without a tunnel, a TLS reverse proxy on the same machine can forward one domain

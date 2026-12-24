@@ -239,6 +239,28 @@ class RemoteClient:
     def usage(self) -> dict[str, Any]:
         return as_dict(self._request("GET", "/v1/usage", timeout=30))
 
+    # ------------------------------------------------------------------ admin calls (a key with the admin scope)
+    def select_profile(self, name: str) -> dict[str, Any]:
+        """Make ``name`` the server's default profile."""
+        return as_dict(self._request("POST", "/api/v1/server/profile", json_body={"profile": name}, timeout=30))
+
+    def load(self, model: str, *, adapter: bool = True, context: int | None = None) -> dict[str, Any]:
+        """Load a model (a profile or a model on the server) now, so the next answer does not wait for it."""
+        body: dict[str, Any] = {"model": model, "adapter": adapter}
+        if context:
+            body["context"] = context
+        return as_dict(self._request("POST", "/api/v1/server/models/load", json_body=body, timeout=900))
+
+    def unload(self) -> dict[str, Any]:
+        """Free the loaded model's memory."""
+        return as_dict(self._request("POST", "/api/v1/server/models/unload", timeout=300))
+
+    def audit(self, count: int = 50) -> list[dict[str, Any]]:
+        """The server's latest audit events (never keys or conversations)."""
+        data = as_dict(self._request("GET", f"/api/v1/server/audit?count={max(1, min(int(count), 500))}", timeout=30))
+        events = data.get("events")
+        return [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
+
     def explain(self, model: str | None, text: str, *, allow_external: bool = False,
                 private: bool = False) -> dict[str, Any]:
         body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": text}],

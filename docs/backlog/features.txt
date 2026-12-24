@@ -388,7 +388,7 @@ Stopping a remote answer | Ctrl+C stops showing the answer | Control over long a
 Binary uploads | Upload PDFs and images | Ask about any document | MEMORY | L | Uploaded files need size limits and scanning | P3 | A PDF's text is extracted and used | N
 Conversations on several devices | Continue a conversation on another computer | Work from anywhere | SESSIONS | M | Conversations would then be stored on the server | P3 | A conversation started on one client continues on another | N
 Certificate pinning | Pin the server's certificate | Protects against a compromised certificate authority | | S | | P3 | A changed certificate is refused | N
-Remote admin from the client | Client commands for the API's admin endpoints (load, unload, profile) | No SSH needed for routine changes | API | S | Admin key needed | P2 | `asble remote profile use max` works with an admin key | N
+Remote admin from the client | Client commands for the API's admin endpoints (load, unload, profile) | No SSH needed for routine changes | API | S | Admin key needed | P2 | `asble remote profile use max` works with an admin key | I
 
 == WINDOWS: Windows client
 deps: install.ps1
