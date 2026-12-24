@@ -121,6 +121,14 @@ step, and 98 of 100 on arithmetic asked in plain words (Run 2: 82), but in the c
 as many false claims about itself as Run 2 (5 of 22 replies). It is not published; see
 [RUN_003_REPORT.md](RUN_003_REPORT.md).
 
+The light profile's model, Qwen3-0.6B, had its own adapter run, Run 4 (2026-12-24, thinking off).
+It answered 70.9% of the direct questions and 93.3% step by step, against the base model's 50.1%
+and 74.3%, and 92 of 100 plain-worded sums (79). But the base model's own replies to held-out
+general prompts became 24–27% less likely under it (nats per token), where the rule written
+before the run allowed 5%: it drifted from the base model's way of answering. It is not
+published, and the light profile runs the base model with no adapter; see
+[RUN_004_REPORT.md](RUN_004_REPORT.md).
+
 ## Licence of this project's own work
 
 The project's code is under the MIT licence (see `LICENSE`), and so are its `asble-small`

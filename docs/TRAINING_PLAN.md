@@ -14,6 +14,11 @@
 > * **Run 3** ([RUN_003_PLAN.md](RUN_003_PLAN.md), results in [RUN_003_REPORT.md](RUN_003_REPORT.md)) matched
 >   Run 2 on the tasks and did much better on plain-worded arithmetic, but made as many false claims about
 >   itself, so by the rule written before it ran, Run 2 stays the published adapter.
+> * **Run 4** ([RUN_004_PLAN.md](RUN_004_PLAN.md), results in [RUN_004_REPORT.md](RUN_004_REPORT.md))
+>   fine-tuned the light profile's Qwen3-0.6B. It raised the task scores well above the base
+>   model's (70.9% against 50.1% direct, 93.3% against 74.3% step by step), but it moved 24–27% away
+>   from the base model's own replies to general prompts, where the rule allowed 5%. So the light
+>   profile keeps running the base model alone, and the adapter is not published.
 >
 > The sections below are kept as written. Where they say something is not built yet, the
 > update above wins.

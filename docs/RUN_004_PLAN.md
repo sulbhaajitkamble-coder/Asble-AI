@@ -9,6 +9,9 @@ until you thing its enogh or limits aabout to run out", then "Do all more and al
 approval record (`artifacts/runs/run-004-asble-light-lora.approval.yaml`) quotes that request
 and was filled in by the assistant.
 
+The run finished on 2026-12-24; its results and the decision are in
+[RUN_004_REPORT.md](RUN_004_REPORT.md). The plan below is kept as written.
+
 ## The model before training
 
 Measured on 2026-12-24 with the same held-out questions, greedy decoding and system prompt as
