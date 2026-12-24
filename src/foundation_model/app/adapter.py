@@ -1,10 +1,12 @@
-"""This project's published LoRA adapter: is it installed, and installing it.
+"""This project's published LoRA adapters: is one installed, and installing it.
 
 A catalog model may carry a :class:`~foundation_model.app.catalog.PinnedAdapter`: a fine-tune
-that this project trained and published (``medium`` carries the Run 2 adapter).  It lives in
-``ASBLE_HOME/adapter``, where :func:`foundation_model.app.chat.pick_adapter` finds it and applies
-it to the weights it was trained on, or to an int8 or int4 copy of the same model (on that copy's
-approximated weights), and to nothing else.  ``asble pull`` and the installers fetch it after the
+that this project trained and published (``medium`` carries the Run 2 adapter).  Each lives in its
+own folder: ``ASBLE_HOME/adapter`` for the Run 2 adapter (where the installers put it),
+``ASBLE_HOME/adapters/<model>`` for those published after it.
+:func:`foundation_model.app.chat.pick_adapter` looks in all of them and applies the one trained on
+the weights it loads, or on another precision of the same model (an int8 or int4 copy runs it on
+approximated weights), and nothing else.  ``asble pull`` and the installers fetch it after the
 model, unless told ``--no-adapter``; ``asble --no-adapter`` answers without it.
 
 Installing never replaces a different adapter that is already there, and downloads nothing
@@ -21,12 +23,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from foundation_model.app.catalog import CatalogModel, PinnedAdapter
+from foundation_model.app.catalog import ADAPTERS_DIR, CatalogModel, PinnedAdapter
 from foundation_model.app.store import InstalledModel, Store
 from foundation_model.interop.base_model import FetchError, download_pinned
 
-__all__ = ["AdapterState", "adapter_for", "adapter_match", "adapter_places", "adapter_state", "install_adapter",
-           "installed_copy"]
+__all__ = ["ADAPTERS_DIR", "AdapterState", "adapter_candidates", "adapter_for", "adapter_home", "adapter_match",
+           "adapter_places", "adapter_state", "install_adapter", "installed_copy"]
 
 Event = Callable[[str, dict[str, Any]], None]
 
@@ -55,9 +57,39 @@ def adapter_for(model: CatalogModel | None, precision: str) -> PinnedAdapter | N
     return model.adapter
 
 
-def adapter_places(store: Store) -> list[Path]:
-    """The folders ``asble`` looks in for an installed adapter, in order."""
-    return [store.adapter_dir] + ([store.shared_home / "adapter"] if store.shared_home else [])
+def adapter_home(store: Store, adapter: PinnedAdapter) -> Path:
+    """The folder of this store that ``adapter`` is installed in."""
+    return store.home / adapter.folder
+
+
+def adapter_places(store: Store, adapter: PinnedAdapter | None = None) -> list[Path]:
+    """The folders ``asble`` looks in for an installed adapter, in order: for ``adapter``, its
+    folder in this store and in the installers' shared one; otherwise every folder that can hold
+    one (``adapter``, then each ``adapters/<model>``), this store's first.  A download still in
+    progress (``*.partial``) is never one of them."""
+    homes = [store.home] + ([store.shared_home] if store.shared_home else [])
+    if adapter is not None:
+        return [home / adapter.folder for home in homes]
+    places: list[Path] = []
+    for home in homes:
+        places.append(home / "adapter")
+        try:
+            children = sorted(child for child in (home / ADAPTERS_DIR).iterdir() if child.is_dir()
+                              and not child.name.startswith(".") and not child.name.endswith(".partial"))
+        except OSError:
+            children = []
+        places.extend(children)
+    return places
+
+
+def adapter_candidates(store: Store, model: InstalledModel) -> list[Path]:
+    """The folders to try for ``model``, in order: those of the adapter this project published for
+    it, then every other folder that can hold an adapter.  The chat applies the first one whose
+    adapter fits the model (:func:`adapter_match`), so the published adapter wins over another
+    adapter trained on the same weights."""
+    pinned = model.catalog.adapter if model.catalog is not None else None
+    ordered = (adapter_places(store, pinned) if pinned is not None else []) + adapter_places(store)
+    return list(dict.fromkeys(ordered))
 
 
 def adapter_match(directory: Path, model: InstalledModel) -> str | None:
@@ -101,8 +133,8 @@ def _holds(directory: Path, adapter: PinnedAdapter) -> bool | None:
 
 
 def installed_copy(store: Store, adapter: PinnedAdapter) -> Path | None:
-    """Where ``adapter`` is installed: this store's folder, or the installers' shared one."""
-    return next((place for place in adapter_places(store) if _holds(place, adapter)), None)
+    """Where ``adapter`` is installed: its folder in this store, or in the installers' shared one."""
+    return next((place for place in adapter_places(store, adapter) if _holds(place, adapter)), None)
 
 
 def adapter_state(store: Store, model: InstalledModel) -> AdapterState:
@@ -115,21 +147,22 @@ def adapter_state(store: Store, model: InstalledModel) -> AdapterState:
     place = installed_copy(store, adapter)
     if place is not None:
         return AdapterState("installed", adapter, place)
-    if _holds(store.adapter_dir, adapter) is False:
-        return AdapterState("other", adapter, store.adapter_dir)
-    return AdapterState("missing", adapter, store.adapter_dir)
+    target = adapter_home(store, adapter)
+    if _holds(target, adapter) is False:
+        return AdapterState("other", adapter, target)
+    return AdapterState("missing", adapter, target)
 
 
 def install_adapter(store: Store, adapter: PinnedAdapter, *, approved: bool,
                     url_for: Callable[[PinnedAdapter, str], str] | None = None, on_event: Event | None = None,
                     attempts: int = 6, timeout: float = 60.0, sleep: Callable[[float], None] = time.sleep) -> Path:
-    """Download ``adapter`` into ``store.adapter_dir``, each file checked against its pin.
+    """Download ``adapter`` into its folder of ``store``, each file checked against its pin.
 
     The files arrive in ``adapter.partial``, which is renamed only once both match, so an
     interrupted download resumes and a half-written adapter is never used.
     """
     emit = on_event or (lambda _kind, _data: None)
-    target = store.adapter_dir
+    target = adapter_home(store, adapter)
     if not approved:
         raise FetchError(f"not downloading {adapter.title} without the user's approval "
                          f"({adapter.download_bytes / 1e6:.0f} MB from github.com)")

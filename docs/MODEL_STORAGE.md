@@ -25,6 +25,7 @@ ASBLE_HOME/
                       metadata.json (where it came from: repository, revision, SHA-256 of every source
                       file, licence, who trained it, when it was imported, SHA-256 of the weights)
   adapter/            the Run 2 LoRA adapter for qwen2.5-1.5b (adapter_config.json, adapter.safetensors)
+  adapters/NAME/      an adapter published later for the model NAME (none is published yet)
   model/              the first installers' model folder (still read; same layout as models/NAME)
   downloads/          files being downloaded; once a model is converted into models/NAME, they are deleted
   settings.json       the default model; history (the chat's input history)

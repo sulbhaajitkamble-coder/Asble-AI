@@ -15,6 +15,7 @@ Layout::
     ASBLE_HOME/history            what you typed (readable by you only)
     ASBLE_HOME/model/             the model the older installers set up (still used)
     ASBLE_HOME/adapter/           the installers' LoRA adapter, if any
+    ASBLE_HOME/adapters/<model>/  LoRA adapters published later, one folder per model
 """
 
 from __future__ import annotations

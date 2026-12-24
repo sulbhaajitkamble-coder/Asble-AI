@@ -71,9 +71,9 @@ def _metadata(path: Path) -> dict[str, Any]:
 def _installed_adapter(store: Store, installed: InstalledModel) -> dict[str, Any] | None:
     """The adapter that ``asble`` would apply to this model, if one is installed and matches it."""
     from foundation_model.adapters.lora import ADAPTER_CONFIG_FILE
-    from foundation_model.app.adapter import adapter_match, adapter_places
+    from foundation_model.app.adapter import adapter_candidates, adapter_match
 
-    for directory in adapter_places(store):
+    for directory in adapter_candidates(store, installed):
         match = adapter_match(directory, installed)
         if match is not None:
             try:

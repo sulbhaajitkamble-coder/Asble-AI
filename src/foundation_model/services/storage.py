@@ -42,7 +42,7 @@ BACKUP_FORMAT = 1
 STATE_FILES = ("profiles.json", "router.json", "router.disabled", "providers.json", "remotes.json", "settings.json",
                "storage.json", "history")
 STATE_DIRS = ("server", "hub", "memory", "sessions", "plugins")  # server/ holds keys, usage and the audit log
-SKIP_DIRS = {"models", "model", "adapter", "downloads", "venv", "cache", "backups", "credentials"}
+SKIP_DIRS = {"models", "model", "adapter", "adapters", "downloads", "venv", "cache", "backups", "credentials"}
 
 
 def storage_manifest(home: Home, *, write: bool = False) -> dict[str, Any]:

@@ -76,6 +76,7 @@ clients print it. See [MODEL_ROUTING.md](MODEL_ROUTING.md).
 ```
 models/<name>/        converted weights + metadata.json (source repo, revision, file hashes, licence, trainer)
 adapter/              the Run 2 LoRA adapter
+adapters/<name>/      adapters published later, one folder per model (none yet)
 settings.json         the default model and the chat's settings
 storage.json          the storage manifest (asble storage manifest --write)
 profiles.json         user-defined profiles and the selected one

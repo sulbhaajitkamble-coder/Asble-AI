@@ -115,10 +115,10 @@ def find_model(store: Store, spec: str) -> tuple[InstalledModel | None, CatalogM
 
 
 def pick_adapter(store: Store, model: InstalledModel, options: ChatOptions) -> Path | None:
-    """The LoRA adapter to apply: ``--adapter``, else the installers' adapter if it was trained on
+    """The LoRA adapter to apply: ``--adapter``, else the first installed adapter that was trained on
     these weights or on another precision of the same imported model (it records their SHA-256 and
     source; see :func:`foundation_model.app.adapter.adapter_match`); ``--no-adapter`` turns it off."""
-    from foundation_model.app.adapter import adapter_match, adapter_places
+    from foundation_model.app.adapter import adapter_candidates, adapter_match
 
     if options.no_adapter:
         return None
@@ -127,7 +127,7 @@ def pick_adapter(store: Store, model: InstalledModel, options: ChatOptions) -> P
     if os.environ.get("ASBLE_ADAPTER"):
         candidates = [Path(os.environ["ASBLE_ADAPTER"]).expanduser()]
     else:
-        candidates = adapter_places(store)
+        candidates = adapter_candidates(store, model)
     return next((candidate for candidate in candidates if adapter_match(candidate, model) is not None), None)
 
 
@@ -280,7 +280,7 @@ class ChatApp:
             return False
         from foundation_model.app.adapter import adapter_places
 
-        return not any((place / "adapter_config.json").is_file() for place in adapter_places(self.store))
+        return not any((place / "adapter_config.json").is_file() for place in adapter_places(self.store, adapter))
 
     # ------------------------------------------------------------------ screen
     def welcome(self) -> None:

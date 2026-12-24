@@ -204,11 +204,18 @@ applied the same way, and only to the model whose weights' SHA-256 it records.
 
 `medium` carries the adapter this project published (Run 2): the catalog pins the commit of
 the `adapter-run-002` branch that holds it and the size and SHA-256 of both files. `asble pull
-medium` lists it in the plan and downloads it after the model when the model is stored in bf16
-(int8 and int4 copies cannot use it). For a model that is already installed, it offers just the
-adapter. It goes into `ASBLE_HOME/adapter`, in `adapter.partial` until both files match, and a
-different adapter that is already there is never replaced. `asble pull --no-adapter` skips it,
-and `asble --no-adapter` answers without it.
+medium` lists it in the plan and downloads it after the model; an int8 or int4 copy runs it on
+its approximated weights (it was measured on bf16). For a model that is already installed, it
+offers just the adapter. It goes into `ASBLE_HOME/adapter`, in `adapter.partial` until both files
+match, and a different adapter that is already there is never replaced. `asble pull --no-adapter`
+skips it, and `asble --no-adapter` answers without it.
+
+Each model keeps its own adapter. An adapter published for another model will go into
+`ASBLE_HOME/adapters/<model>` (the catalog entry names the folder), so installing it never
+touches the Run 2 adapter. The chat looks in `adapter` and in every `adapters/<model>` folder,
+in this store and then in the installers' one, and applies the first adapter that was trained on
+the weights it loads or on another precision of the same model, trying the folder of the
+adapter published for that model first; `--adapter DIR` still chooses one.
 
 Downloads come from `https://huggingface.co`, or from the mirror that `HF_ENDPOINT` names
 (https only; http only for localhost). The pinned SHA-256 of every file is checked whichever

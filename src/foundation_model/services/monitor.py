@@ -93,8 +93,9 @@ def directory_bytes(path: Path, *, limit_files: int = 200_000) -> int:
 
 def storage_report(home: Path) -> dict[str, Any]:
     """Disk use of ``ASBLE_HOME`` by part, and the free space on its file system."""
-    parts = {name: directory_bytes(home / name) for name in ("models", "adapter", "model", "downloads", "server",
-                                                             "cache", "backups", "venv", "sessions", "plugins")}
+    parts = {name: directory_bytes(home / name) for name in ("models", "adapter", "adapters", "model", "downloads",
+                                                             "server", "cache", "backups", "venv", "sessions",
+                                                             "plugins")}
     parts = {k: v for k, v in parts.items() if v}
     try:
         usage = shutil.disk_usage(home if home.exists() else home.parent)
