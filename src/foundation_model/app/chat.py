@@ -255,6 +255,7 @@ class ChatApp:
         self.last_write: LastWrite | None = None  # for /undo-write
         self.tools_on = options.tools  # /tools on|off
         self.tools: ChatTools | None = None
+        self._audit_warned = False
 
     # ------------------------------------------------------------------ models
     def open(self, model: InstalledModel) -> None:
@@ -296,10 +297,28 @@ class ChatApp:
             self.screen.warn(f"{self.model.label} cannot be given tools: its chat format has no tool-call markers. "
                              "Tools are off.")
         if self.tools_on:
-            self.tools = self.tools or ChatTools()
+            self.tools = self.tools or self._make_tools()
             self.session.tool_definitions = self.tools.definitions()
         else:
             self.session.tool_definitions = None
+
+    def _make_tools(self) -> ChatTools:
+        from foundation_model.services.audit import AuditLog
+        from foundation_model.services.paths import Home
+
+        return ChatTools(audit=AuditLog(Home.of(self.store).audit_dir).event)
+
+    def _record(self, calls: list[Any], decision: str, **fields: Any) -> None:
+        """Audit entries for ``calls``: the tool and what was decided, never the arguments or the result."""
+        if self.tools is None:
+            return
+        try:
+            for call in calls:
+                self.tools.record(call, decision, model=self.model.label if self.model else None, **fields)
+        except OSError as exc:
+            if not self._audit_warned:
+                self._audit_warned = True
+                self.screen.warn(f"The tool audit log could not be written ({_one_line(str(exc), 160)}).")
 
     def refresh_config(self) -> None:
         assert self.model is not None and self.session is not None
@@ -446,6 +465,7 @@ class ChatApp:
         """The model asked for tools: ask about each call, then stream its next reply."""
         assert self.model is not None and self.session is not None and turn.pending is not None
         if len(turn.steps) >= MAX_TOOL_ROUNDS:
+            self._record(turn.pending.calls, "not_offered", reason="round limit")
             self.session.drop_tools(turn)
             self.screen.warn(f"The model asked for tools again after {MAX_TOOL_ROUNDS} rounds in one answer; "
                              "stopped there, and nothing more was run.")
@@ -464,6 +484,7 @@ class ChatApp:
         """A result for each call: run after a yes, or saying why it did not run.  ``None``: the user
         pressed Ctrl-C at a question (nothing more runs)."""
         if self.tools is None or not self.tools_on:  # tools were turned off: nothing runs
+            self._record(calls, "not_offered", reason="tools off")
             return [ChatTools.not_run(call, "tools are off") for call in calls]
         results = []
         for index, call in enumerate(calls):
@@ -471,22 +492,33 @@ class ChatApp:
                 if index == MAX_CALLS_PER_REPLY:
                     self.screen.warn(f"The model asked for {len(calls)} tools in one reply; only the first "
                                      f"{MAX_CALLS_PER_REPLY} are offered.")
+                self._record([call], "not_offered", reason="call limit")
                 results.append(ChatTools.not_run(call, f"at most {MAX_CALLS_PER_REPLY} calls in one reply"))
                 continue
             problem = self.tools.problem(call)
             if problem is not None:
                 self.screen.warn(f"The model asked for {call_text(call)}, which cannot run: {_one_line(problem, 200)}")
+                self._record([call], "refused",
+                             reason="unknown tool" if call.name not in self.tools.registry else "invalid arguments")
                 results.append(ChatTools.not_run(call, problem))
                 continue
             try:
                 yes = self.screen.confirm(f"The model asks to run {call_text(call)}. Run it?", default=False, stop=True)
             except (KeyboardInterrupt, EOFError):
+                self._record(calls[index:], "not_offered", reason="stopped")
                 return None
             if not yes:
                 self.screen.note(f"{call.name} was not run.")
+                self._record([call], "declined")
                 results.append(ChatTools.not_run(call, DECLINED))
                 continue
-            result = self.tools.run(call)
+            try:
+                result = self.tools.run(call)
+            except KeyboardInterrupt:  # it started; the chat stopped waiting for it
+                self._record([call], "ran", reason="stopped")
+                self._record(calls[index + 1:], "not_offered", reason="stopped")
+                raise
+            self._record([call], "ran", result=result)
             if result.ok:
                 self.screen.ok(f"{call.name} → {_one_line(result.content, 200)}")
             else:
@@ -931,7 +963,7 @@ class ChatApp:
         if choice:
             self.screen.warn("Use /tools, /tools on or /tools off.")
             return
-        tools = self.tools = self.tools or ChatTools()  # kept, and closed when the chat ends
+        tools = self.tools = self.tools or self._make_tools()  # kept, and closed when the chat ends
         state = "on" if self.tools_on else ("off" if self.session.takes_tools else f"off ({self.model.label} cannot take them)")
         self.screen.panel(f"Tools: {state}", [(name, description) for name, description in tools.describe()],
                           notes=["Local and read-only. The model only asks; each call runs after you say yes."])

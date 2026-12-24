@@ -113,6 +113,9 @@ DeepSeek-R1, say so and keep tools off. When you switch to one, it gets the conv
 without the tool calls. `/save` writes each call and its result into the transcript. How well each model
 calls tools has not been measured.
 
+Each call is also recorded in the audit log, without its arguments or result: `asble tools log` lists
+what ran, what you declined and what was refused, and `asble tools run` is recorded the same way.
+
 ## Command groups
 
 | | Group | Commands | Status |
@@ -129,7 +132,7 @@ calls tools has not been measured.
 | J | DATASETS | none here; dataset tools are in `fm data` | NOT IMPLEMENTED |
 | K | CHECKPOINTS | `checkpoints list`, `verify` | IMPLEMENTED |
 | L | CONVERSATIONS (alias `sessions`) | `conversations list`, `show`, `export`, `delete` | IMPLEMENTED |
-| M | TOOLS | `tools list`, `run` (calculator, time, text statistics; models cannot call tools yet) | PARTIALLY IMPLEMENTED |
+| M | TOOLS | `tools list`, `run`, `log` (calculator, time, text statistics; in the chat a model asks for them with `/tools on`, each call after a yes) | IMPLEMENTED |
 | M | CODING MODE (`workspace`) | `code`, `workspace list`, `trust`, `untrust` | IMPLEMENTED |
 | N | MEMORY | `memory add`, `list`, `search`, `forget` (your documents, BM25 search, cited) | IMPLEMENTED |
 | O | STORAGE | `storage status`, `manifest`, `verify` | IMPLEMENTED |

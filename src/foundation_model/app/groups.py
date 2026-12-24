@@ -1376,12 +1376,12 @@ def _monitor_text(data: dict[str, Any]) -> str:
         lines.append(f"profiles {headroom.get('note')}")
         for row in headroom["profiles"]:
             row = as_dict(row)
-            model = f"{row.get('model')} {row.get('precision') or ''}".strip()
+            label = f"{row.get('model')} {row.get('precision') or ''}".strip()
             needs = f"needs {_size(row['needed_bytes'])}" if row.get("needed_bytes") else ""
             verdict = str(row.get("verdict"))
             if verdict == "not installed" and row.get("next_step"):
                 verdict += f" ({row['next_step']})"
-            lines.append(f"  {row.get('profile', ''):<8} {model:<20} {needs:<15} {verdict}")
+            lines.append(f"  {row.get('profile', ''):<8} {label:<20} {needs:<15} {verdict}")
     return "\n".join(lines)
 
 
@@ -1775,13 +1775,16 @@ def _tools_list(args: argparse.Namespace) -> int:
         _json(rows)
     else:
         print(_table([[r["name"], r["permission"], r["description"]] for r in rows], ["tool", "permission", "what"]))
-        print("\nTools run here only when you name them (asble tools run). Models cannot call tools through the server "
-              "API yet; generated code and shell commands are never run.")
+        print("\nA tool runs here only when you name it (asble tools run), or when a model asks for it in the chat "
+              "(/tools on) and you say yes. The server's API returns a model's calls without running them. Generated "
+              "code and shell commands are never run. asble tools log lists what ran.")
     return 0
 
 
 def _tools_run(args: argparse.Namespace) -> int:
+    from foundation_model.app.tools import audit_fields, result_decision
     from foundation_model.conversation.messages import ToolCall
+    from foundation_model.services.audit import AuditLog
     from foundation_model.tools.builtin import default_registry
     from foundation_model.tools.dispatcher import ToolDispatcher
     from foundation_model.tools.permissions import ToolPolicy
@@ -1795,8 +1798,38 @@ def _tools_run(args: argparse.Namespace) -> int:
         raise PlatformError("--args takes a JSON object, such as '{\"expression\": \"2+2\"}'")
     result = ToolDispatcher(registry, ToolPolicy.allow([args.name])).execute(ToolCall(name=args.name,
                                                                                        arguments=arguments))
-    print(result.content if hasattr(result, "content") else result)
-    return 0 if getattr(result, "ok", True) else 1
+    decision, reason = result_decision(result)
+    try:
+        AuditLog(_home(args).audit_dir).event("tool_call", **audit_fields(args.name, decision, source="command",
+                                                                          result=result, reason=reason))
+    except OSError as exc:
+        print(f"warning: the audit log could not be written ({exc})", file=sys.stderr)
+    print(result.content)
+    return 0 if result.ok else 1
+
+
+def _tools_log(args: argparse.Namespace) -> int:
+    from foundation_model.services.audit import AuditLog
+
+    entries = [e for e in AuditLog(_home(args).audit_dir).tail(1_000_000) if e.get("event") == "tool_call"]
+    entries = entries[-args.lines:] if args.lines > 0 else []
+    if args.json:
+        _json(entries)
+        return 0
+    if not entries:
+        print("No tool calls are recorded (the chat records each call it asks about; asble tools run records too).")
+        return 0
+
+    def outcome(entry: dict[str, Any]) -> str:
+        if entry.get("decision") == "ran" and "ok" in entry:
+            return "worked" if entry.get("ok") else str(entry.get("error_type") or "failed")
+        return str(entry.get("reason") or "")
+
+    rows = [[e.get("ts", ""), e.get("source", ""), e.get("model") or "", e.get("tool") or "(no such tool)",
+             e.get("decision", ""), outcome(e), e.get("elapsed_ms", "")] for e in entries]
+    print(_table(rows, ["time", "from", "model", "tool", "decision", "outcome", "ms"]))
+    print("\nEach entry names the tool and what was decided, never its arguments or its result.")
+    return 0
 
 
 def build_tools(parser: argparse.ArgumentParser, group: Group) -> None:
@@ -1805,6 +1838,9 @@ def build_tools(parser: argparse.ArgumentParser, group: Group) -> None:
     run = _cmd(sub, group, "run", "Run one safe built-in tool yourself.", _tools_run)
     run.add_argument("name")
     run.add_argument("--args", dest="arguments", help="JSON object of arguments")
+    log = _cmd(sub, group, "log", "The tool calls that ran, were declined or were refused (from the audit log).",
+               _tools_log, json_output=True)
+    log.add_argument("--lines", type=int, default=50, help="how many of the latest entries (default 50)")
 
 
 # ---------------------------------------------------------------------------------- M coding workspaces

@@ -3,8 +3,9 @@
 ``server/audit/audit.jsonl`` (0600), rotated at 5 MB (``audit.1.jsonl`` ... ``audit.5.jsonl``).
 Events include server start and stop, rejected keys (with the client address and the first
 characters of what was sent, never the whole key), key creation and revocation (``asble server
-keys create`` and ``revoke``), model loads, profile changes, router changes, external requests and
-the kill switch.  An entry names the API key involved as ``key_name``: a field called ``key``, like
+keys create`` and ``revoke``), model loads, profile changes, router changes, external requests, the
+kill switch, and tool calls (``tool_call``: the tool and what was decided, never the arguments or the
+result; ``asble tools log`` lists them).  An entry names the API key involved as ``key_name``: a field called ``key``, like
 every field whose name says it could hold a secret, is dropped.
 """
 

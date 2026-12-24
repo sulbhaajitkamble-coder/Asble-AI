@@ -62,6 +62,11 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   anyone is asked. At most 8 calls per reply are offered, and 4 replies with calls per answer. The
   dispatcher's allowlist, argument check and time limit apply to every call. Results return as
   untrusted tool messages. Only the three built-in tools are offered.
+* **Tool calls are audited.** Each call the chat decides on, and each `asble tools run`, writes a
+  `tool_call` entry to the audit log: the tool, the decision (ran, declined, refused or not offered),
+  whether it worked and how long it took. The arguments and the result are never written, nor a tool
+  name the model made up. `asble tools log` lists the entries. If the log cannot be written, the chat
+  says so once and goes on asking.
 * **Through the Asble server's API**, a model's tool calls are returned to the client and never run on
   the server; the client decides what to run. Definitions are checked and bounded (64 tools, 64,000
   characters, 64 levels deep). A client's schema is never run against what the model wrote: the

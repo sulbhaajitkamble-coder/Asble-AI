@@ -6,12 +6,17 @@ through the :class:`~foundation_model.tools.dispatcher.ToolDispatcher` (allowlis
 time limit).  The result goes back to the model as untrusted data, and the model answers.  The tools
 are local and read-only: a calculator, the clock and text statistics.  Nothing runs without a yes,
 and a chat that cannot ask (piped input) answers no.
+
+Each call the chat decides on, and each ``asble tools run``, writes a ``tool_call`` entry to the
+audit log (:func:`audit_fields`): the tool, what was decided, whether it worked and how long it took.
+Never the arguments or the result, and never a tool name the model made up (``tool: null``).
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 
 from foundation_model.conversation.messages import ToolCall
@@ -22,12 +27,43 @@ from foundation_model.tools.permissions import ToolPolicy
 from foundation_model.tools.registry import ToolRegistry
 from foundation_model.tools.schemas import ToolSpec
 
-__all__ = ["DECLINED", "MAX_CALLS_PER_REPLY", "MAX_TOOL_ROUNDS", "ChatTools", "call_text"]
+__all__ = ["DECISIONS", "DECLINED", "MAX_CALLS_PER_REPLY", "MAX_TOOL_ROUNDS", "ChatTools", "audit_fields",
+           "call_text", "result_decision"]
 
 _NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 MAX_TOOL_ROUNDS = 4  # replies with calls in one answer; after that the chat stops asking
 MAX_CALLS_PER_REPLY = 8
 DECLINED = "not run: the user said no"
+# ran: after a yes (or named by hand); declined: the owner said no; refused: it could not run;
+# not_offered: over a limit, or the owner stopped the turn first
+DECISIONS = ("ran", "declined", "refused", "not_offered")
+_REFUSED_BEFORE_RUNNING = {"ToolNotFoundError": "unknown tool", "ToolValidationError": "invalid arguments",
+                           "ToolPermissionError": "not allowed"}
+
+
+def audit_fields(tool: str | None, decision: str, *, source: str, result: ToolResult | None = None,
+                 reason: str | None = None, model: str | None = None) -> dict[str, Any]:
+    """The fields of one ``tool_call`` audit entry.  ``reason`` is one of this module's fixed words,
+    never text the model wrote; the arguments and the result are never part of it."""
+    if decision not in DECISIONS:
+        raise ValueError(f"decision must be one of {DECISIONS}, got {decision!r}")
+    fields: dict[str, Any] = {"tool": tool, "decision": decision, "source": source}
+    if model:
+        fields["model"] = model
+    if reason:
+        fields["reason"] = reason
+    if result is not None:
+        fields["ok"] = result.ok
+        fields["elapsed_ms"] = round(result.elapsed_seconds * 1000, 1)
+        if result.error_type:
+            fields["error_type"] = result.error_type
+    return fields
+
+
+def result_decision(result: ToolResult) -> tuple[str, str | None]:
+    """``("ran", None)``, or ``("refused", reason)`` when the dispatcher refused the call before its tool ran."""
+    reason = _REFUSED_BEFORE_RUNNING.get(result.error_type or "")
+    return ("refused", reason) if reason else ("ran", None)
 
 
 def call_text(call: ToolCall, limit: int = 240) -> str:
@@ -47,8 +83,9 @@ def _printable(text: str) -> str:
 class ChatTools:
     """The tools the chat offers a model, and how one of its calls is run."""
 
-    def __init__(self, registry: ToolRegistry | None = None) -> None:
+    def __init__(self, registry: ToolRegistry | None = None, *, audit: Callable[..., None] | None = None) -> None:
         self.registry = registry or default_registry()
+        self.audit = audit  # AuditLog.event, or None to record nothing
         self._approved: set[str] = set()
         # The allowlist is the offered tools; a sensitive tool also needs this exact call approved.
         policy = ToolPolicy.allow(self.registry.names(), approver=self._was_approved)
@@ -64,6 +101,14 @@ class ChatTools:
 
     def describe(self) -> list[tuple[str, str]]:
         return [(spec.name, spec.description) for spec in self.registry]
+
+    def record(self, call: ToolCall, decision: str, *, result: ToolResult | None = None, reason: str | None = None,
+               model: str | None = None) -> None:
+        """Write the audit entry for one call (OSError when the log cannot be written)."""
+        if self.audit is not None:
+            tool = call.name if call.name in self.registry else None  # a made-up name is model text: not written
+            self.audit("tool_call", **audit_fields(tool, decision, source="chat", result=result, reason=reason,
+                                                   model=model))
 
     def problem(self, call: ToolCall) -> str | None:
         """Why ``call`` cannot run (no such tool, arguments that do not fit), or ``None``."""

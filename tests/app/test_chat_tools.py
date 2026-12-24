@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,10 +17,13 @@ import foundation_model.app.chat as chat_module
 from foundation_model.app.catalog import resolve
 from foundation_model.app.chat import ChatApp, ChatOptions, LoadedModel
 from foundation_model.app.cli import build_parsers, chat_options
+from foundation_model.app.groups import dispatch
 from foundation_model.app.screen import PlainScreen
 from foundation_model.app.session import ChatSession, transcript_markdown
 from foundation_model.app.tools import DECLINED, MAX_TOOL_ROUNDS, ChatTools, call_text
 from foundation_model.conversation.messages import ToolCall
+from foundation_model.services.audit import AuditLog
+from foundation_model.services.paths import Home
 from foundation_model.tools.dispatcher import ToolDispatcher
 
 
@@ -68,6 +72,12 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(ToolDispatcher, "execute", recording)
     return names
+
+
+def audited(store: Any) -> list[tuple[Any, ...]]:
+    """The tool audit entries: (tool, decision, reason, ok)."""
+    entries = [e for e in AuditLog(Home.of(store).audit_dir).tail(1000) if e["event"] == "tool_call"]
+    return [(e["tool"], e["decision"], e.get("reason"), e.get("ok")) for e in entries]
 
 
 def _chat(store: Any, stdin: io.StringIO | list[str], *, interactive: bool = True, **options: Any) -> tuple[ChatApp, str]:
@@ -168,6 +178,8 @@ def test_the_chat_stops_a_model_that_keeps_asking(tiny_store: Any, model: ToolRu
     _app, out = _chat(tiny_store, ["/tools on", "Count", *["y"] * MAX_TOOL_ROUNDS, "/exit"])
     assert out.count("Run it?") == MAX_TOOL_ROUNDS and len(ran) == MAX_TOOL_ROUNDS
     assert "stopped there, and nothing more was run" in out
+    assert audited(tiny_store) == [("calculator", "ran", None, True)] * MAX_TOOL_ROUNDS + [
+        ("calculator", "not_offered", "round limit", None)]
 
 
 def test_ctrl_c_at_the_question_runs_nothing(tiny_store: Any, model: ToolRuntime, ran: list[str]) -> None:
@@ -184,6 +196,7 @@ def test_ctrl_c_at_the_question_runs_nothing(tiny_store: Any, model: ToolRuntime
     app, out = _chat(tiny_store, Interrupting("/tools on\nWhat is 2+2?\n/exit\n"))
     assert "■ stopped: nothing more was run" in out and ran == []
     assert app.session is not None and [t.raw for t in app.session.exchanges] == ["Checking."]
+    assert audited(tiny_store) == [("calculator", "not_offered", "stopped", None)]
 
 
 def test_ctrl_c_after_a_tool_ran_keeps_the_step_without_the_markup(tiny_store: Any, model: ToolRuntime,
@@ -203,6 +216,49 @@ def test_ctrl_c_after_a_tool_ran_keeps_the_step_without_the_markup(tiny_store: A
     assert app.session is not None
     turn = app.session.exchanges[-1]
     assert turn.raw == "" and turn.pending is None and turn.steps[0].results[0].content == "4"
+    assert audited(tiny_store) == [("calculator", "ran", None, True)]
+
+
+def test_each_call_writes_an_audit_entry_without_its_data(tiny_store: Any, model: ToolRuntime, ran: list[str]) -> None:
+    model.replies = ["\n".join([call("calculator", expression="98765*4321"), call("current_time"),
+                                call("weather", city="Oslo"), call("calculator", expr="1")]), "Done."]
+    _app, out = _chat(tiny_store, ["/tools on", "Go", "y", "n", "/exit"])
+    assert ran == ["calculator"] and out.count("Run it?") == 2
+    assert audited(tiny_store) == [("calculator", "ran", None, True), ("current_time", "declined", None, None),
+                                   (None, "refused", "unknown tool", None),
+                                   ("calculator", "refused", "invalid arguments", None)]
+    entries = AuditLog(Home.of(tiny_store).audit_dir).tail(10)
+    assert {(e["source"], e["model"]) for e in entries} == {("chat", "medium")}
+    text = (Home.of(tiny_store).audit_dir / "audit.jsonl").read_text(encoding="utf-8")
+    for data in ("98765", "426763565", "weather", "Oslo", "expr"):  # arguments, results, made-up names
+        assert data not in text
+
+
+def test_a_log_that_cannot_be_written_is_reported_once(tiny_store: Any, model: ToolRuntime, ran: list[str]) -> None:
+    server_dir = Home.of(tiny_store).server_dir
+    server_dir.parent.mkdir(parents=True, exist_ok=True)
+    server_dir.write_text("not a folder", encoding="utf-8")
+    model.replies = [call("calculator", expression="1+1") + "\n" + call("calculator", expression="2+2"), "2 and 4."]
+    _app, out = _chat(tiny_store, ["/tools on", "Sums", "y", "y", "/exit"])
+    assert ran == ["calculator", "calculator"] and out.count("audit log could not be written") == 1
+
+
+def test_running_a_tool_by_hand_is_audited_and_listed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home = ["--home", str(tmp_path / "home")]
+    assert dispatch(["tools", "run", "calculator", "--args", '{"expression": "98765*4321"}', *home]) == 0
+    assert capsys.readouterr().out.strip() == "426763565"
+    assert dispatch(["tools", "run", "calculator", "--args", '{"expr": "1"}', *home]) == 1
+    capsys.readouterr()
+    assert dispatch(["tools", "log", "--json", *home]) == 0
+    entries = json.loads(capsys.readouterr().out)
+    assert [(e["tool"], e["decision"], e["source"], e["ok"], e.get("reason")) for e in entries] == [
+        ("calculator", "ran", "command", True, None), ("calculator", "refused", "command", False, "invalid arguments")]
+    assert dispatch(["tools", "log", *home]) == 0
+    table = capsys.readouterr().out
+    assert "worked" in table and "invalid arguments" in table and "never its arguments" in table
+    text = (Home(tmp_path / "home").audit_dir / "audit.jsonl").read_text(encoding="utf-8")
+    assert "98765" not in text and "426763565" not in text
+    assert dispatch(["tools", "log", "--lines", "0", "--json", *home]) == 0 and json.loads(capsys.readouterr().out) == []
 
 
 def test_models_without_tool_markers_keep_tools_off(tiny_store: Any, model: ToolRuntime,

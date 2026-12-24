@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 268 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 195 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 269 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 194 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -37,13 +37,13 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 22 | [Conversations](#22-conversations) | 17 | 9 | 0 | 0 | 8 | 0 |
 | 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 7 | 1 | 1 | 8 | 0 |
 | 24 | [Coding mode](#24-coding-mode) | 17 | 11 | 0 | 0 | 6 | 0 |
-| 25 | [Tools](#25-tools) | 17 | 11 | 0 | 0 | 6 | 0 |
+| 25 | [Tools](#25-tools) | 17 | 12 | 0 | 0 | 5 | 0 |
 | 26 | [Plugins](#26-plugins) | 17 | 1 | 0 | 0 | 7 | 9 |
 | 27 | [Training (owner approval)](#27-training-owner-approval) | 18 | 13 | 3 | 0 | 2 | 0 |
 | 28 | [Datasets](#28-datasets) | 17 | 10 | 2 | 0 | 5 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **268** | **41** | **1** | **195** | **9** |
+| | **All** | **514** | **269** | **41** | **1** | **194** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -2665,11 +2665,11 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: PROVIDERS
   - Security: External; needs consent each time
   - Done when: A search runs only after a yes
-- **TOOLS-014 Tool audit**: NOT IMPLEMENTED · P2 · complexity S
-  - Purpose: Record tool calls without their data
+- **TOOLS-014 Tool audit**: IMPLEMENTED · P2 · complexity S
+  - Purpose: Record tool calls without their data (`tool_call` entries; `asble tools log`)
   - Benefit: Review what ran
   - Depends on: AUDIT
-  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
+  - Security: Never the arguments, the result or a made-up tool name
   - Done when: Each tool call writes an audit event
 - **TOOLS-015 Per-tool rate limits**: NOT IMPLEMENTED · P2 · complexity S
   - Purpose: Limit how often each tool runs
