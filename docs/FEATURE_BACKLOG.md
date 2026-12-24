@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 258 are IMPLEMENTED, 44 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 202 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 260 are IMPLEMENTED, 43 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 201 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -13,7 +13,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 
 | # | Category | Features | IMPLEMENTED | PARTIALLY IMPLEMENTED | INTERFACE ONLY | NOT IMPLEMENTED | EXPERIMENTAL |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 1 | [Server core](#1-server-core) | 17 | 10 | 1 | 0 | 6 | 0 |
+| 1 | [Server core](#1-server-core) | 17 | 11 | 1 | 0 | 5 | 0 |
 | 2 | [VPS deployment and operations](#2-vps-deployment-and-operations) | 17 | 3 | 9 | 0 | 5 | 0 |
 | 3 | [Model registry and storage](#3-model-registry-and-storage) | 17 | 11 | 2 | 0 | 4 | 0 |
 | 4 | [Hugging Face Hub discovery](#4-hugging-face-hub-discovery) | 17 | 10 | 1 | 0 | 6 | 0 |
@@ -30,7 +30,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 15 | [Logging and audit](#15-logging-and-audit) | 18 | 10 | 0 | 0 | 8 | 0 |
 | 16 | [Command line](#16-command-line) | 17 | 10 | 1 | 0 | 6 | 0 |
 | 17 | [Terminal interface](#17-terminal-interface) | 17 | 11 | 1 | 0 | 5 | 0 |
-| 18 | [Remote client](#18-remote-client) | 17 | 12 | 1 | 0 | 4 | 0 |
+| 18 | [Remote client](#18-remote-client) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 19 | [Windows client](#19-windows-client) | 17 | 1 | 6 | 0 | 10 | 0 |
 | 20 | [Installers and updates](#20-installers-and-updates) | 17 | 6 | 4 | 0 | 7 | 0 |
 | 21 | [Backups and restore](#21-backups-and-restore) | 17 | 9 | 0 | 0 | 8 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 10 | 2 | 0 | 5 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **258** | **44** | **1** | **202** | **9** |
+| | **All** | **514** | **260** | **43** | **1** | **201** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -109,7 +109,7 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: services/audit.py
   - Security: IDs carry no user data
   - Done when: Every response carries X-Request-ID
-- **SERVER-011 Stop on client disconnect**: NOT IMPLEMENTED · P1 · complexity M
+- **SERVER-011 Stop on client disconnect**: IMPLEMENTED · P1 · complexity M
   - Purpose: Stop writing an answer when the client goes away
   - Benefit: The CPU is freed for the next request
   - Depends on: generation streaming
@@ -1924,7 +1924,7 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: services/remote.py, services/sessions.py
   - Security: Files are read locally and sent as text
   - Done when: An attached file reaches the server's model
-- **REMOTE-013 Stopping a remote answer**: PARTIALLY IMPLEMENTED · P1 · complexity S
+- **REMOTE-013 Stopping a remote answer**: IMPLEMENTED · P1 · complexity S
   - Purpose: Ctrl+C stops showing the answer
   - Benefit: Control over long answers
   - Depends on: SERVER

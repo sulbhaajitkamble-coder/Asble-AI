@@ -96,6 +96,12 @@ is relayed elsewhere unless the route says `external`.
 Streaming sends `data: {...}` events and ends with `data: [DONE]`. A comment line keeps the connection
 open while a long prompt is read. If the server fails mid-answer, the error comes as a last event.
 
+Closing a streamed answer stops it. The server writes at most the piece it is working on, or reads at
+most the 256-token chunk of the prompt it is on, then frees the model for the next request. The
+request is recorded in the usage log with status 499. `asble remote chat` closes the stream when
+you press Ctrl-C. A request without `"stream": true` is answered to the end even if its client
+leaves, so use streaming for long answers.
+
 ## Errors
 
 Errors use the OpenAI shape, `{"error": {"message", "type", "code"}}`:

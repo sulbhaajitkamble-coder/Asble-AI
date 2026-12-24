@@ -22,7 +22,7 @@ Admin model load and unload | Let an admin key load or unload a model through th
 Server settings file | Validate and store host, port, limits and labels in server.json | Settings survive updates and are checked before use | | S | Refuses a public bind unless allow_public_bind is set | P0 | `asble server config --set` saves only valid values | I
 Health endpoint | Answer /health without a key | systemd, proxies and clients can check that the server is up | | S | Open endpoint, so it must stay free of private detail | P0 | /health answers 200 without a key | I
 Request IDs | Give every response an X-Request-ID header | An error can be matched to its log line | services/audit.py | S | IDs carry no user data | P1 | Every response carries X-Request-ID | I
-Stop on client disconnect | Stop writing an answer when the client goes away | The CPU is freed for the next request | generation streaming | M | Limits work wasted on abandoned requests | P1 | Closing a stream stops generation within one token | N
+Stop on client disconnect | Stop writing an answer when the client goes away | The CPU is freed for the next request | generation streaming | M | Limits work wasted on abandoned requests | P1 | Closing a stream stops generation within one token | I
 Batched answers | Answer several requests together with the batch scheduler | More throughput when several clients ask at once | runtime/batching.py | L | Needs a memory budget per request | P2 | Two concurrent requests finish sooner than one after the other, measured on the VPS | P
 Idle unload | Unload the model after a period without requests | Frees memory for the other services on the VPS | services/manager.py | S | | P2 | After the idle time memory falls, and the next request loads the model again | N
 Readiness endpoint | Report whether a model is loaded and ready, apart from liveness | Proxies send traffic only to a ready server | | S | Needs no key, so it reveals only ready or not ready | P2 | /ready answers 503 until a model is loaded | N
@@ -384,7 +384,7 @@ Several servers | Add several servers and choose one | One client for many serve
 Choose a model per conversation | --model and /model in the remote chat | The right profile for each task | PROFILES | S | | P1 | /model asble-max switches the next answer | I
 Usage from the client | `asble remote usage` | See your own usage | | S | | P2 | Shows the key's usage | I
 Text attachments | Attach text files to remote questions | Ask about local files | | S | Files are read locally and sent as text | P1 | An attached file reaches the server's model | I
-Stopping a remote answer | Ctrl+C stops showing the answer | Control over long answers | SERVER | S | | P1 | The client stops at once; the server stops writing too | P
+Stopping a remote answer | Ctrl+C stops showing the answer | Control over long answers | SERVER | S | | P1 | The client stops at once; the server stops writing too | I
 Binary uploads | Upload PDFs and images | Ask about any document | MEMORY | L | Uploaded files need size limits and scanning | P3 | A PDF's text is extracted and used | N
 Conversations on several devices | Continue a conversation on another computer | Work from anywhere | SESSIONS | M | Conversations would then be stored on the server | P3 | A conversation started on one client continues on another | N
 Certificate pinning | Pin the server's certificate | Protects against a compromised certificate authority | | S | | P3 | A changed certificate is refused | N

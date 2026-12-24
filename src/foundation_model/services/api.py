@@ -341,10 +341,22 @@ def _options_from(req: Any, key: KeyRecord, settings: PlatformSettings, default_
     return options
 
 
+def _stop_check(stop: threading.Event | None) -> Callable[..., None]:
+    """Raise once ``stop`` is set (the client of a stream went away): checked after the model is
+    acquired and after each chunk of the prompt, so a long prompt is not read to the end for nobody."""
+    def check(*_progress: int) -> None:
+        if stop is not None and stop.is_set():
+            raise APIError(499, "the client went away before the answer began", "client_closed")
+    return check
+
+
 def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: list[Any],
-                       options: _Options) -> Iterator[tuple[str, Any]]:
+                       options: _Options, *, stop: threading.Event | None = None) -> Iterator[tuple[str, Any]]:
     """Generate with a model on this server: ``("start", info)``, then ``("reasoning"|"answer",
-    text)`` pieces, then ``("done", info)``.  Holds the model for the whole reply."""
+    text)`` pieces, then ``("done", info)``.  Holds the model for the whole reply.  ``stop`` (set
+    when a streaming client goes away) ends it before or while the prompt is read; between pieces
+    of the answer, the caller stops asking for more."""
+    check = _stop_check(stop)
     from foundation_model.app.chat import ChatOptions, default_system_prompt, generation_config
     from foundation_model.app.session import ThinkSplitter
     from foundation_model.conversation.chatml import THINK_START
@@ -353,6 +365,7 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
     profile = ctx.router.profiles.get(decision.profile)
     context = options.context or profile.context
     with ctx.manager.use(_installed(decision), adapter=decision.adapter, context=context) as loaded:
+        check()  # the client may have left while the request waited for the model
         runtime = loaded.runtime
         template = runtime.template
         thinking_mode = str(getattr(template, "thinking", "none"))
@@ -381,7 +394,7 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
         started = time.monotonic()
         first: float | None = None
         completion, finish = 0, None
-        stream = runtime.stream_prepared(ids, chat_config, prompt_cache=cache, prefill_chunk=256)
+        stream = runtime.stream_prepared(ids, chat_config, prompt_cache=cache, prefill_chunk=256, on_prefill=check)
         try:
             for chunk in stream:
                 if first is None:
@@ -667,7 +680,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 ctx.count(prompt_tokens=done["prompt_tokens"], completion_tokens=done["completion_tokens"],
                           reading_seconds=done["reading_seconds"], writing_seconds=done["writing_seconds"])
 
-        return StreamingResponse(_relay(lambda: _local_chat_events(ctx, decision, messages, options), render, on_close),
+        return StreamingResponse(_relay(lambda stop: _local_chat_events(ctx, decision, messages, options, stop=stop),
+                                        render, on_close),
                                  media_type="text/event-stream", headers={"x-asble-location": ctx.here()})
 
     async def _external_chat(req: PlatformChatRequest, rid: str, key: KeyRecord, decision: RouteDecision,
@@ -745,7 +759,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             record_usage(rid, key, decision, status, prompt=state["prompt"], completion=state["completion"],
                          cost=float(state.get("cost") or 0.0), endpoint="chat-stream", started=started)
 
-        return StreamingResponse(_relay(provider_events, render, on_close), media_type="text/event-stream",
+        return StreamingResponse(_relay(lambda _stop: provider_events(), render, on_close),
+                                 media_type="text/event-stream",
                                  headers={"x-asble-location": "external"})
 
     @app.post("/v1/completions", response_model=None)
@@ -993,11 +1008,13 @@ def _platform_error(exc: BaseException | None) -> tuple[int, str, str]:
     return _classify(exc)
 
 
-def _relay(factory: Callable[[], Iterator[Any]], render: Callable[[Any], list[dict[str, Any]]],
+def _relay(factory: Callable[[threading.Event], Iterator[Any]], render: Callable[[Any], list[dict[str, Any]]],
            on_close: Callable[[BaseException | None], None]) -> AsyncIterator[str]:
     """Run a blocking generator in a worker thread and relay it as server-sent events, with a
     comment every 15 s while nothing is ready (so proxies keep the connection open).  When the
-    client goes away the worker stops after the current token and the model is released."""
+    client goes away (Starlette cancels this generator on ``http.disconnect``), the stop event is
+    set: the worker stops after the piece it is writing, ``factory``'s generator can stop while
+    the prompt is read, and the model is released (tests/app/test_stream_disconnect.py)."""
     import json
 
     async def events() -> AsyncIterator[str]:
@@ -1014,7 +1031,7 @@ def _relay(factory: Callable[[], Iterator[Any]], render: Callable[[Any], list[di
 
         def worker() -> None:
             try:
-                gen = factory()
+                gen = factory(stop)
                 try:
                     for item in gen:
                         put(("item", item))
