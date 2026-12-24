@@ -318,6 +318,13 @@ fi
 # server cannot change the program it runs.
 chown "$SERVICE_USER:$SERVICE_USER" "$PREFIX"
 find "$PREFIX" -mindepth 1 -maxdepth 1 ! -name venv ! -name src -exec chown -R -h "$SERVICE_USER:$SERVICE_USER" {} +
+# The server's user must be able to read the program it runs (a strict umask when the environment
+# was made would hide it; it holds nothing secret), and to reach the Python it was made with.
+chmod -R a+rX "$VENV"
+if ! check=$(runuser -u "$SERVICE_USER" -- env -i PATH=/usr/bin:/bin HOME="$PREFIX" "$VENV/bin/python" -c 'import foundation_model' 2>&1); then
+  printf '%s\n' "$check" | tail -n 3 >&2
+  die "the server's user $SERVICE_USER cannot run Asble with $VENV/bin/python, which was made from $(readlink "$VENV/bin/python3" 2>/dev/null || echo "$VENV/bin/python3"); a Python that only root can reach (one in /root, for example) cannot run the server.  Delete $VENV, make sure python3 is the system's (/usr/bin/python3; on Debian or Ubuntu: apt-get install -y python3 python3-venv) and run this again"
+fi
 # The server's own commands run with a clean environment, as systemd starts the server: nothing of
 # root's environment (proxy or certificate settings, for example) reaches the service user.
 as_service() (
