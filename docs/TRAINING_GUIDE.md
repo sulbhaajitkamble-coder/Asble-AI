@@ -103,7 +103,30 @@ review; the code does not decide whether personal data may be used. Nothing in t
 assumes that data is legally usable for training. These fields record the owner's own
 decision; the code does not check licences itself.
 
-### 4. Downloads
+### 4. One run at a time (`training/run_lock.py`)
+
+While it trains, a trainer holds `run.lock` in its run directory: its process id (and, on Linux,
+the process's start time, so that a reused id is not mistaken for it), the host, the run id and
+the configuration's SHA-256. The file is created exclusively, so the same run can never train
+twice at once. Before the gate counts a run, the trainer looks for any other active run, next to
+its own directory, under `$ASBLE_RUNS_DIR`, `./artifacts/runs` and the repository's
+`artifacts/runs`, and refuses while there is one:
+
+```
+TRAINING REFUSED: another training run is active: run-004-asble-light-lora (...). One training run at a time.
+...
+No training has been started.
+```
+
+with exit code 3. A run counts as active while a live process holds its lock (or one that cannot
+be checked from here: another host, Windows, or an unreadable lock). A lock whose process has
+exited is stale and ignored. A run started before run locks existed counts as active while it has
+no `training_summary.json` and its `metrics.jsonl` changed in the last ten minutes. When a
+trainer stops, however it stops, it writes `run.ended` and removes its lock. `fm train status`
+lists the active runs, and `fm train preflight` says when it measures while a run is active (its
+times are then slower than the run would see on its own).
+
+### 5. Downloads
 
 Nothing downloads data automatically. `data/download.py` (`download_dataset_file`) is the only
 download path. It refuses unless `DATASET_DOWNLOAD_ENABLED=true`, it is not under a test

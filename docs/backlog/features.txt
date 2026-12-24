@@ -577,7 +577,7 @@ LoRA fine-tuning | Train an adapter for an open model | Improve a model cheaply 
 QLoRA | LoRA on a 4-bit base model | Fine-tune larger models in little memory | PERF | L | | P2 | A QLoRA run matches LoRA quality within a measured margin | N
 Full fine-tuning | Update all weights | Larger changes | | L | Needs far more memory | P3 | A real run finishes and is evaluated | P
 Preference optimisation | DPO on owner-supplied preference data | Answers closer to what the owner prefers | | L | Only licensed, authorised data | P3 | A real DPO run finishes and is evaluated | P
-One run at a time | Refuse a second run while one is active | No accidental duplicate runs | | S | | P1 | Starting a run while another is active is refused | N
+One run at a time | Refuse a second run while one is active | No accidental duplicate runs | training/run_lock.py | S | | P1 | Starting a run while another is active is refused | I
 Rented GPU runs | Train on a rented GPU after the owner approves the spend | Larger models | owner approval | L | Spends money; data must not go to untrusted machines | P2 | A run on a rented GPU finishes within the approved budget | N
 
 == DATA: Datasets

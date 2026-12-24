@@ -90,6 +90,7 @@ from foundation_model.training.monitor import (
     peak_rss_gib,
 )
 from foundation_model.training.optimizer import build_optimizer
+from foundation_model.training.run_lock import hold_run_lock, refuse_if_active
 from foundation_model.training.scheduler import build_scheduler
 
 MAX_PREFLIGHT_MICRO_BATCHES = 20
@@ -179,8 +180,15 @@ class Trainer:
     def run(self) -> TrainingSummary:
         self._check_consistency()
         assert self.request is not None
+        out_dir = self.config.resolve_path(self.config.output_dir)
+        main = DistributedContext.from_env().is_main
+        if main and out_dir is not None:
+            refuse_if_active(out_dir)  # one run at a time, checked before the gate counts a run
         begin_training_run(self.request)  # raises TrainingLockedError unless every approval condition holds
-        return self._run_approved()
+        if not main or out_dir is None:
+            return self._run_approved()
+        with hold_run_lock(out_dir, run_id=str(self.config.run_id), config_sha256=self.config.sha256()):
+            return self._run_approved()
 
     # ------------------------------------------------------------------ approved run
     def _starting_point(self, out_dir: Path, device: torch.device) -> tuple[Any, dict[str, Any] | None, int, int, Path | None, float]:  # pragma: no cover

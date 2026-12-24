@@ -1,6 +1,7 @@
 """``fm train ...`` and ``fm tokenizer train`` — every training command refuses by default.
 
-Exit codes: 0 success, 1 validation failure / error, 3 TRAINING LOCKED.
+Exit codes: 0 success, 1 validation failure / error, 3 TRAINING LOCKED (also when another
+run is active: one training run at a time, see :mod:`foundation_model.training.run_lock`).
 """
 
 from __future__ import annotations
@@ -78,7 +79,14 @@ def cmd_status(_args: argparse.Namespace) -> int:
     print(f"  {HARD_LOCK_ENV:<32} {'set' if env.hard_lock else 'not set'}")
     print(f"  {'test harness detected':<32} {env.under_test_harness}")
     print(f"  {'training runs started':<32} {training_runs_started()}")
-    print("Every training command refuses unless all approval conditions hold (docs/TRAINING_GUIDE.md).")
+    from foundation_model.training.run_lock import active_runs, find_run_dirs
+
+    active = active_runs(find_run_dirs())
+    print(f"  {'active runs':<32} {', '.join(a['run_id'] for a in active) or 'none'}")
+    for activity in active:
+        print(f"    {activity['run_id']}: {activity['because']}")
+    print("Every training command refuses unless all approval conditions hold (docs/TRAINING_GUIDE.md), "
+          "and while another run is active.")
     print("No training has been started.")
     return 0
 
@@ -205,7 +213,16 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     from foundation_model.training.trainer import preflight
 
     config = _load_config(args)
+    from foundation_model.training.run_lock import active_runs, find_run_dirs
+
+    out_dir = config.resolve_path(config.output_dir) if config.output_dir else None
+    busy = active_runs(find_run_dirs([out_dir.parent] if out_dir else []))
+    for activity in busy:
+        print(f"Note: training run {activity['run_id']} is active ({activity['because']}): this preflight shares the "
+              "CPU and memory with it, so its times are slower than the run would see on its own.", file=sys.stderr)
     result = preflight(config, micro_batches=args.micro_batches, device=args.device)
+    if busy:
+        result["active_runs_during_preflight"] = [a["run_id"] for a in busy]
     out = Path(args.out) if args.out else None
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
