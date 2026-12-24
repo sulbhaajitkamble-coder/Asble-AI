@@ -120,6 +120,8 @@ class ChatTemplate:
         add([ids_map["end_of_turn"]], is_assistant)
         return tokens, train
 
+    supports_tools = False  # the native format can write calls and results, but cannot describe tools
+
     def render(self, messages: Sequence[Message], *, add_generation_prompt: bool = True,
                tools: Sequence[Mapping[str, Any]] | None = None) -> RenderedConversation:
         if tools:

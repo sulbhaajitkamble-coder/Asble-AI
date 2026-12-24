@@ -79,6 +79,8 @@ class DeepSeekR1Template:
         answer = self._text(strip_reasoning(message.content, lstrip=False))
         return [self.assistant, *answer, self.eos], [0] + [1] * len(answer) + [1]
 
+    supports_tools = False
+
     def render(self, messages: Sequence[Message], *, add_generation_prompt: bool = True,
                tools: Sequence[Mapping[str, Any]] | None = None) -> RenderedConversation:
         if tools:

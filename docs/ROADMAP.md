@@ -69,8 +69,9 @@ priority, the test that will mark it done, and its status today.
 * Trim the KV cache of local (sliding-window) layers to the window; then paged KV memory,
   prefix caching and KV quantisation.
 * Speculative decoding and beam search.
-* Tool calling through the API: a tool loop over the existing `ToolDispatcher`, behind the
-  same allowlist and approval policy. This is only meaningful with a trained, tool-tuned model.
+* Tool use in the terminal chat: a model's calls to the built-in tools, shown and run only after the
+  owner says yes, over the existing `ToolDispatcher` and its allowlist (the server API already returns
+  calls to the client without running them). Then measure how well each model calls tools.
 * Model names in shell completion (today it completes groups and commands).
 * A web application on the server's API (the API and its CORS setting are ready; no web app exists).
 * Signed checkpoint metadata, so the weights label cannot be forged by editing a file.

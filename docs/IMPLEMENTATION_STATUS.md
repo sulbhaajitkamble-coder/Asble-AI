@@ -96,7 +96,7 @@ The platform (server, clients, router, profiles) has its own section,
 | Model name **Asble**: served ids `asble-<profile>`; the API accepts the id or `Asble` (`core/identity.py`) | IMPLEMENTED | tested |
 | Local API: completions, chat, tokenize, status, streaming (SSE) | IMPLEMENTED | in-process tests, plus one live `fm serve` run on loopback probed over HTTP; never deployed to a network |
 | API key auth, Host check, CORS, security headers, limits, rejection of unsupported request fields | IMPLEMENTED | |
-| Tool calling through the API | NOT IMPLEMENTED | `tools` is rejected with 400 |
+| Tool calling through the API | IMPLEMENTED | Asble server: `tools` described to the model, its calls returned as `tool_calls` (streamed in one delta), never run; `tool_choice` auto or none; `parallel_tool_calls`; problems reported in `asble.tool_calls`; arguments scanned for keys; refused for models without tool-call markers and for external providers; definitions bounded (64 tools, 64,000 characters, 64 levels) and the client's schema never run on the model's output. 16 server tests with scripted model output and 32 on the checks and the stream splitter; how well a model calls tools is not measured. `fm serve` refuses tools |
 | `torch.compile`, profiler, decode-throughput helper | PARTIALLY IMPLEMENTED | profiler and throughput helper tested; `torch.compile` not exercised |
 | Speculative decoding, beam search, prefix caching across requests | NOT IMPLEMENTED | the chat reuses its own previous turn only |
 | Device selection and hardware description (CPU, CUDA, MPS) | PARTIALLY IMPLEMENTED | only the CPU path has run here |

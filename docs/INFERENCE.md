@@ -124,10 +124,10 @@ effect: `user`, `metadata`, `store`, `service_tier` and `parallel_tool_calls`, w
 services only label, store or route requests. A field sent as `null` counts as not sent.
 Inside `messages`, keys other than `role`, `content`, `name`, `tool_calls` and `tool_call_id`
 are ignored, so assistant messages from other OpenAI-style servers can be sent back as
-history; content parts other than text are rejected. Tool calling through the API is not
-wired up yet: the chat template, the tool-call parser and the
-in-process `ToolDispatcher` exist, but the endpoint has no tool loop (see
-[ROADMAP.md](ROADMAP.md)). An untrained model also could not produce meaningful tool calls.
+history; content parts other than text are rejected. This single-model server refuses `tools`:
+the Asble server (`asble server start`) describes tools to the models trained to call them and
+returns their calls, never running one ([API_GUIDE.md](API_GUIDE.md#tools)). An untrained
+model also could not produce meaningful tool calls.
 
 Limits and protections (all configurable): request size (1 MiB), prompt length
 (100,000 characters and the model's context), `max_tokens` cap (1024), number of prompts
@@ -149,6 +149,6 @@ throughput figures are published here.
 * No trained checkpoint, so no meaningful output.
 * No speculative decoding, beam search, prefix caching or paged KV memory.
 * The server serialises generation; the batch scheduler is not yet connected.
-* No tool calling through the API.
+* No tool calling through this single-model server (the Asble server has it).
 * No tested long-context operation: the configured maximum context lengths are design
   targets.

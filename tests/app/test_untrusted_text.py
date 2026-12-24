@@ -32,8 +32,8 @@ def test_the_server_writes_untrusted_text_as_data_after_its_own_system_prompt(
     seen: list[tuple[list[Any], str]] = []
     prepare = InferenceRuntime.prepare_chat
 
-    def recording(self: Any, messages: list[Any], config: Any) -> Any:
-        result = prepare(self, messages, config)
+    def recording(self: Any, messages: list[Any], config: Any, **options: Any) -> Any:
+        result = prepare(self, messages, config, **options)
         seen.append((list(messages), self.tokenizer.decode(result[0])))
         return result
 

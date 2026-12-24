@@ -490,6 +490,10 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
     @app.post("/v1/chat/completions", dependencies=[Depends(require_auth)], response_model=None)
     async def chat_completions(req: ChatCompletionRequest) -> Any:
         check_model(req.model)
+        if req.tools:  # refused, never ignored: this server has no way to give the model tools
+            raise APIError(400, "tools are not taken by this single-model server; the Asble server (asble server start) "
+                                "describes tools to models trained to call them and returns their calls",
+                           code="unsupported_parameter")
         if not req.messages or len(req.messages) > settings.max_messages:
             raise APIError(400, f"messages must contain 1..{settings.max_messages} entries")
         messages = validate_conversation([Message.from_dict(m.model_dump(exclude_none=True)) for m in req.messages])

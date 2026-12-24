@@ -158,7 +158,7 @@ def test_thinking_model_with_reasoning_switched_off(home: Home, keys: dict[str, 
 
 def test_unsupported_and_invalid_requests(home: Home, keys: dict[str, str]) -> None:
     client, auth = _client(home), _auth(keys["chat"])
-    cases = [({**QUESTION, "tools": [{"type": "function"}]}, "not supported"),
+    cases = [({**QUESTION, "tools": [{"type": "function"}]}, "must be {\"type\": \"function\""),
              ({**QUESTION, "n": 2}, "n must be 1"),
              ({**QUESTION, "max_tokens": 10**6}, "server limit"),
              ({**QUESTION, "asble": {"unknown": 1}}, "invalid request"),

@@ -217,7 +217,7 @@ Log probabilities | Return token log probabilities | Tools and evaluation | ENGI
 Several answers per request | Support n greater than 1 | Compare answers | ENGINE | M | Limited by the generation time limit | P3 | n=2 returns two answers | N
 JSON output mode | response_format json_object | Structured output for programs | ENGINE | L | Output is still untrusted text | P2 | Answers parse as JSON | N
 Embeddings | POST /v1/embeddings | Retrieval with the server's models | MEMORY | L | | P3 | Returns vectors for input texts | N
-Tool calling | tools and tool_choice in chat requests | Models can ask for tools | TOOLS | L | Every call needs approval; nothing runs automatically | P2 | A tool call is returned, not executed | N
+Tool calling | tools and tool_choice in chat requests | Models can ask for tools | TOOLS | L | Every call needs approval; nothing runs automatically | P2 | A tool call is returned, not executed | I
 Versioning policy | Document what changes break clients | Clients upgrade safely | docs/API_GUIDE.md | S | | P2 | The guide states the compatibility promise | N
 Background jobs | Submit long requests and fetch the result later | Long answers without an open connection | | M | Results belong to the key that asked | P3 | A job id returns the finished answer | N
 
@@ -518,7 +518,7 @@ Project map | Summarise the folder's files and structure | The model gets an ove
 
 == TOOLS: Tools
 deps: tools/
-security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
 Tool registry | Tools with schemas, permissions and timeouts | One safe place for tools | | M | | P1 | Each tool declares its schema and permission | I
 Allowlist | Only listed tools can run | No unexpected actions | | S | | P0 | An unlisted tool is refused | I
 Approvals | Sensitive tools need approval | The owner decides | | S | | P0 | A sensitive tool waits for approval | I

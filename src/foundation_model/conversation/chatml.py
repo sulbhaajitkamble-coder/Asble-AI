@@ -64,9 +64,9 @@ from foundation_model.conversation.templates import (
 from foundation_model.core.errors import ConfigError, ToolCallParseError
 from foundation_model.tokenizer.interface import BaseTokenizer
 
-__all__ = ["THINKING_MODES", "TOOL_NOTE", "UNTRUSTED_NOTE", "ChatMLTemplate", "apply_think_option",
-           "chat_template_for", "neutralize_markers", "parse_tool_calls_text", "strip_reasoning", "thinking_state",
-           "untrusted_region"]
+__all__ = ["THINKING_MODES", "TOOL_NOTE", "UNTRUSTED_NOTE", "ChatMLTemplate", "ToolCallStreamSplitter",
+           "apply_think_option", "chat_template_for", "neutralize_markers", "parse_tool_calls_text",
+           "strip_reasoning", "thinking_state", "untrusted_region"]
 
 
 THINKING_MODES = ("none", "hybrid", "always")
@@ -115,6 +115,11 @@ def parse_tool_calls_text(text: str) -> tuple[str, list[ToolCall], list[str]]:
     Returns the text with the calls taken out, the calls, and a message for each call that could not
     be read.  A call that is never closed is an error and its text is dropped.
     """
+    outside, calls, errors = _split_calls(text)
+    return outside.strip("\n"), calls, errors
+
+
+def _split_calls(text: str) -> tuple[str, list[ToolCall], list[str]]:
     content, calls, errors = [], [], []
     rest = text
     while True:
@@ -132,7 +137,58 @@ def parse_tool_calls_text(text: str) -> tuple[str, list[ToolCall], list[str]]:
         except ToolCallParseError as exc:
             errors.append(str(exc))
         rest = rest[end + len(TOOL_CALL_END):]
-    return "".join(content).strip("\n"), calls, errors
+    return "".join(content), calls, errors
+
+
+class ToolCallStreamSplitter:
+    """Streamed answer text, split where the model starts a tool call.
+
+    :meth:`feed` returns the text that can be shown now: everything before the first ``<tool_call>``.  A
+    piece that could be the start of the marker, and the newlines before it, wait until the next piece
+    says what they are.  From the marker on, everything is kept for :meth:`finish`, which reads the calls.
+    What is shown, joined with what :meth:`finish` returns, is the text :func:`parse_tool_calls_text`
+    leaves (or, when no call could be read, the text as the model wrote it), however the stream was cut.
+    """
+
+    def __init__(self) -> None:
+        self._pending = ""  # held back: it may be the start of the marker, or newlines before one
+        self._captured: str | None = None  # from the first marker on
+        self._held = ""  # the newlines just before the marker
+        self._shown = False
+
+    def feed(self, text: str) -> str:
+        if self._captured is not None:
+            self._captured += text
+            return ""
+        text = self._pending + text
+        start = text.find(TOOL_CALL_START)
+        if start >= 0:
+            before = text[:start]
+            shown = before.rstrip("\n")
+            self._held, self._captured, self._pending = before[len(shown):], text[start:], ""
+            return self._show(shown)
+        held = next((n for n in range(min(len(TOOL_CALL_START) - 1, len(text)), 0, -1)
+                     if TOOL_CALL_START.startswith(text[-n:])), 0)
+        shown = text[:len(text) - held]
+        newlines = len(shown) - len(shown.rstrip("\n"))
+        self._pending = text[len(shown) - newlines:]
+        return self._show(shown[:len(shown) - newlines])
+
+    def _show(self, text: str) -> str:
+        self._shown = self._shown or bool(text)
+        return text
+
+    def finish(self) -> tuple[str, list[ToolCall], list[str]]:
+        """The rest of the text to show, the calls, and the calls that could not be read."""
+        rest, captured, held = self._pending, self._captured, self._held
+        self._pending, self._captured, self._held = "", None, ""
+        if captured is None:
+            return rest, [], []
+        outside, calls, errors = _split_calls(captured)
+        if not calls:
+            return held + captured, [], errors  # shown as the model wrote it
+        tail = held + outside
+        return (tail.rstrip("\n") if self._shown else tail.strip("\n")), calls, errors
 
 
 def _call_from_json(text: str) -> ToolCall:
@@ -212,6 +268,11 @@ class ChatMLTemplate:
             self.think_start, self.think_end = tokenizer.token_to_id(THINK_START), tokenizer.token_to_id(THINK_END)
             if self.think_start is None or self.think_end is None:
                 raise ValueError("this vocabulary has no <think> / </think> tokens")
+
+    @property
+    def supports_tools(self) -> bool:
+        """Whether tools can be described to this model: its vocabulary has the ``<tool_call>`` markers."""
+        return self.tool_call_start is not None and self.tool_call_end is not None
 
     def set_thinking(self, enabled: bool) -> None:
         """Turn reasoning on or off (``hybrid`` models only; the others ignore it)."""

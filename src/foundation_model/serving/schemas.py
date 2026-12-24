@@ -1,10 +1,13 @@
 """Request schemas for the OpenAI-compatible endpoints (pydantic v2).
 
 A request field this server does not implement is rejected with HTTP 400
-(``unsupported_parameter``), never silently ignored: an ignored ``tools``, ``stream_options``
-or misspelt ``max_new_tokens`` would change what the client gets without telling it.  That
-covers known OpenAI options (``n > 1``, ``logprobs``, ``logit_bias``, ``echo``, ``tools``,
-structured ``response_format`` ...) and unknown field names alike.  Two exceptions: the
+(``unsupported_parameter``), never silently ignored: an ignored ``stream_options`` or
+misspelt ``max_new_tokens`` would change what the client gets without telling it.  That
+covers known OpenAI options (``n > 1``, ``logprobs``, ``logit_bias``, ``echo``, a ``tool_choice``
+that forces a call, structured ``response_format`` ...) and unknown field names alike.
+
+``tools`` are described to the model, and the calls it writes are returned; the server never
+runs one (the client decides what to run).  Two exceptions: the
 fields in ``NO_EFFECT_FIELDS``, which only label, store or route requests on hosted services,
 are accepted and have no effect here; and a field sent as ``null`` counts as not sent.
 
@@ -20,9 +23,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 MAX_STOP = 16
 
-# Accepted for client compatibility.  On hosted services they label, store or route requests,
-# or (``parallel_tool_calls``) apply only to tool calling, which is rejected anyway; none of
-# them changes what this server generates.
+# Accepted for client compatibility.  On hosted services they label, store or route requests;
+# none of them changes what this server generates.  (``parallel_tool_calls`` is a real field of
+# chat requests; a raw completion has no tools, so there it has no effect.)
 NO_EFFECT_FIELDS = frozenset({"user", "metadata", "store", "service_tier", "parallel_tool_calls"})
 
 _MAX_NAMES_SHOWN = 8
@@ -118,17 +121,27 @@ class ChatCompletionRequest(_Request):
     max_completion_tokens: int | None = Field(default=None, ge=0)
     tools: list[dict[str, Any]] | None = None
     tool_choice: Any = None
+    parallel_tool_calls: bool | None = None  # false: at most one call is returned
     response_format: dict[str, Any] | None = None
 
     def unsupported(self) -> list[str]:
         problems = super().unsupported()
-        if self.tools:
-            problems.append("tool definitions are not supported by this endpoint yet (see docs/INFERENCE.md)")
         if self.tool_choice not in (None, "none", "auto"):
-            problems.append("tool_choice other than 'none' or 'auto' is not supported (no tool calling through the API)")
+            problems.append("tool_choice must be 'auto' or 'none': this server cannot make a model call a tool "
+                            "('required' or a named function)")
         if self.response_format and self.response_format.get("type") not in (None, "text"):
             problems.append("only response_format type 'text' is supported")
         return problems
+
+    def tool_definitions(self) -> list[dict[str, Any]]:
+        """The tools to describe to the model, checked (also when ``tool_choice`` is ``none``, which
+        describes none of them).  Raises ``ToolValidationError`` for a malformed definition."""
+        from foundation_model.tools.definitions import validate_tool_definitions
+
+        if not self.tools:
+            return []
+        checked = validate_tool_definitions(self.tools)
+        return [] if self.tool_choice == "none" else checked
 
 
 class TokenizeRequest(BaseModel):

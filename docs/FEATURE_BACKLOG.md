@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 266 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 197 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 267 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 196 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -22,7 +22,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 7 | [Product profiles](#7-product-profiles) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 8 | [Routing](#8-routing) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 9 | [External providers and budgets](#9-external-providers-and-budgets) | 17 | 6 | 5 | 0 | 6 | 0 |
-| 10 | [HTTP API](#10-http-api) | 18 | 11 | 0 | 0 | 7 | 0 |
+| 10 | [HTTP API](#10-http-api) | 18 | 12 | 0 | 0 | 6 | 0 |
 | 11 | [Authentication and API keys](#11-authentication-and-api-keys) | 17 | 10 | 0 | 0 | 7 | 0 |
 | 12 | [Security hardening](#12-security-hardening) | 17 | 9 | 1 | 0 | 7 | 0 |
 | 13 | [Privacy and data protection](#13-privacy-and-data-protection) | 17 | 10 | 0 | 0 | 7 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 10 | 2 | 0 | 5 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **266** | **41** | **1** | **197** | **9** |
+| | **All** | **514** | **267** | **41** | **1** | **196** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -1090,7 +1090,7 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: MEMORY
   - Security: every endpoint except /health needs an API key
   - Done when: Returns vectors for input texts
-- **API-016 Tool calling**: NOT IMPLEMENTED · P2 · complexity L
+- **API-016 Tool calling**: IMPLEMENTED · P2 · complexity L
   - Purpose: tools and tool_choice in chat requests
   - Benefit: Models can ask for tools
   - Depends on: TOOLS
@@ -2591,19 +2591,19 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Purpose: Tools with schemas, permissions and timeouts
   - Benefit: One safe place for tools
   - Depends on: tools/
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: Each tool declares its schema and permission
 - **TOOLS-002 Allowlist**: IMPLEMENTED · P0 · complexity S
   - Purpose: Only listed tools can run
   - Benefit: No unexpected actions
   - Depends on: tools/
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: An unlisted tool is refused
 - **TOOLS-003 Approvals**: IMPLEMENTED · P0 · complexity S
   - Purpose: Sensitive tools need approval
   - Benefit: The owner decides
   - Depends on: tools/
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: A sensitive tool waits for approval
 - **TOOLS-004 Timeouts**: IMPLEMENTED · P0 · complexity S
   - Purpose: Every tool call has a time limit
@@ -2615,13 +2615,13 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Purpose: `asble tools list`
   - Benefit: See what exists
   - Depends on: tools/
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: Lists tools with permissions
 - **TOOLS-006 Running a tool by hand**: IMPLEMENTED · P2 · complexity S
   - Purpose: `asble tools run NAME`
   - Benefit: Use tools without a model
   - Depends on: tools/
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: `asble tools run calculator` returns the result
 - **TOOLS-007 Calculator**: IMPLEMENTED · P2 · complexity S
   - Purpose: Evaluate arithmetic safely
@@ -2633,13 +2633,13 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Purpose: Return the UTC date and time
   - Benefit: Answers that need the date
   - Depends on: tools/
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: Returns ISO-8601 time
 - **TOOLS-009 Text statistics**: IMPLEMENTED · P3 · complexity S
   - Purpose: Count characters, words and lines
   - Benefit: Quick text checks
   - Depends on: tools/
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: Counts match wc
 - **TOOLS-010 Untrusted tool results**: IMPLEMENTED · P1 · complexity S
   - Purpose: Mark tool output as untrusted data; every chat template marks it (ChatML and DeepSeek-R1 in words, with planted markers escaped)
@@ -2657,7 +2657,7 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Purpose: Run tools in a restricted process
   - Benefit: Untrusted tool code cannot reach the host
   - Depends on: tools/
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: A tool cannot read files outside its folder
 - **TOOLS-013 Web search tool**: NOT IMPLEMENTED · P3 · complexity M
   - Purpose: Search the web on explicit request
@@ -2669,13 +2669,13 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Purpose: Record tool calls without their data
   - Benefit: Review what ran
   - Depends on: AUDIT
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: Each tool call writes an audit event
 - **TOOLS-015 Per-tool rate limits**: NOT IMPLEMENTED · P2 · complexity S
   - Purpose: Limit how often each tool runs
   - Benefit: No runaway loops
   - Depends on: tools/
-  - Security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+  - Security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
   - Done when: The eleventh call in a minute is refused
 - **TOOLS-016 MCP client**: NOT IMPLEMENTED · P3 · complexity L
   - Purpose: Use tools from MCP servers

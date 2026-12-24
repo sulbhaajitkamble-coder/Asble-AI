@@ -70,7 +70,7 @@ print(answer.choices[0].message.content)
 * left out, to use the server's selected profile.
 
 The usual OpenAI fields are accepted: `messages`, `max_tokens`, `temperature`, `top_p`, `stop`, `seed`,
-`stream`, and `stream_options: {"include_usage": true}`. A field the server cannot honour is refused with
+`stream`, `stream_options: {"include_usage": true}`, and `tools` (see [Tools](#tools)). A field the server cannot honour is refused with
 `400 unsupported_parameter`, never silently ignored.
 
 Asble's own options go in an `asble` object:
@@ -111,6 +111,54 @@ before they are returned, and `asble.output_findings` counts what was found.
 Streaming sends `data: {...}` events and ends with `data: [DONE]`. A comment line keeps the connection
 open while a long prompt is read. If the server fails mid-answer, the error comes as a last event.
 
+### Tools
+
+Send `tools` as OpenAI does, and the server describes them to the model in the model's own format. When
+the model asks for a tool, the answer returns the call: the server never runs it. Your program decides
+whether to run it, runs it, and sends the result back as a `tool` message.
+
+```python
+tools = [{"type": "function", "function": {
+    "name": "calculator", "description": "Evaluate an arithmetic expression.",
+    "parameters": {"type": "object", "properties": {"expression": {"type": "string"}}, "required": ["expression"]}}}]
+messages = [{"role": "user", "content": "What is 17 * 23?"}]
+answer = client.chat.completions.create(model="asble-pro", messages=messages, tools=tools)
+message = answer.choices[0].message
+if message.tool_calls:                       # finish_reason is "tool_calls"
+    call = message.tool_calls[0]
+    print("the model asks to run", call.function.name, call.function.arguments)
+    result = "391"                           # you run it, only if you agree to
+    messages += [message.model_dump(exclude_none=True),
+                 {"role": "tool", "tool_call_id": call.id, "content": result}]
+    answer = client.chat.completions.create(model="asble-pro", messages=messages, tools=tools)
+print(answer.choices[0].message.content)
+```
+
+* `tool_choice` may be `auto` (the default) or `none` (the tools are not described). `required` and a
+  named function are refused: this server cannot make a model call a tool.
+* `parallel_tool_calls: false` returns at most one call; `asble.tool_calls.left_out` says how many were
+  left out.
+* A streamed answer shows the model's text up to the call, then sends the calls in one `tool_calls`
+  delta, then the last event with `finish_reason: "tool_calls"`.
+* `asble.tool_calls` says how many tools were described and calls returned, and lists `problems`: a call
+  that could not be read, a name that is not one of your tools, arguments that do not fit the
+  parameters. A call with a problem is still returned. When no call could be read, the text is returned
+  as the model wrote it.
+* The server's check of the arguments is light: required arguments, names the tool does not take, and
+  the type and allowed values (`enum`) of each argument at the top level. It never runs your schema as a
+  whole, so a schema cannot slow the server down. Check the arguments in full before you run anything.
+* Keys and tokens in the arguments are replaced with `[REDACTED:<kind>]`, as in any answer.
+* Up to 64 tools of up to 64,000 characters together, nested at most 64 levels deep, with names of
+  letters, digits, `_` and `-`, and `parameters` that are a JSON schema of type `object`. `strict: true`
+  is refused: the server cannot hold a model to a schema.
+* Tools work with the models on this server whose format has tool-call markers (the Qwen models in the
+  catalog). Another model answers `400 unsupported_parameter`. A request with tools, or with tool calls or
+  results in its history, is never sent to an external provider: it is refused.
+* A `tool` message is written as untrusted data, as described above.
+
+Qwen's publishers trained these models to call tools in this format. This project has not measured how
+well they do it, so treat a call as a suggestion to check, not as a decision.
+
 Closing a streamed answer stops it. The server writes at most the piece it is working on, or reads at
 most the 256-token chunk of the prompt it is on, then frees the model for the next request. The
 request is recorded in the usage log with status 499. `asble remote chat` closes the stream when
@@ -123,7 +171,7 @@ Errors use the OpenAI shape, `{"error": {"message", "type", "code"}}`:
 
 | Status | When |
 |---|---|
-| 400 | an invalid request: too many messages, a conversation over the size limit, `max_tokens` over the server limit, an unsupported field |
+| 400 | an invalid request: too many messages, a conversation over the size limit, `max_tokens` over the server limit, an unsupported field, a malformed tool definition, tools for a model or provider that cannot take them |
 | 401 | missing or invalid key (`invalid_api_key`) |
 | 403 | the key lacks the scope (`insufficient_scope`) |
 | 404 | no such model (`model_not_found`) |

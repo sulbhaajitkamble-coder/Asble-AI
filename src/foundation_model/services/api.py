@@ -44,7 +44,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.types import Message as ASGIMessage
 
-from foundation_model.core.errors import FoundationModelError
+from foundation_model.core.errors import FoundationModelError, ToolValidationError
 from foundation_model.core.metadata import __version__
 from foundation_model.services.audit import AuditLog
 from foundation_model.services.keys import KeyRecord, KeyStore
@@ -209,6 +209,8 @@ class _Options:
     think: bool | None = None
     default_system: bool = True
     context: int | None = None
+    tools: list[dict[str, Any]] = field(default_factory=list)  # described to the model; calls are returned, never run
+    parallel_tool_calls: bool = True
 
 
 # ---------------------------------------------------------------------------------- middleware
@@ -338,7 +340,35 @@ def _options_from(req: Any, key: KeyRecord, settings: PlatformSettings, default_
     options.max_new_tokens = limit or min(default_max, settings.max_new_tokens_limit)
     extra: AsbleOptions = getattr(req, "asble", None) or AsbleOptions()
     options.think, options.default_system, options.context = extra.think, extra.default_system, extra.context
+    definitions = getattr(req, "tool_definitions", None)  # chat requests only
+    if definitions is not None:
+        try:
+            options.tools = definitions()
+        except ToolValidationError as exc:
+            raise APIError(400, str(exc)) from exc
+        options.parallel_tool_calls = req.parallel_tool_calls is not False
     return options
+
+
+def _returned_calls(calls: list[Any], errors: list[str], options: _Options) -> tuple[list[Any], dict[str, Any]]:
+    """The tool calls a reply returns, and what ``asble.tool_calls`` says about them: how many tools were
+    described, the problems found (a call that could not be read, an unknown name, arguments that do not
+    match), and how many calls were left out because ``parallel_tool_calls`` was false."""
+    from foundation_model.tools.definitions import tool_call_warnings
+
+    dropped = len(calls) - 1 if not options.parallel_tool_calls and len(calls) > 1 else 0
+    calls = calls[:1] if dropped else calls
+    info: dict[str, Any] = {"tools": len(options.tools), "calls": len(calls)}
+    problems = [*errors, *tool_call_warnings(calls, options.tools)]
+    if problems:
+        info["problems"] = problems
+    if dropped:
+        info["left_out"] = dropped
+    return calls, info
+
+
+def _call_delta(index: int, call: Any) -> dict[str, Any]:
+    return {"index": index, **call.to_dict()}
 
 
 def _stop_check(stop: threading.Event | None) -> Callable[..., None]:
@@ -368,6 +398,9 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
         check()  # the client may have left while the request waited for the model
         runtime = loaded.runtime
         template = runtime.template
+        if options.tools and not getattr(template, "supports_tools", False):
+            raise APIError(400, f"{decision.model} cannot be given tools: it was not trained to call them (its chat "
+                                "format has no tool-call markers)", code="unsupported_parameter")
         thinking_mode = str(getattr(template, "thinking", "none"))
         think = options.think if options.think is not None else (profile.think if profile.think is not None else True)
         if thinking_mode == "hybrid":
@@ -383,7 +416,7 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
                                    max_new_tokens=options.max_new_tokens)
         if options.stop or options.penalties:
             config = config.updated(stop_sequences=options.stop or config.stop_sequences, **options.penalties).validate()
-        ids, report, chat_config = runtime.prepare_chat(conversation, config)
+        ids, report, chat_config = runtime.prepare_chat(conversation, config, tools=options.tools or None)
         cache = ctx.prompt_cache(options.key_id, loaded)
         prefix = str(getattr(template, "generation_prefix", ""))
         mode = "thinking" if prefix.rstrip().endswith(THINK_START) else (
@@ -608,6 +641,10 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 "asble") else None
             options = _options_from(req, key, settings, profile_guess.max_new_tokens if profile_guess else 1024)
             decision = decide(req.model, messages, options, extra.allow_external, extra.adapter, private=extra.private)
+            if decision.location == "external" and (options.tools or any(m.tool_calls or m.role == "tool"
+                                                                         for m in messages)):
+                raise APIError(400, "tools work with this server's own models only: an external provider is never "
+                                    "given tool definitions, calls or results", code="unsupported_parameter")
         if decision.location == "external":
             return await _external_chat(req, rid, key, decision, messages, options, started)
         if req.stream:
@@ -617,15 +654,26 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         except Exception as exc:
             status, error_text, error_kind = _platform_error(exc)
             record_usage(rid, key, decision, status, endpoint="chat", started=started)
-            raise APIError(status, error_text, error_kind) from exc
+            raise APIError(status, error_text, error_kind, exc.code if isinstance(exc, APIError) else None) from exc
+        from foundation_model.conversation.chatml import parse_tool_calls_text
         from foundation_model.safety.validators import OutputPolicy, validate_output_text
 
         start = next(info for kind, info in events if kind == "start")
         done = next(info for kind, info in events if kind == "done")
         answer = "".join(text for kind, text in events if kind == "answer").strip()
         reasoning = "".join(text for kind, text in events if kind == "reasoning").strip()
-        checked = validate_output_text(answer, OutputPolicy())
-        message: dict[str, Any] = {"role": "assistant", "content": checked.text if checked.text is not None else answer}
+        checked = validate_output_text(answer, OutputPolicy())  # tool-call arguments included
+        text = checked.text if checked.text is not None else answer
+        message: dict[str, Any] = {"role": "assistant", "content": text}
+        finish = done["finish_reason"] or "stop"
+        tool_info: dict[str, Any] = {}
+        if options.tools:
+            content, calls, errors = parse_tool_calls_text(text)
+            calls, tool_info = _returned_calls(calls, errors, options)
+            if calls:  # without a call that could be read, the text stays as the model wrote it
+                message = {"role": "assistant", "content": content or None,
+                           "tool_calls": [call.to_dict() for call in calls]}
+                finish = "tool_calls"
         if reasoning:
             message["reasoning_content"] = reasoning
         record_usage(rid, key, decision, 200, prompt=done["prompt_tokens"], completion=done["completion_tokens"],
@@ -633,22 +681,24 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         ctx.count(prompt_tokens=done["prompt_tokens"], completion_tokens=done["completion_tokens"],
                   reading_seconds=done["reading_seconds"], writing_seconds=done["writing_seconds"])
         return {"id": f"chatcmpl-{rid}", "object": "chat.completion", "created": int(time.time()),
-                "model": decision.model, "choices": [{"index": 0, "message": message,
-                                                     "finish_reason": done["finish_reason"] or "stop"}],
+                "model": decision.model, "choices": [{"index": 0, "message": message, "finish_reason": finish}],
                 "usage": {"prompt_tokens": done["prompt_tokens"], "completion_tokens": done["completion_tokens"],
                           "total_tokens": done["prompt_tokens"] + done["completion_tokens"]},
                 "asble": route_info(decision, rid, {"timing": {k: done[k] for k in ("reading_seconds", "writing_seconds")},
                                                     "reused_prompt_tokens": done["reused_prompt_tokens"],
                                                     "dropped_messages": start["dropped_messages"],
-                                                    "output_findings": len(checked.findings)})}
+                                                    "output_findings": len(checked.findings),
+                                                    **({"tool_calls": tool_info} if tool_info else {})})}
 
     def _local_stream(rid: str, key: KeyRecord, decision: RouteDecision, messages: list[Any], options: _Options,
                       started: float, *, include_usage: bool) -> StreamingResponse:
+        from foundation_model.conversation.chatml import ToolCallStreamSplitter
         from foundation_model.safety.validators import OutputPolicy, StreamingRedactor
 
         head = {"id": f"chatcmpl-{rid}", "object": "chat.completion.chunk", "created": int(time.time()),
                 "model": decision.model}
         redactor = StreamingRedactor(OutputPolicy())
+        splitter = ToolCallStreamSplitter() if options.tools else None  # holds the text once a tool call starts
         state: dict[str, Any] = {"done": None, "status": 200}
 
         def render(item: tuple[str, Any]) -> list[dict[str, Any]]:
@@ -661,18 +711,32 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 return [{**head, "choices": [{"index": 0, "delta": {"reasoning_content": value}, "finish_reason": None}]}]
             if kind == "answer":
                 text = redactor.push(value)
+                if splitter is not None:
+                    text = splitter.feed(text)
                 return [{**head, "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}]}] if text else []
             state["done"] = value
             events = []
             tail = redactor.flush()
+            finish = value["finish_reason"] or "stop"
+            calls: list[Any] = []
+            tool_info: dict[str, Any] = {}
+            if splitter is not None:
+                shown = splitter.feed(tail) if tail else ""
+                rest, calls, errors = splitter.finish()
+                tail = shown + rest
+                calls, tool_info = _returned_calls(calls, errors, options)
             if tail:
                 events.append({**head, "choices": [{"index": 0, "delta": {"content": tail}, "finish_reason": None}]})
-            final: dict[str, Any] = {**head, "choices": [{"index": 0, "delta": {},
-                                                          "finish_reason": value["finish_reason"] or "stop"}],
+            if calls:
+                finish = "tool_calls"
+                events.append({**head, "choices": [{"index": 0, "delta": {"tool_calls": [
+                    _call_delta(i, call) for i, call in enumerate(calls)]}, "finish_reason": None}]})
+            final: dict[str, Any] = {**head, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
                                      "asble": route_info(decision, rid, {
                                          "timing": {k: value[k] for k in ("reading_seconds", "writing_seconds")},
                                          "reused_prompt_tokens": value["reused_prompt_tokens"],
-                                         "output_findings": len(redactor.findings)})}
+                                         "output_findings": len(redactor.findings),
+                                         **({"tool_calls": tool_info} if tool_info else {})})}
             if include_usage:
                 final["usage"] = {"prompt_tokens": value["prompt_tokens"], "completion_tokens": value["completion_tokens"],
                                   "total_tokens": value["prompt_tokens"] + value["completion_tokens"]}
