@@ -79,6 +79,13 @@ class ConversationStore:
         known = {k: data[k] for k in Conversation.__dataclass_fields__ if k in data}
         return Conversation(**known)
 
+    def latest(self) -> Conversation:
+        """The conversation saved most recently (``asble remote chat --resume last``)."""
+        paths = [p for p in self.directory.glob("*.json") if _ID.match(p.stem)] if self.directory.is_dir() else []
+        if not paths:
+            raise PlatformError("no saved conversation yet (asble conversations list)")
+        return self.get(max(paths, key=lambda p: (p.stat().st_mtime, p.stem)).stem)
+
     def list(self, limit: int = 50) -> list[dict[str, Any]]:
         if not self.directory.is_dir():
             return []

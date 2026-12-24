@@ -1055,10 +1055,15 @@ def _remote_chat(args: argparse.Namespace) -> int:
     status = client.status()
     context_limit = as_dict(status.get("model")).get("context")
     store = ConversationStore(home)
-    conversation = store.new(client.config.name)
+    if args.resume:
+        conversation = store.latest() if args.resume == "last" else store.get(args.resume)
+    else:
+        conversation = store.new(client.config.name)
     print(f"Connected to {client.config.name} ({client.config.url}). Answers are written there: "
           f"{status.get('location')}, profile {status.get('selected_profile')}.")
     print("Type /help for commands; Ctrl-C stops an answer, Ctrl-D leaves. Conversations are saved on this computer.")
+    if args.resume:
+        _show_resumed(conversation, client.config.name)
     pending = _attachments(args.file)
     while True:
         try:
@@ -1117,8 +1122,23 @@ def _remote_chat(args: argparse.Namespace) -> int:
             print(("\033[2m" if sys.stderr.isatty() else "") + _footer(route, done, client.config.name, context_limit)
                   + ("\033[0m" if sys.stderr.isatty() else ""), file=sys.stderr)
     if conversation.messages:
-        print(f"saved as {conversation.id} (asble conversations show {conversation.id})")
+        print(f"saved as {conversation.id} (asble conversations show {conversation.id}; "
+              f"asble remote chat --resume {conversation.id} continues it)")
     return 0
+
+
+def _show_resumed(conversation: Any, server: str) -> None:
+    """Remind the user where a resumed conversation stopped."""
+    turns = sum(1 for m in conversation.messages if m.get("role") == "user")
+    print(f"(continuing {conversation.id}, \"{conversation.title}\": {turns} earlier question"
+          f"{'' if turns == 1 else 's'}, last saved {conversation.updated_at}; they are sent again with each message)")
+    if conversation.server != server:
+        print(f"(it was started with server {conversation.server}; from now on the answers come from {server})")
+    last = {m.get("role"): str(m.get("content") or "") for m in conversation.messages if m.get("role") != "system"}
+    for role, label in (("user", "you"), ("assistant", "answer")):
+        if last.get(role):
+            text = " ".join(last[role].split())
+            print(f"  last {label}: {text[:300]}{'…' if len(text) > 300 else ''}")
 
 
 def _chat_args(parser: argparse.ArgumentParser) -> None:
@@ -1155,6 +1175,8 @@ def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
     chat = _cmd(sub, group, "chat", "Chat with the server's models (streamed; answers are labelled REMOTE).",
                 _remote_chat)
     _chat_args(chat)
+    chat.add_argument("--resume", metavar="ID", help="continue a saved conversation: its id, or 'last' for the one "
+                                                     "saved most recently (asble conversations list)")
     ask = _cmd(sub, group, "ask", "Ask once and print the answer (piped text is added).", _remote_ask, json_output=True)
     ask.add_argument("question", nargs="*")
     ask.add_argument("--stdin", action="store_true",

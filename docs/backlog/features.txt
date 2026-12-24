@@ -463,7 +463,7 @@ Export as Markdown | `asble conversations export ID` | Share or archive a conver
 Retry and undo | /retry and /undo in the local chat | Fix a bad turn quickly | | S | | P2 | /undo forgets the last exchange | I
 System prompt per chat | /system TEXT | Steer one conversation | | S | | P2 | The next answer follows the new instructions | I
 New conversation | /new | Start fresh without restarting | | S | | P3 | /new clears the conversation | I
-Resume a conversation | Continue a saved remote conversation | Long tasks over several days | | S | | P1 | `asble remote chat --resume ID` continues with the saved turns | N
+Resume a conversation | Continue a saved remote conversation | Long tasks over several days | | S | | P1 | `asble remote chat --resume ID` continues with the saved turns | I
 Search conversations | Search saved conversations by text | Find an old answer | | S | Search runs locally | P2 | Returns matching conversations | N
 Titles | Name conversations automatically or by hand | Easier to find | | S | | P3 | Each conversation has a title | N
 Tags | Tag conversations | Group related work | | S | | P3 | `asble conversations tag ID TAG` | N

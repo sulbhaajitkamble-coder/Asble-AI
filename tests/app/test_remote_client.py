@@ -123,6 +123,44 @@ def test_cli_chat_saves_the_conversation_with_its_route(server_home: Home, lapto
     assert "## qwen2.5-1.5b (vps)" in conversation.markdown()
 
 
+def test_cli_chat_resumes_a_saved_conversation(server_home: Home, laptop: Home, token: str,
+                                               capsys: pytest.CaptureFixture[str],
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[int] = []
+    from foundation_model.services import remote
+
+    real_stream = remote.RemoteClient.stream_chat
+
+    def counting_stream(self: Any, messages: list[dict[str, Any]], **kwargs: Any) -> Any:
+        sent.append(len(messages))
+        return real_stream(self, messages, **kwargs)
+
+    monkeypatch.setattr(remote.RemoteClient, "stream_chat", counting_stream)
+    conversations = ConversationStore(laptop)
+    with running_server(server_home) as url:
+        RemoteStore(laptop).add("vps", url, key=token)
+        chat = ["remote", "chat", "--model", "qwen2.5-1.5b", "--max-tokens", "4", "--home", str(laptop.root)]
+        for lines in (["Say hello.", "/exit"], ["Something else.", "/exit"]):
+            answers = iter(lines)
+            monkeypatch.setattr("builtins.input", lambda prompt="", answers=answers: next(answers))
+            assert dispatch(chat) == 0
+        first = next(c for c in conversations.list() if c["title"] == "Say hello.")
+        assert conversations.latest().title == "Something else."  # the one saved most recently
+        answers = iter(["And again.", "/exit"])
+        monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+        assert dispatch([*chat, "--resume", first["id"]]) == 0
+    out = capsys.readouterr().out
+    assert f"(continuing {first['id']}, \"Say hello.\": 1 earlier question" in out
+    assert "last you: Say hello." in out and f"--resume {first['id']} continues it" in out
+    resumed = conversations.get(first["id"])
+    assert [m["content"] for m in resumed.messages if m["role"] == "user"] == ["Say hello.", "And again."]
+    assert len(resumed.routes) == 2 and sent[-1] == 3  # the earlier question and answer went with the new one
+    assert len(conversations.list()) == 2  # no new file
+    with pytest.raises(PlatformError, match="is not a conversation id"):
+        conversations.get("../../etc/passwd")
+    assert dispatch([*chat, "--resume", "not-an-id"]) != 0
+
+
 def test_wrong_key_and_a_stopped_server(server_home: Home, laptop: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("foundation_model.services.remote.time.sleep", lambda seconds: None)
     store = RemoteStore(laptop)
