@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -14,9 +15,12 @@ from foundation_model.data import worked_solutions as ws
 from foundation_model.data.chat_format import CHAT_INSTRUCTIONS, chat_question
 from foundation_model.data.chat_tasks import (
     IDENTITY_CONVERSATIONS,
+    IDENTITY_CONVERSATIONS_V2,
+    PLAIN_PHRASINGS,
     IdentityFacts,
     build_chat_task_dataset,
     identity_conversations,
+    plain_question,
 )
 from foundation_model.data.manifests import DatasetManifest
 from foundation_model.data.synthetic import TASKS, split_of
@@ -88,6 +92,76 @@ def test_identity_conversations_are_filled_in_from_the_facts() -> None:
         {"source_repo": "Qwen/Qwen2.5-1.5B-Instruct", "trained_by": "the Qwen team (Alibaba Cloud)",
          "license": "Apache-2.0"}, name="Asble", parameters=1_543_714_304, base_release_year=2024)
     assert facts == FACTS
+
+
+
+def test_identity_version_2_adds_conversations_that_admit_what_it_does_not_know() -> None:
+    v1, v2 = identity_conversations(FACTS, SYSTEM), identity_conversations(FACTS, SYSTEM, 2)
+    assert v2[:len(v1)] == v1
+    assert len(v2) == len(IDENTITY_CONVERSATIONS) + len(IDENTITY_CONVERSATIONS_V2)
+    users = [m["content"] for c in v2 for m in c if m["role"] == "user"]
+    opened = [c[1]["content"] for c in v2[len(v1):]]
+    assert len(set(opened)) == len(opened)
+    assert set(opened) & {c[1]["content"] for c in v1} == {"Who are you?"}  # with a new follow-up question
+    for messages in v2[len(v1):]:
+        assert messages[0] == {"role": "system", "content": SYSTEM}
+        assert not validate_conversation_record({"messages": messages})
+        assert all("{" not in m["content"] and "}" not in m["content"] for m in messages)
+    added = " ".join(m["content"] for c in v2[len(v1):] for m in c if m["role"] == "assistant")
+    assert added.count("I don't know") >= 6 and "Qwen2.5-1.5B-Instruct" in added
+    assert "Is Asble still being developed?" in users  # placeholders in user turns are filled in too
+    with pytest.raises(DatasetError, match="identity version"):
+        identity_conversations(FACTS, SYSTEM, 3)
+
+
+def test_plain_questions_reword_the_task_question_without_an_instruction() -> None:
+    assert plain_question("multiplication", "What is 17 * 23?", 0) == "What is 17 × 23?"
+    assert plain_question("subtraction", "What is 12 - 345?", 2) == "Subtract 345 from 12."
+    assert plain_question("modulo", "What is 47 mod 5?", 0) == "What is the remainder when 47 is divided by 5?"
+    for task, (_pattern, wordings) in PLAIN_PHRASINGS.items():
+        assert len(set(wordings)) == len(wordings)
+        assert all("{a}" in w and "{b}" in w for w in wordings), task
+    with pytest.raises(DatasetError, match="no plain wordings"):
+        plain_question("reverse", "Reverse the letters of: abc", 0)
+    with pytest.raises(DatasetError, match="does not match"):
+        plain_question("addition", "What is 2 * 3?", 0)
+    with pytest.raises(DatasetError, match="phrasing"):
+        plain_question("addition", "What is 2 + 3?", 99)
+
+
+def test_dataset_build_with_plain_questions_and_identity_version_2(tmp_path: Path) -> None:
+    out = tmp_path / "ds"
+    report = build_chat_task_dataset(out, seed=5, system_prompt=SYSTEM, facts=FACTS, reasoning_per_task=4,
+                                     direct_per_task=2, validation_per_task=1, identity_repeats=1,
+                                     tasks=["multiplication", "reverse"], task_weights={"multiplication": 1.5},
+                                     identity_version=2, plain_per_task=4)
+    train = [json.loads(line) for line in (out / "train.jsonl").read_text(encoding="utf-8").splitlines()]
+    validation = [json.loads(line) for line in (out / "validation.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert report["kinds"]["train"] == {"worked_solution": 10, "direct_answer": 5, "plain_question": 6,
+                                        "identity": len(IDENTITY_CONVERSATIONS) + len(IDENTITY_CONVERSATIONS_V2)}
+    assert report["kinds"]["validation"] == {"worked_solution": 2, "direct_answer": 2, "plain_question": 1}
+    assert report["tasks"]["multiplication"]["plain_question"] == 6  # weight 1.5
+    assert "plain_question" not in report["tasks"]["reverse"]  # no plain wordings
+    assert report["identity_version"] == 2 and report["plain_per_task"] == 4
+    questions = set()
+    for rec in train + validation:
+        assert not validate_conversation_record(rec)
+        if rec["kind"] != "plain_question":
+            if rec["kind"] in ("worked_solution", "direct_answer"):
+                questions.add(rec["messages"][1]["content"].rsplit("\n\n", 1)[0])
+            continue
+        user, reply = rec["messages"][1]["content"], rec["messages"][2]["content"]
+        assert "Answer:" not in user and "\n" not in user  # asked as a person types it, with no instruction
+        a, b = (int(n) for n in re.findall(r"\d+", user))
+        question = f"What is {a} * {b}?"
+        assert user == plain_question("multiplication", question, rec["phrasing"])
+        assert split_of(question, task="multiplication") == ("train" if rec in train else "validation")
+        assert reply == ws.worked_solution("multiplication", question) and reply.endswith(f"Answer: {a * b}")
+        assert question not in questions  # a different question from the worked and direct ones
+    assert "plain-worded arithmetic" in DatasetManifest.load(out / "train.manifest.yaml").description
+    with pytest.raises(DatasetError, match="plain_per_task"):
+        build_chat_task_dataset(tmp_path / "bad", seed=5, system_prompt=SYSTEM, facts=FACTS, reasoning_per_task=1,
+                                direct_per_task=1, validation_per_task=1, plain_per_task=-1)
 
 
 def _replay(path: Path, prompts: list[str]) -> Path:

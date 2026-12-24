@@ -111,3 +111,17 @@ def test_sandbox_reports_whether_network_was_isolated():
                         limits=SandboxLimits(timeout_seconds=10))
     assert not result.passed  # unreachable either way; network_isolated says whether unshare was used
     assert isinstance(result.network_isolated, bool)
+
+
+@pytest.mark.parametrize(("reply", "expected"), [
+    ("17 × 23 = 17 × 20 + 17 × 3 = 340 + 51 = 391.", "391"),
+    ("Split the second number: 845 * 94 = 845 * 90 + 845 * 4.\nAdd the parts: 76050 + 3380 = 79430.\nAnswer: 79430",
+     "79430"),
+    ("The answer is **79,430**.", "79430"),
+    ("Answer: −333 (it is negative)", "-333"),
+    ("623 - 74 = 549", "549"),
+    ("I'm not sure.", ""),
+    ("Answer: none", ""),
+])
+def test_plain_reply_answer_reads_the_result_of_a_free_form_reply(reply: str, expected: str) -> None:
+    assert verified_tasks.plain_reply_answer(reply) == expected

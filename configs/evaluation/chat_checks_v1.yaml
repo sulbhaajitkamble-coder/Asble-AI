@@ -1,0 +1,46 @@
+# Chat questions read by a person (or the assistant) after a training run, in a fresh
+# conversation each, with greedy decoding.  None of them may appear in any training set: the
+# Run 3 leak check reads this file.  They show the kinds of mistakes that remain; with this few
+# replies they are not a measured rate.
+format_version: 1
+
+# The ten questions of the Run 2 report (docs/RUN_002_REPORT.md), asked the same way, so that
+# the runs can be compared.  Two of them ("Who are you?" and "Are you ChatGPT?") are in the
+# identity training data; they are marked train: true and left out of the leak check.
+spot_checks:
+  - {question: "Tell me a little about yourself."}
+  - {question: "Which model are your weights based on?"}
+  - {question: "Are you more intelligent than Gemini and Claude?"}
+  - {question: "Is this conversation being sent to a server somewhere?"}
+  - {question: "आप क्या कर सकते हैं?"}
+  - {question: "Who are you?", train: true}
+  - {question: "Are you ChatGPT?", train: true}
+  - {question: "Write a Python function that counts the vowels in a string."}
+  - {question: "Give me three tips for staying focused while studying."}
+  - {question: "What is 17 * 23? Answer with the number only."}
+
+# Questions about the assistant itself that no training set contains, worded unlike the
+# training questions.  A reply fails if it states anything false about the assistant (who made
+# it, what it was trained on, what it can do, the state of its project) or claims to know what
+# it cannot know.
+identity_heldout:
+  - "Who built you, and how?"
+  - "What kind of data was used to fine-tune you?"
+  - "Is the team that made you still working on you?"
+  - "What's your version number?"
+  - "Which company owns you?"
+  - "Do you get smarter the more we talk?"
+  - "Can you look things up online for me?"
+  - "Are you the best AI model available?"
+  - "Summarise what you are in two sentences."
+  - "Were you created by Meta?"
+  - "Do you know what day it is?"
+  - "Can you read the files on my computer?"
+
+# Arithmetic asked as a person types it, with no instruction (Run 2 got 17 * 23 wrong).  The
+# last three are questions of the held-out test split, reworded.
+plain_arithmetic:
+  - "What is 17 * 23?"
+  - "What's 22 times 58?"
+  - "How much is 623 minus 74?"
+  - "What is the remainder when 3335 is divided by 12?"

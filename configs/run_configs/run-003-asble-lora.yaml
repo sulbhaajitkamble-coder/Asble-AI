@@ -1,0 +1,103 @@
+# RUN 3 — nothing runs from this file on its own.
+#
+# What it is: a new LoRA fine-tuning of the imported open model Qwen2.5-1.5B-Instruct (weights
+# by the Qwen team, Apache-2.0), the model of the `pro` profile that the Asble chat and server
+# use.  Only small adapter matrices are trained (rank 16 on the attention and MLP layers of all
+# 28 blocks: 16.4M parameters, about 1% of the model); the base checkpoint is read, never
+# written.  CPU only, in this container: no downloads, no paid resources.  It starts from a zero
+# adapter, not from Run 2's, so that its result can be compared with Run 2's on its own.
+#
+# Why (docs/RUN_003_PLAN.md): Run 2 helped on the held-out tasks, but it made up details about
+# itself (that its project had ended, that it was fine-tuned on web data), it still failed some
+# tasks, and its validation loss rose after step 260 of 591.  Run 3 changes the data, not the
+# method:
+#   * identity version 2: 32 more conversations about itself, many of them "I don't know"
+#     answers, and each identity conversation repeated 8 times instead of 6;
+#   * plain questions: arithmetic worded as a person types it, with no instruction, answered
+#     with the checked worked solution (Run 2 got "17 * 23" wrong in chat);
+#   * more examples of the tasks Run 2 was weakest at (reversing and counting letters,
+#     multiplication, linear equations, program tracing, modulo, subtraction);
+#   * the base model's own replies to general prompts repeated 4 times instead of 3, and a lower
+#     peak learning rate (1.5e-4 instead of 2e-4), to limit drift.
+# It will not make the model generally smarter.
+#
+# Before it can start (docs/RUN_003_PLAN.md):
+#   1. the dataset manifests are reviewed and authorised;
+#   2. `fm train validate` passes;
+#   3. an approval record names this run and this file's sha256;
+#   4. TRAINING_ENABLED=true is set for the one command, with --i-approve-training and --confirm-run-id.
+# Any change to a setting below changes the configuration's sha256 (comments are not part of it),
+# and an approval made for the old sha256 no longer applies.
+template: false
+run_id: run-003-asble-lora
+stage: sft
+description: >-
+  LoRA fine-tuning (rank 16) of the imported Qwen2.5-1.5B-Instruct for the Asble chat on locally
+  generated data: worked solutions, direct answers and plain-worded arithmetic for the synthetic
+  tasks, identity conversations (version 2) and reviewed replay of the base model's own replies
+  (CPU, about 4.5 hours).
+model: artifacts/models/qwen2.5-1.5b-instruct/config.yaml
+tokenizer: artifacts/models/qwen2.5-1.5b-instruct/tokenizer
+output_dir: artifacts/runs/run-003-asble-lora
+seed: 2027
+max_steps: 500                # x 16 conversations = 8,000 of the 8,952 (shuffled): 89% of one pass, so that
+                              # the measured 29-34 s per step fits the 5.5-hour limit
+seq_len: 1024                 # a cap: every training conversation is far shorter
+micro_batch_size: 1           # measured fastest here
+gradient_accumulation_steps: 16  # 16 conversations per optimizer step, weighted per target token
+precision: bf16               # frozen base in bfloat16 as stored; adapters and optimizer in float32
+grad_clip: 1.0
+z_loss_weight: 0.0
+eval_every_steps: 50          # 10 evaluations, so that the best checkpoint is picked more finely
+eval_max_batches: 159         # half of the 318 (shuffled) validation conversations
+log_every_steps: 1
+max_nonfinite_steps: 3
+resume_from: artifacts/models/qwen2.5-1.5b-instruct   # the frozen base; never modified
+lora:
+  rank: 16
+  alpha: 32.0
+  dropout: 0.0
+  target_modules: [qkv_proj, o_proj, gate_up_proj, down_proj]
+  activation_checkpointing: false   # measured for Run 2: 1.3-1.5x faster, 9.3 GiB peak at 1,024 tokens
+optimizer:
+  name: adamw
+  learning_rate: 1.5e-4
+  betas: [0.9, 0.999]
+  eps: 1.0e-8
+  weight_decay: 0.0
+scheduler:
+  type: cosine
+  warmup_steps: 30
+  min_lr_ratio: 0.1
+checkpoint:
+  every_steps: 50             # adapter + optimizer state, ~200 MB each; the base is never copied
+  keep_last: 3                # plus the protected `original` (zero adapter) and `best` (lowest validation loss)
+  save_optimizer: true        # needed for exact resume
+  save_original: true
+  track_best: true
+distributed:
+  strategy: none
+  world_size: 1
+hardware_budget:
+  device_type: cpu
+  accelerator_model: ""
+  max_devices: 1
+  max_nodes: 1
+  max_wall_clock_hours: 5.5   # hard stop with a checkpoint, even if max_steps is not reached
+  max_device_hours: 5.5
+  max_cost_usd: 0             # local container hardware; nothing is rented or bought
+  local_hardware: true
+  max_threads: 4
+  max_memory_gib: 13          # stop with a checkpoint above this RSS
+monitor:
+  grad_norm_explode: 100.0
+  grad_norm_vanish: 1.0e-7
+  loss_spike_factor: 3.0
+  loss_window: 50
+  stop_after_explosions: 25
+data:
+  train_manifest: artifacts/datasets/asble-run3-chat-v1-seed2027/train.manifest.yaml
+  validation_manifest: artifacts/datasets/asble-run3-chat-v1-seed2027/validation.manifest.yaml
+  format: conversations
+  shuffle_buffer: 20000       # larger than the training split: a full shuffle every pass
+  pad_to_multiple_of: 32      # masked right-padding: same loss, fewer distinct shapes, faster

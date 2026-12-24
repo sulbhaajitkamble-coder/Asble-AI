@@ -32,6 +32,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--direct-per-task", type=int, required=True)
     parser.add_argument("--validation-per-task", type=int, required=True)
     parser.add_argument("--identity-repeats", type=int, default=4)
+    parser.add_argument("--identity-version", type=int, default=1, choices=(1, 2),
+                        help="identity conversations: 1, or 2 (version 1 plus ones that teach it "
+                             "to say what it does not know)")
+    parser.add_argument("--plain-per-task", type=int, default=0,
+                        help="arithmetic questions worded as a person types them, answered with worked solutions")
     parser.add_argument("--base-release-year", type=int, default=2024, help="the base model's public release year")
     parser.add_argument("--replay", action="append", default=[],
                         help="replay_train.jsonl from scripts/generate_replay.py (repeatable)")
@@ -82,7 +87,8 @@ def main(argv: list[str] | None = None) -> int:
         validation_per_task=args.validation_per_task, identity_repeats=args.identity_repeats,
         tasks=args.tasks.split(",") if args.tasks else None, task_weights=weights, replay_file=args.replay,
         replay_validation_file=args.replay_validation, replay_repeats=args.replay_repeats, replay_exclude=exclude,
-        vary_instructions=args.vary_instructions)
+        vary_instructions=args.vary_instructions, identity_version=args.identity_version,
+        plain_per_task=args.plain_per_task)
     if args.replay_exclude and report["replay"] is not None:
         report["replay"]["exclusions_file"] = {"path": args.replay_exclude, "sha256": sha256_file(args.replay_exclude)}
         report_path = Path(args.out) / "generation_report.json"

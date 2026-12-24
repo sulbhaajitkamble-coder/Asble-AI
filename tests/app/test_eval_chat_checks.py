@@ -1,0 +1,45 @@
+"""scripts/eval_chat_checks.py end to end on a tiny random-weight chat model (interface only)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import yaml
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_chat_checks.py"
+
+
+def _script():  # noqa: ANN202 - a module loaded from a path
+    spec = importlib.util.spec_from_file_location("eval_chat_checks", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_chat_checks_and_plain_arithmetic_are_written_out(tmp_path: Path, tiny_checkpoints: dict[str, Path]) -> None:
+    checkpoint = next(p for name, p in tiny_checkpoints.items() if "qwen3" not in name)
+    checks = tmp_path / "checks.yaml"
+    checks.write_text(yaml.safe_dump({"spot_checks": [{"question": "Who are you?", "train": True}],
+                                      "identity_heldout": ["Who built you?"], "plain_arithmetic": ["What is 2 * 3?"]}),
+                      encoding="utf-8")
+    test = tmp_path / "test.jsonl"
+    rows = [{"task": "multiplication", "question": "What is 12 * 34?", "answer": "408"},
+            {"task": "multiplication", "question": "What is 5 * 6?", "answer": "30"},
+            {"task": "addition", "question": "What is 1 + 2?", "answer": "3"},
+            {"task": "reverse", "question": "Reverse the letters of: abc", "answer": "cba"}]
+    test.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    out, transcript = tmp_path / "report.json", tmp_path / "report.txt"
+    code = _script().main(["--checkpoint", str(checkpoint), "--checks", str(checks), "--plain-test", str(test),
+                           "--plain-per-task", "1", "--max-new-tokens", "4", "--plain-max-new-tokens", "4",
+                           "--threads", "1", "--out", str(out), "--transcript", str(transcript)])
+    assert code == 0
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert [c["section"] for c in report["checks"]] == ["spot_checks", "identity_heldout", "plain_arithmetic"]
+    assert report["checks"][0]["train"] is True and all(isinstance(c["reply"], str) for c in report["checks"])
+    plain = report["plain_arithmetic_test"]
+    assert plain["overall"]["n"] == 2 and set(plain["tasks"]) == {"addition", "multiplication"}  # one per task
+    assert [s["asked"] for s in plain["samples"]] == ["What is 1 plus 2?", "What's 12 times 34?"]
+    assert "[spot_checks] [train] Q: Who are you?" in transcript.read_text(encoding="utf-8")

@@ -186,6 +186,23 @@ def normalized_answer(task: str, reply: str, mode: str) -> str:
     return candidate
 
 
+
+def plain_reply_answer(reply: str) -> str:
+    """The number a free-form reply gives as its result (for a question asked with no instruction).
+
+    The first integer after the last ``Answer:`` if the reply has one, otherwise the last
+    integer in the reply; thousands separators are dropped and a Unicode minus becomes ``-``.
+    A reply that ends by checking its result ("... 391 / 17 = 23") is read as its last number,
+    so this rule can mark a right answer wrong: read the samples alongside the score.
+    """
+    text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", reply).replace("−", "-")
+    marks = list(_ANSWER_MARK.finditer(text))
+    if marks:
+        found = _INTEGER.findall(text[marks[-1].end():])
+        return found[0] if found else ""
+    found = _INTEGER.findall(text)
+    return found[-1] if found else ""
+
 def chat_prompt_ids(template: Any, question: str, mode: str, system: str | None) -> list[int]:
     from foundation_model.conversation.messages import Message
 
@@ -280,4 +297,4 @@ def chat_evaluation_report(model: Any, tokenizer: Any, template: Any, test_file:
 
 __all__ = ["CHAT_INSTRUCTIONS", "CHAT_MODES", "chat_evaluation_report", "chat_prompt_ids", "chat_question",
            "evaluate_chat_records", "evaluate_records", "evaluation_report", "load_records", "normalized_answer",
-           "strict_answer"]
+           "plain_reply_answer", "strict_answer"]
