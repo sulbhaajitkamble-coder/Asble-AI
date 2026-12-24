@@ -33,6 +33,7 @@ COMMANDS: dict[str, str] = {
     "/undo-write": "put back what the last /code or /save replaced, or remove the file it created (asks first)",
     "/ls": "/ls [FOLDER]  list the workspace's files (coding mode: asble code FOLDER)",
     "/copy": "/copy [N]  copy the last answer, or its code block N, to the clipboard",
+    "/tools": "/tools on|off  let the model ask for the calculator, clock or text statistics (each call asks you)",
     "/retry": "ask the last question again",
     "/undo": "forget the last exchange",
     "/stats": "speed and token counts",

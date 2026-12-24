@@ -105,6 +105,12 @@ def _chat_options(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--stats", action="store_true", help=argparse.SUPPRESS)  # statistics are always shown now
 
 
+def _tools_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--tools", action="store_true",
+                        help="let the model ask for the calculator, clock or text statistics; each call is shown and "
+                             "runs only after you say yes (/tools in the chat)")
+
+
 def build_parsers() -> dict[str, argparse.ArgumentParser]:
     doc = __doc__ or ""
     parsers: dict[str, argparse.ArgumentParser] = {}
@@ -120,14 +126,16 @@ def build_parsers() -> dict[str, argparse.ArgumentParser]:
     chat.add_argument("name", nargs="?", help=argparse.SUPPRESS)
     chat.add_argument("--version", action="store_true", help="print the version and exit")
     _chat_options(chat)
+    _tools_option(chat)
     run = make("run", "Answer one question and exit. Piped text is added to the question.")
     run.add_argument("words", nargs="*", help="[MODEL] the question")
     run.add_argument("--show-thinking", action="store_true", help="also print the reasoning (to stderr)")
     code = make("code", "Coding mode: chat about the files of one folder.  /file attaches a file from it (never .env, "
                         "keys or credentials), /diff compares an answer's code with a file, /code saves it after "
-                        "asking.  Nothing is ever run.")
+                        "asking.  The code is never run.")
     code.add_argument("folder", nargs="?", default=".", help="the project folder (default: this one)")
     _chat_options(code)
+    _tools_option(code)
     run.add_argument("--stdin", action="store_true",
                      help="wait for piped text however long it takes (otherwise only text that starts within 2 s)")
     _chat_options(run)
@@ -173,7 +181,7 @@ def chat_options(args: argparse.Namespace) -> Any:
                        no_system=args.no_system, think=None if args.think is None else args.think == "on",
                        context=args.context, threads=args.threads, adapter=args.adapter, no_adapter=args.no_adapter,
                        no_history=getattr(args, "no_history", False), show_reasoning=not args.hide_thinking,
-                       workspace=getattr(args, "workspace", None))
+                       workspace=getattr(args, "workspace", None), tools=getattr(args, "tools", False))
 
 
 # ---------------------------------------------------------------------------------- choosing a model

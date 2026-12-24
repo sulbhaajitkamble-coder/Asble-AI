@@ -13,6 +13,10 @@ drive a :class:`ChatSession` and receive the streamed reply through a :class:`Tu
   values of the previous turn, so the model reads only the new part of the conversation.
 * **Never executed.**  Code in answers is text.  :func:`code_blocks` finds it so the user can save
   a block to a file they name; nothing here runs it.
+* **Tools.**  With tools described (:attr:`ChatSession.tool_definitions`), a reply that asks for
+  tools leaves its turn waiting with the calls in ``turn.pending``.  The chat asks the owner about
+  each call; :meth:`ChatSession.answer_tools` gives the model the results and streams its next reply.
+  Nothing in this module runs a tool.
 """
 
 from __future__ import annotations
@@ -25,11 +29,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from foundation_model.conversation.chatml import THINK_END, THINK_START
-from foundation_model.conversation.messages import Message
+from foundation_model.conversation.chatml import THINK_END, THINK_START, ToolCallStreamSplitter, parse_tool_calls_text
+from foundation_model.conversation.messages import Message, ToolCall
 
-__all__ = ["MAX_ATTACHMENT_BYTES", "ChatSession", "CodeBlock", "ThinkSplitter", "Turn", "TurnSink", "TurnStats",
-           "code_blocks", "read_attachment", "transcript_markdown"]
+__all__ = ["MAX_ATTACHMENT_BYTES", "ChatSession", "CodeBlock", "ThinkSplitter", "ToolStep", "Turn", "TurnSink",
+           "TurnStats", "code_blocks", "read_attachment", "transcript_markdown"]
 
 MAX_ATTACHMENT_BYTES = 256 * 1024
 PREFILL_CHUNK = 256  # prompt tokens read per model call (progress is reported between calls)
@@ -151,10 +155,13 @@ class TurnStats:
     finish_reason: str | None = None
     dropped_messages: int = 0  # older messages left out to fit the context
     context_limit: int = 0
+    rounds: int = 0  # model replies in this turn: more than one when it asked for tools
+    earlier_read_tokens: int = 0  # read in the rounds before the last
+    earlier_completion_tokens: int = 0  # written in the rounds before the last
 
     @property
     def read_tokens(self) -> int:
-        return max(0, self.prompt_tokens - self.reused_tokens)
+        return self.earlier_read_tokens + max(0, self.prompt_tokens - self.reused_tokens)
 
     @property
     def tokens_per_second(self) -> float:
@@ -166,7 +173,27 @@ class TurnStats:
 
     @property
     def context_used(self) -> int:
-        return self.prompt_tokens + self.completion_tokens
+        return self.prompt_tokens + self.completion_tokens - self.earlier_completion_tokens
+
+
+@dataclass
+class ToolStep:
+    """One reply in which the model asked for tools: its reasoning, the text around the calls, the
+    calls, and what came back (one ``ToolResult`` per call; a call that did not run has one too)."""
+
+    reasoning: str
+    text: str
+    calls: list[ToolCall]
+    results: list[Any] = field(default_factory=list)
+
+    @property
+    def content(self) -> str:
+        """The reply as the conversation keeps it, without the calls (they travel as ``tool_calls``)."""
+        return (f"{THINK_START}\n{self.reasoning}\n{THINK_END}\n\n" if self.reasoning else "") + self.text
+
+    def messages(self) -> list[Message]:
+        return [Message("assistant", self.content, tool_calls=list(self.calls)),
+                *(result.to_message() for result in self.results)]
 
 
 @dataclass
@@ -180,6 +207,9 @@ class Turn:
     stats: TurnStats = field(default_factory=TurnStats)
     stopped: bool = False  # Ctrl-C
     kept: bool = False  # part of the conversation (a reply with no answer is not kept)
+    steps: list[ToolStep] = field(default_factory=list)  # replies that asked for tools, before the answer
+    pending: ToolStep | None = None  # the model asked for tools and waits for their results
+    tool_errors: list[str] = field(default_factory=list)  # calls in the last reply that could not be read
 
 
 @dataclass
@@ -261,6 +291,7 @@ class ChatSession:
         self.prompt_cache = PromptCache()
         self.prefill_chunk = prefill_chunk
         self.context = context
+        self.tool_definitions: list[dict[str, Any]] | None = None  # described to the model when set (/tools on)
         runtime.max_seq_len = context
 
     # ------------------------------------------------------------------ settings
@@ -293,11 +324,27 @@ class ChatSession:
     def exchanges(self) -> list[Turn]:
         return [turn for turn in self.turns if turn.kept]
 
+    @property
+    def takes_tools(self) -> bool:
+        """Whether the model's chat format has tool-call markers (it can be given tools and their results)."""
+        return bool(getattr(getattr(self.runtime, "template", None), "supports_tools", False))
+
     def messages(self, user_text: str) -> list[Message]:
         messages = [Message("system", self.system)] if self.system else []
+        steps = self.takes_tools  # a format without tool markers (DeepSeek-R1) gets each answer without its tool steps
         for turn in self.exchanges:
-            messages += [Message("user", turn.user), Message("assistant", turn.raw)]
+            messages.append(Message("user", turn.user))
+            for step in turn.steps if steps else ():
+                messages += step.messages()
+            messages.append(Message("assistant", turn.raw))
         messages.append(Message("user", user_text))
+        return messages
+
+    def _conversation(self, turn: Turn) -> list[Message]:
+        """The conversation so far, ending with ``turn``'s question and its tool rounds."""
+        messages = self.messages(turn.user)
+        for step in turn.steps:
+            messages += step.messages()
         return messages
 
     def new(self) -> None:
@@ -324,15 +371,56 @@ class ChatSession:
     # ------------------------------------------------------------------ asking
     def ask(self, text: str, sink: TurnSink | None = None, *, typed: str | None = None) -> Turn:
         """Send ``text`` and stream the reply into ``sink``.  Ctrl-C stops the reply and keeps
-        what was written; a reply with no answer at all is not added to the conversation."""
-        sink = sink or _NullSink()
+        what was written; a reply with no answer at all is not added to the conversation.
+
+        When the reply asks for tools, the turn waits: ``turn.pending`` holds the calls, and
+        :meth:`answer_tools` or :meth:`drop_tools` continues it."""
         turn = Turn(user=text, typed=typed if typed is not None else text, model=self.label)
-        ids, report, chat_config = self.runtime.prepare_chat(self.messages(text), self.config)
+        self._round(turn, self.messages(text), sink or _NullSink())
+        self.turns.append(turn)
+        return turn
+
+    def answer_tools(self, turn: Turn, results: Sequence[Any], sink: TurnSink | None = None) -> Turn:
+        """Give the model the results of the calls it asked for (one ``ToolResult`` per call, in
+        order; a call that did not run has one saying so) and stream its next reply."""
+        step = turn.pending
+        if step is None:
+            raise ValueError("this turn is not waiting for tool results")
+        if [result.call_id for result in results] != [call.id for call in step.calls]:
+            raise ValueError("one result is needed for each call, in the order of the calls")
+        step.results = list(results)
+        turn.steps.append(step)
+        turn.pending = None
+        turn.raw = turn.reasoning = turn.answer = ""  # the reply with the calls is kept in the step
+        self._round(turn, self._conversation(turn), sink or _NullSink())
+        return turn
+
+    def drop_tools(self, turn: Turn) -> Turn:
+        """End a turn that waits for tool results without them: the text the model wrote around
+        its calls becomes its answer, and the calls are forgotten."""
+        step, turn.pending = turn.pending, None
+        if step is not None:
+            turn.raw, turn.reasoning, turn.answer = step.content, step.reasoning, step.text
+        turn.kept = bool(turn.answer.strip()) or bool(turn.steps)
+        return turn
+
+    def _round(self, turn: Turn, messages: list[Message], sink: TurnSink) -> None:
+        """One reply of the model to ``messages``, streamed into ``sink`` and recorded in ``turn``."""
+        tools = self.tool_definitions or None
+        if tools:
+            ids, report, chat_config = self.runtime.prepare_chat(messages, self.config, tools=tools)
+        else:
+            ids, report, chat_config = self.runtime.prepare_chat(messages, self.config)
         stats = turn.stats
+        if stats.rounds:
+            stats.earlier_read_tokens, stats.earlier_completion_tokens = stats.read_tokens, stats.completion_tokens
+        stats.rounds += 1
         stats.prompt_tokens, stats.dropped_messages = len(ids), report.dropped_messages
         stats.context_limit = self.context
         splitter = ThinkSplitter(self._reply_mode())
+        calls = ToolCallStreamSplitter() if tools else None  # a call is read, never shown as text
         raw: list[str] = []
+        written = 0
         started = time.monotonic()
         marks: dict[str, float] = {}
 
@@ -345,10 +433,12 @@ class ChatSession:
             for kind, piece in pieces:
                 if kind == "thinking":
                     sink.thinking(piece)
-                else:
-                    if splitter.reasoning and "answer" not in marks:
-                        marks["answer"] = time.monotonic()
-                    sink.answer(piece)
+                    continue
+                if splitter.reasoning and "answer" not in marks:
+                    marks["answer"] = time.monotonic()
+                shown = calls.feed(piece) if calls is not None else piece
+                if shown:
+                    sink.answer(shown)
 
         stream = self.runtime.stream_prepared(ids, chat_config, prompt_cache=self.prompt_cache,
                                               prefill_chunk=self.prefill_chunk, on_prefill=on_prefill)
@@ -358,33 +448,55 @@ class ChatSession:
                     marks.setdefault("read", time.monotonic())
                     raw.append(chunk.text)
                     deliver(splitter.feed(chunk.text))
-                    stats.completion_tokens = chunk.completion_tokens or stats.completion_tokens
+                    written = chunk.completion_tokens or written
                     if chunk.finish_reason:
                         stats.finish_reason = chunk.finish_reason
         except KeyboardInterrupt:
             turn.stopped = True
         deliver(splitter.flush())
+        found: list[ToolCall] = []
+        if calls is not None:
+            rest, found, turn.tool_errors = calls.finish()
+            if rest:
+                sink.answer(rest)
         ended = time.monotonic()
         read_at = marks.get("read", ended)
-        stats.reading_seconds = read_at - started
-        stats.writing_seconds = max(0.0, ended - read_at)
+        stats.reading_seconds += read_at - started
+        stats.writing_seconds += max(0.0, ended - read_at)
         if splitter.reasoning:
-            stats.thinking_seconds = marks.get("answer", ended) - read_at
+            stats.thinking_seconds += marks.get("answer", ended) - read_at
+        stats.completion_tokens += written
         stats.reused_tokens = min(self.prompt_cache.reused_tokens, stats.prompt_tokens)
         turn.raw, turn.reasoning, turn.answer = "".join(raw), splitter.reasoning_text, splitter.answer_text
-        turn.kept = bool(turn.answer.strip())
-        self.turns.append(turn)
-        return turn
+        if found:
+            turn.pending = ToolStep(reasoning=turn.reasoning, text=parse_tool_calls_text(turn.answer)[0], calls=found)
+            turn.answer, turn.kept = turn.pending.text, False
+            if turn.stopped:  # stopped by the owner: the calls are not offered
+                self.drop_tools(turn)
+            return
+        turn.kept = bool(turn.answer.strip()) or bool(turn.steps)
+
+
+def _result_line(result: Any, limit: int = 300) -> str:
+    text = " ".join(str(result.content).split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def transcript_markdown(session: ChatSession, *, title: str = "Asble conversation") -> str:
     """The conversation as Markdown, for ``/save``."""
+    from foundation_model.app.tools import call_text
+
     lines = [f"# {title}", "", f"Model: {session.label}. Generated on this computer by an open model; "
              "check anything important.", ""]
     if session.system:
         lines += ["**System prompt:** " + session.system, ""]
     for turn in session.exchanges:
         lines += ["## You", "", turn.typed.strip(), "", f"## {turn.model}", ""]
+        for step in turn.steps:
+            if step.text.strip():
+                lines += [step.text.strip(), ""]
+            for call, result in zip(step.calls, step.results, strict=True):  # one result per call (answer_tools)
+                lines += [f"> Tool: `{call_text(call)}` → {_result_line(result)}", ""]
         if turn.reasoning:
             lines += ["<details><summary>Reasoning</summary>", "", turn.reasoning, "", "</details>", ""]
         lines += [turn.answer.strip() + (" *(stopped)*" if turn.stopped else ""), ""]

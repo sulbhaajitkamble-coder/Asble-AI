@@ -127,7 +127,9 @@ class PlainScreen:
         pass
 
     # ---------------------------------------------------------------- input
-    def confirm(self, question: str, *, default: bool = False) -> bool:
+    def confirm(self, question: str, *, default: bool = False, stop: bool = False) -> bool:
+        """Yes or no (no when nothing can be asked).  Ctrl-C is passed on (``stop`` is for the same
+        signature as the rich screen's)."""
         if not self.interactive:
             return False
         self.out.write(f"{question} [{'Y/n' if default else 'y/N'}] ")
@@ -283,15 +285,19 @@ class RichScreen:
         self.console.clear()
 
     # ---------------------------------------------------------------- input
-    def confirm(self, question: str, *, default: bool = False) -> bool:
+    def confirm(self, question: str, *, default: bool = False, stop: bool = False) -> bool:
+        """Yes or no (no when nothing can be asked).  Ctrl-C answers no, or with ``stop`` is passed on."""
         if not self.interactive:
             return False
         from rich.prompt import Confirm
+        from rich.text import Text
 
-        try:
-            return bool(Confirm.ask(question, default=default, console=self.console))
-        except (EOFError, KeyboardInterrupt):
+        try:  # as plain text: a path or a model's words may contain [brackets] Rich would read as markup
+            return bool(Confirm.ask(Text(question), default=default, console=self.console))
+        except (EOFError, KeyboardInterrupt) as exc:
             self.console.print()
+            if stop and isinstance(exc, KeyboardInterrupt):
+                raise
             return False
 
     def read_message(self, app: Any) -> str | None:

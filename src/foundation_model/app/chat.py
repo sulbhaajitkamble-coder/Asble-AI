@@ -1,14 +1,15 @@
 """The chat: loading a model, the conversation loop and the slash commands.
 
-Everything runs on this computer.  Nothing a model writes is executed: code can be shown,
-copied or saved to a file the user names, and that is all.
+Everything runs on this computer.  Code a model writes is never executed: it can be shown,
+copied or saved to a file the user names, and that is all.  With ``/tools on`` the model may ask
+for a built-in tool (calculator, clock, text statistics); each call is shown and runs only after
+the user says yes (app/tools.py).
 """
 
 from __future__ import annotations
 
 import base64
 import gc
-import json
 import os
 import time
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from foundation_model.app.commands import gb
 from foundation_model.app.input import COMMANDS
 from foundation_model.app.session import ChatSession, Turn, code_blocks, read_attachment, transcript_markdown
 from foundation_model.app.store import InstalledModel, Store, describe_checkpoint
+from foundation_model.app.tools import DECLINED, MAX_CALLS_PER_REPLY, MAX_TOOL_ROUNDS, ChatTools, call_text
 from foundation_model.app.workspace import Workspace, WorkspaceError, file_diff
 
 __all__ = ["ChatApp", "ChatOptions", "LoadedModel", "find_model", "generation_config", "load_model"]
@@ -55,6 +57,7 @@ class ChatOptions:
     stats: bool = False
     show_reasoning: bool = True
     workspace: str | None = None  # coding mode: the folder it reads from and writes to (asble code)
+    tools: bool = False  # offer the built-in tools to the model (each call asks first)
 
     def sampling_overrides(self) -> dict[str, float]:
         return {key: getattr(self, key) for key in ("temperature", "top_p", "top_k", "repetition_penalty")
@@ -212,6 +215,10 @@ def footer_text(turn: Turn, session: ChatSession) -> str:
         parts.append(f"read {stats.read_tokens:,} tokens in {stats.reading_seconds:.1f} s")
     if stats.completion_tokens:
         parts.append(f"wrote {stats.completion_tokens:,} at {speed(stats.tokens_per_second)}/s")
+    calls = sum(len(step.calls) for step in turn.steps)
+    if calls:
+        ran = sum(1 for step in turn.steps for result in step.results if result.ok)
+        parts.append(f"{calls} tool call{'s' if calls != 1 else ''}, {ran} run")
     line = "  " + " · ".join(parts)
     notes = []
     if stats.finish_reason == "length":
@@ -246,6 +253,8 @@ class ChatApp:
         self._carried: list[Turn] = []  # the conversation, kept while no model is loaded
         self.workspace = Workspace.open(options.workspace, home=store.home) if options.workspace else None
         self.last_write: LastWrite | None = None  # for /undo-write
+        self.tools_on = options.tools  # /tools on|off
+        self.tools: ChatTools | None = None
 
     # ------------------------------------------------------------------ models
     def open(self, model: InstalledModel) -> None:
@@ -271,12 +280,26 @@ class ChatApp:
             self.session.set_thinking(self.options.think)
         self.session.turns, self._carried = self._carried, []
         self.refresh_config()
+        self._apply_tools()
 
     def unload(self) -> None:
         if self.session is not None:
             self.session.prompt_cache.clear()
         self.session, self.model = None, None
         gc.collect()
+
+    def _apply_tools(self) -> None:
+        """Describe the built-in tools to the model when they are on and it can take them."""
+        assert self.model is not None and self.session is not None
+        if self.tools_on and not self.session.takes_tools:
+            self.tools_on = False
+            self.screen.warn(f"{self.model.label} cannot be given tools: its chat format has no tool-call markers. "
+                             "Tools are off.")
+        if self.tools_on:
+            self.tools = self.tools or ChatTools()
+            self.session.tool_definitions = self.tools.definitions()
+        else:
+            self.session.tool_definitions = None
 
     def refresh_config(self) -> None:
         assert self.model is not None and self.session is not None
@@ -326,11 +349,14 @@ class ChatApp:
                          f"asble pull {model.label} adds it ({gb(model.entry.adapter.download_bytes)}).")
         if not status.weights_trained:
             notes.insert(0, f"WARNING: {status.warning}")
+        if self.tools_on:
+            notes.insert(0, "Tools are on: the model may ask for the calculator, the clock or text statistics. "
+                            "Each call is shown and runs only after you say yes (/tools off).")
         if self.workspace is not None:
             notes.insert(0, f"Coding mode in {self.workspace.root}: the model sees only the files you attach "
                             "(/ls lists them), " + ("new files are saved without asking (a trusted folder), replacing "
                                                     "a file always asks" if self.workspace.trusted else
-                                                    "every save asks first") + ". Nothing is ever run.")
+                                                    "every save asks first") + ". The code it writes is never run.")
         tips = "/help commands · /model switch · /file attach · Alt+Enter new line · Ctrl+C stop"
         if self.screen.rich:
             from foundation_model.app.render import welcome_panel
@@ -355,6 +381,8 @@ class ChatApp:
             parts.append(("", f" · {speed(last.stats.tokens_per_second)} tokens/s"))
         if session.thinking_mode == "hybrid":
             parts.append(("", f" · thinking {'on' if session.thinking else 'off'}"))
+        if self.tools_on:
+            parts.append(("", " · tools on"))
         if self.pending:
             parts.append(("class:bottom-toolbar.accent", f" · {len(self.pending)} file(s) attached"))
         parts.append(("", "  ·  /help"))
@@ -375,6 +403,8 @@ class ChatApp:
                     break
                 continue
             self.send(text[1:] if text.startswith("//") else text)
+        if self.tools is not None:
+            self.tools.close()
         self.screen.note("Bye.")
         return 0
 
@@ -387,16 +417,82 @@ class ChatApp:
             text = "\n\n".join(block for _path, block in self.pending) + "\n\n" + typed
             self.pending = []
         try:
-            with self.screen.reply(self.model.label, show_reasoning=self.options.show_reasoning) as view:
-                turn = self.session.ask(text, view, typed=typed)
-                view.finish(footer_text(turn, self.session))
+            return self._converse(text, typed)
         except FoundationModelError as exc:
             self.screen.error(str(exc))
             return None
         except KeyboardInterrupt:
             self.screen.note("■ stopped")
             return None
+
+    def _converse(self, text: str, typed: str) -> Turn:
+        """Ask, stream the reply, and answer the tool calls it makes (each one only after a yes)."""
+        assert self.model is not None and self.session is not None
+        with self.screen.reply(self.model.label, show_reasoning=self.options.show_reasoning) as view:
+            turn = self.session.ask(text, view, typed=typed)
+            view.finish(None if turn.pending else footer_text(turn, self.session))
+        try:
+            while turn.pending is not None:
+                self._tool_round(turn)
+        except KeyboardInterrupt:  # while a tool ran: the calls are forgotten, nothing more runs
+            self.session.drop_tools(turn)
+            raise
+        if turn.tool_errors:
+            self.screen.warn("The model wrote a tool call that could not be read (" + "; ".join(
+                _one_line(error, 120) for error in turn.tool_errors[:3]) + "); it is shown as text above.")
         return turn
+
+    def _tool_round(self, turn: Turn) -> None:
+        """The model asked for tools: ask about each call, then stream its next reply."""
+        assert self.model is not None and self.session is not None and turn.pending is not None
+        if len(turn.steps) >= MAX_TOOL_ROUNDS:
+            self.session.drop_tools(turn)
+            self.screen.warn(f"The model asked for tools again after {MAX_TOOL_ROUNDS} rounds in one answer; "
+                             "stopped there, and nothing more was run.")
+            self.screen.note(footer_text(turn, self.session))
+            return
+        results = self._answer_calls(turn.pending.calls)
+        if results is None:
+            self.session.drop_tools(turn)
+            self.screen.note("■ stopped: nothing more was run")
+            return
+        with self.screen.reply(self.model.label, show_reasoning=self.options.show_reasoning) as view:
+            self.session.answer_tools(turn, results, view)
+            view.finish(None if turn.pending else footer_text(turn, self.session))
+
+    def _answer_calls(self, calls: list[Any]) -> list[Any] | None:
+        """A result for each call: run after a yes, or saying why it did not run.  ``None``: the user
+        pressed Ctrl-C at a question (nothing more runs)."""
+        if self.tools is None or not self.tools_on:  # tools were turned off: nothing runs
+            return [ChatTools.not_run(call, "tools are off") for call in calls]
+        results = []
+        for index, call in enumerate(calls):
+            if index >= MAX_CALLS_PER_REPLY:
+                if index == MAX_CALLS_PER_REPLY:
+                    self.screen.warn(f"The model asked for {len(calls)} tools in one reply; only the first "
+                                     f"{MAX_CALLS_PER_REPLY} are offered.")
+                results.append(ChatTools.not_run(call, f"at most {MAX_CALLS_PER_REPLY} calls in one reply"))
+                continue
+            problem = self.tools.problem(call)
+            if problem is not None:
+                self.screen.warn(f"The model asked for {call_text(call)}, which cannot run: {_one_line(problem, 200)}")
+                results.append(ChatTools.not_run(call, problem))
+                continue
+            try:
+                yes = self.screen.confirm(f"The model asks to run {call_text(call)}. Run it?", default=False, stop=True)
+            except (KeyboardInterrupt, EOFError):
+                return None
+            if not yes:
+                self.screen.note(f"{call.name} was not run.")
+                results.append(ChatTools.not_run(call, DECLINED))
+                continue
+            result = self.tools.run(call)
+            if result.ok:
+                self.screen.ok(f"{call.name} → {_one_line(result.content, 200)}")
+            else:
+                self.screen.warn(f"{call.name} failed: {_one_line(result.content, 200)}")
+            results.append(result)
+        return results
 
     # ------------------------------------------------------------------ commands
     def command(self, text: str) -> str | None:
@@ -788,9 +884,7 @@ class ChatApp:
 
         assert self.model is not None and self.session is not None
         try:
-            with self.screen.reply(self.model.label, show_reasoning=self.options.show_reasoning) as view:
-                again = self.session.ask(turn.user, view, typed=turn.typed)
-                view.finish(footer_text(again, self.session))
+            self._converse(turn.user, turn.typed)
         except FoundationModelError as exc:
             self.screen.error(str(exc))
         except KeyboardInterrupt:
@@ -820,6 +914,28 @@ class ChatApp:
                                       + (f", {stats.thinking_seconds:.1f} s of it thinking" if turn.reasoning else ""))]
         self.screen.panel("Statistics", pairs)
 
+    def cmd_tools(self, arg: str) -> None:
+        assert self.model is not None and self.session is not None
+        choice = arg.strip().lower()
+        if choice in ("on", "off"):
+            if choice == "on" and not self.session.takes_tools:
+                self.screen.warn(f"{self.model.label} cannot be given tools: its chat format has no tool-call markers.")
+                return
+            self.tools_on = choice == "on"
+            self._apply_tools()
+            if self.tools_on:
+                self.screen.ok("Tools on. The model may ask for one; each call is shown and runs only after you say yes.")
+            else:
+                self.screen.ok("Tools off: the model is not told about them.")
+            return
+        if choice:
+            self.screen.warn("Use /tools, /tools on or /tools off.")
+            return
+        tools = self.tools = self.tools or ChatTools()  # kept, and closed when the chat ends
+        state = "on" if self.tools_on else ("off" if self.session.takes_tools else f"off ({self.model.label} cannot take them)")
+        self.screen.panel(f"Tools: {state}", [(name, description) for name, description in tools.describe()],
+                          notes=["Local and read-only. The model only asks; each call runs after you say yes."])
+
     def cmd_info(self, arg: str) -> None:
         from foundation_model.app.commands import model_pairs
 
@@ -831,6 +947,12 @@ class ChatApp:
         pairs.append(("system prompt", self.session.system or "(none)"))
         self.screen.panel(f"{self.model.label} · {self.model.title}", pairs,
                           notes=["Runs on this computer's CPU with Asble's own engine; nothing is sent anywhere."])
+
+
+def _one_line(text: str, limit: int) -> str:
+    """Model-written text for one line of the screen: whitespace collapsed, control characters shown as ?."""
+    text = "".join(ch if ch.isprintable() else "?" for ch in " ".join(str(text).split()))
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def _short(tokens: int) -> str:

@@ -17,7 +17,10 @@ The local chat shows each answer as it is written, then a status line, and a bot
 * how much of the context is used;
 * the last answer's tokens per second;
 * reasoning on or off;
+* tools on, when the model may ask for the built-in tools (`/tools on`);
 * the attachments waiting for your next message.
+
+The status line after an answer counts its tool calls and how many ran.
 
 `/help` lists the commands ([CLI_GUIDE.md](CLI_GUIDE.md)). Ctrl-C stops an answer, and Ctrl-D leaves.
 

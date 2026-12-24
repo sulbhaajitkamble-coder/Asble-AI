@@ -55,6 +55,13 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   `text_statistics`, and `search_documents` over a local retriever. There is **no shell, code
   execution, file-write or network tool**, and model-generated commands are never executed.
 * Tool results enter the conversation as **untrusted** messages.
+* **In the terminal chat** (`/tools on`, `asble --tools`), a model's call runs only after the owner
+  says yes to that exact call, shown with its arguments; control characters in what the model wrote
+  are shown as `?`. A chat that cannot ask answers no, and Ctrl-C at the question stops the turn so
+  nothing more runs. A tool that does not exist, or arguments that do not fit, are refused before
+  anyone is asked. At most 8 calls per reply are offered, and 4 replies with calls per answer. The
+  dispatcher's allowlist, argument check and time limit apply to every call. Results return as
+  untrusted tool messages. Only the three built-in tools are offered.
 * **Through the Asble server's API**, a model's tool calls are returned to the client and never run on
   the server; the client decides what to run. Definitions are checked and bounded (64 tools, 64,000
   characters, 64 levels deep). A client's schema is never run against what the model wrote: the

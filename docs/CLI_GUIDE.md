@@ -33,7 +33,8 @@ Useful options for `asble` and `asble run`:
 * `--max-new-tokens`, `--max-seconds`, `--context`;
 * `--system` or `--no-system`;
 * `--think on|off`, `--hide-thinking`;
-* `--no-adapter`, `--threads`, `--plain`.
+* `--no-adapter`, `--threads`, `--plain`;
+* `--tools` (`asble` and `asble code`): let the model ask for the built-in tools ([below](#tools-in-the-chat)).
 
 `asble run` reads piped text only if it starts arriving within 2 seconds. Pass `--stdin` to wait for it
 however long it takes.
@@ -68,6 +69,7 @@ Inside the chat, type `/help` for the commands:
 | `/save [PATH]`, `/copy [N]` | save the conversation as Markdown, copy the last answer (or its code block N) |
 | `/code [N] PATH`, `/diff [N] PATH`, `/ls [FOLDER]` | save a code block of the last answer (asks first), show what it would change (writes nothing), list the workspace's files |
 | `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created (shows the change, asks first) |
+| `/tools`, `/tools on\|off` | list the built-in tools; let the model ask for them (each call asks you first) |
 | `/stats`, `/info`, `/exit` | speed and token counts, the model's facts, leave |
 
 The bottom toolbar shows the model, precision, context used, tokens per second, reasoning on or off, and
@@ -88,9 +90,28 @@ asble code ~/projects/myapp
   content back byte for byte, or removes a file the write created. It warns when the file changed after
   the write (undoing also loses those changes). Only the last write is kept, for as long as the chat
   runs.
-* **Nothing is ever run**: no shell commands, no tests, no generated code. Read the code before you
-  run it.
+* **The code is never run**: no shell commands, no tests, no generated code. Read the code before you
+  run it. With `--tools`, only the built-in tools can run, each after you say yes.
 * `asble code` uses Qwen2.5-Coder-1.5B when it is installed and you named no model.
+
+## Tools in the chat
+
+`/tools on` (or `asble --tools`) tells the model about three built-in tools: a calculator, the current
+UTC time and text statistics. They are local and read-only. When the model asks for one:
+
+* the chat shows the exact call, such as `calculator(expression="17*23")`, and asks **Run it? [y/N]**;
+* only a yes runs it. The result is shown, then given to the model as data, marked untrusted, and the
+  model goes on with its answer;
+* a no, a tool that does not exist, or arguments that do not fit: nothing runs, and the model is told why;
+* Ctrl-C at the question stops the answer, and nothing more runs;
+* a chat that cannot ask (piped input) answers no, so nothing runs. `asble run` never offers tools;
+* at most 8 calls in one reply are offered, and 4 replies with calls in one answer. After that the chat
+  stops asking.
+
+Only models whose chat format has tool-call markers can be given tools: the Qwen models. Others, such as
+DeepSeek-R1, say so and keep tools off. When you switch to one, it gets the conversation's answers
+without the tool calls. `/save` writes each call and its result into the transcript. How well each model
+calls tools has not been measured.
 
 ## Command groups
 

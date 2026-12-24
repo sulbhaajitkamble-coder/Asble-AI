@@ -71,7 +71,7 @@ problems: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 | `asble info big` | where a model comes from: publisher, licence, pinned revision, file hashes |
 | `asble default big` | make plain `asble` start that model |
 | `asble rm big` | delete a downloaded model |
-| `asble code FOLDER` | coding mode: the chat reads and writes only inside that folder, asks before replacing a file, and never runs anything |
+| `asble code FOLDER` | coding mode: the chat reads and writes only inside that folder, asks before replacing a file, and never runs the code it writes |
 | `asble doctor` | this computer: processor, memory, disk, and which models fit |
 | `asble bench` | measure how fast the model reads and writes on this computer |
 | `asble help` | every command, in groups A to T; `asble help server` shows one group |
@@ -132,6 +132,7 @@ weights.
 | `/think on`, `/think off` | thinking on or off (Qwen3 models); `/think show` shows the last reasoning |
 | `/file app.py` | attach a text file to your next message (it stays on this computer) |
 | `/code app.py` | save a code block from the last answer to a file; it is never run |
+| `/tools on` | let a Qwen model ask for the calculator, the clock or text statistics; each call is shown and runs only after you say yes |
 | `/copy` | copy the last answer (in terminals that allow it) |
 | `/retry`, `/undo` | answer the last message again; forget the last exchange |
 | `/new` | start a new conversation |
@@ -284,10 +285,10 @@ approval records and checkpoints refer to them.
 | External providers (Hugging Face Inference Providers, OpenAI-compatible endpoints), budgets, kill switch | Partially implemented: off by default; tested against local stand-ins only, **never against a real paid provider** |
 | Remote client (`asble remote`), Windows client install | Implemented; tested on Linux against a live loopback server. **The Windows client has not been run on Windows** |
 | Hugging Face Hub discovery (`asble hub`), model registry, storage manifest, backups and restore | Implemented and tested |
-| Coding mode (`asble code`) | Implemented: reads and writes only inside one folder, asks before replacing files, never runs anything |
+| Coding mode (`asble code`) | Implemented: reads and writes only inside one folder, asks before replacing files, never runs the code it writes |
 | Plugins (`asble plugins`) | Experimental: run only after you trust their exact files; no sandbox |
 | Full-screen terminal interface | Not implemented: the chat and screens are line-based ([docs/TUI_GUIDE.md](docs/TUI_GUIDE.md)) |
-| Conversation, tool calling (allowlist, approvals, timeouts), RAG with citations | Implemented in-process (tool calling is not exposed by the API yet); tool *reasoning* depends on a trained model, which does not exist |
+| Conversation, tool calling (allowlist, approvals, timeouts), RAG with citations | Implemented. In the chat a Qwen model can call the built-in tools (`/tools on`), each call only after you say yes; the server's API returns a model's tool calls without running them. How well each model calls tools has not been measured |
 | Data pipeline (manifests with licence/provenance, filters, dedup, packing, mixtures, shuffle buffer) | Implemented and tested on tiny synthetic files |
 | Synthetic verifiable tasks (15 tasks, independent answer verifiers, leak-free splits) | Implemented; the Run 1 dataset (900,000 training examples) was authorised by the owner and used for Run 1 |
 | Worked solutions and chat data for the synthetic tasks, identity conversations, replay of the base model's own replies | Implemented and tested; the Run 2 dataset (11,442 training conversations) was authorised by the owner for Run 2 |

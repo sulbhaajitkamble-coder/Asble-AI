@@ -69,9 +69,9 @@ priority, the test that will mark it done, and its status today.
 * Trim the KV cache of local (sliding-window) layers to the window; then paged KV memory,
   prefix caching and KV quantisation.
 * Speculative decoding and beam search.
-* Tool use in the terminal chat: a model's calls to the built-in tools, shown and run only after the
-  owner says yes, over the existing `ToolDispatcher` and its allowlist (the server API already returns
-  calls to the client without running them). Then measure how well each model calls tools.
+* Measure how well each model calls tools: held-out questions that need the calculator or the clock,
+  scored on the calls and on the answers. Then file tools inside coding mode's folder, with the same
+  yes for each call that the built-in tools have in the chat.
 * Model names in shell completion (today it completes groups and commands).
 * A web application on the server's API (the API and its CORS setting are ready; no web app exists).
 * Signed checkpoint metadata, so the weights label cannot be forged by editing a file.
