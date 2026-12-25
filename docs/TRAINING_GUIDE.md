@@ -190,6 +190,11 @@ device-hour and memory budgets, out-of-memory errors and data errors stop the ru
 checkpoint, as do `fm train stop` and SIGINT/SIGTERM. Distributed DDP/FSDP2 wrappers exist
 but have never run.
 Checkpoints are labelled `trained` only by a completed approved run, with its training record.
+A starting checkpoint (`resume_from`) above 2 billion parameters, such as the max profile's
+qwen3-4b, is refused unless the configuration says `allow_large_model: true`. Because the
+approval names the configuration's sha256, it covers that choice; unset, the field is left out of
+the hash, so earlier configurations and their approvals are unchanged. `fm train validate`
+reports a missing setting before a launch.
 
 ## Step by step: a future run
 

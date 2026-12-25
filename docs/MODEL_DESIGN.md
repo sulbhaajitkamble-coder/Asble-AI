@@ -138,7 +138,8 @@ reproducible and uses a private generator, so the global RNG is left unchanged.
   and without it.
 * Building a model with more than 2B parameters is refused unless
   `allow_large_allocation=True` is passed (`--allow-large-model` on the `fm` evaluation commands
-  and scripts), and the refusal states the memory it would need.
+  and scripts, `allow_large_model: true` in a training run's configuration), and the refusal
+  states the memory it would need.
   Building on the meta device (`with torch.device("meta")`) allocates nothing and is how the
   large profiles are inspected.
 * Generation converts out-of-memory errors (CUDA OOM, CPU allocator failures, `MemoryError`)

@@ -370,6 +370,32 @@ def test_loop_dry_run_writes_adapter_checkpoints_and_resumes(tmp_path: Path, mon
     assert training_runs_started() == 0
 
 
+
+def test_a_base_model_above_the_large_model_guard_is_trained_on_only_when_the_config_asks(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from foundation_model.architecture.model import language_model
+
+    config = _lora_config(tmp_path)  # writes the tiny base checkpoint
+    monkeypatch.setattr(language_model, "LARGE_MODEL_PARAMETER_THRESHOLD", 1000)  # which now counts as large
+    assert "allow_large_model" not in config.to_dict()  # unset, it is left out of the hash: old approvals still match
+    asked = _lora_config(tmp_path, allow_large_model=True)
+    assert asked.sha256() != config.sha256()  # an approval names the config, so it covers the choice
+    guard = "lora base checkpoint is within the large-model guard, or the run asks for it"
+    refused = validate_training_config(config)
+    check = {c.name: c for c in refused.checks}[guard]
+    assert not check.passed and "set allow_large_model: true" in check.detail and not refused.passed
+    assert {c.name: c for c in validate_training_config(asked).checks}[guard].passed
+    with pytest.raises(ConfigError, match="set allow_large_model: true in the run configuration"):
+        preflight(config, micro_batches=1)
+    with pytest.raises(ConfigError, match="set allow_large_model: true in the run configuration"):
+        _dry_run(monkeypatch, config)
+    # refused before any step: only the copy of the run's configuration was written, no checkpoint
+    assert [p.name for p in (tmp_path / "out").iterdir()] == [f"run_config.{config.sha256()[:12]}.json"]
+    assert preflight(asked, micro_batches=1)["weights_unchanged"] is True
+    summary = _dry_run(monkeypatch, _lora_config(tmp_path, allow_large_model=True, max_steps=2))
+    assert summary.steps_completed == 2 and training_runs_started() == 0
+
+
 # --------------------------------------------------------------------------- inference with an adapter
 def _trained_adapter(tmp_path: Path) -> tuple[Path, Path, torch.Tensor]:
     base = save_base(tmp_path / "base")

@@ -35,7 +35,7 @@ import json
 import math
 import random
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -154,6 +154,18 @@ def run_chat_template(tokenizer: Any, base: Path | None) -> Any:
     return chat_template_for(tokenizer, thinking=thinking)
 
 
+def _load_base(cfg: TrainingConfig, loader: Callable[..., Any], path: Any, device: Any) -> Any:
+    """Load a checkpoint for training; one above the large-model guard only when the run's own
+    configuration says ``allow_large_model: true``."""
+    from foundation_model.core.errors import LargeModelRefusedError
+
+    try:
+        return loader(path, device=device, allow_large_allocation=bool(cfg.allow_large_model))
+    except LargeModelRefusedError as exc:
+        raise ConfigError(f"{exc} To train on it on purpose, set allow_large_model: true in the run "
+                          "configuration; its approval then covers it.") from exc
+
+
 class Trainer:
     def __init__(self, config: TrainingConfig, request: TrainingRequest | None) -> None:
         self.config = config
@@ -196,7 +208,7 @@ class Trainer:
         cfg = self.config
         own = latest_checkpoint(out_dir)
         if own is not None:  # this run was interrupted: continue it
-            loaded, state, progress = load_training_checkpoint(own, device=device)
+            loaded, state, progress = _load_base(cfg, load_training_checkpoint, own, device)
             if progress.run_id != cfg.run_id:
                 raise ConfigError(f"{out_dir} holds checkpoints of run {progress.run_id!r}; use a new output_dir")
             return loaded.model, state, progress.step, progress.tokens_seen, own, progress.elapsed_seconds
@@ -205,8 +217,8 @@ class Trainer:
             assert src is not None
             if src.resolve().is_relative_to(out_dir.resolve()):
                 raise ConfigError("resume_from must not be inside this run's output_dir (it would be overwritten)")
-            loaded = load_checkpoint(src, device=device) if not (src / STATE_FILE).is_file() \
-                else load_training_checkpoint(src, device=device)[0]
+            loaded = _load_base(cfg, load_checkpoint, src, device) if not (src / STATE_FILE).is_file() \
+                else _load_base(cfg, load_training_checkpoint, src, device)[0]
             return loaded.model, None, 0, 0, None, 0.0
         with torch.device(device):
             model = FoundationLM(load_model_config(cfg.model), seed=cfg.seed, allow_large_allocation=True)
@@ -226,7 +238,7 @@ class Trainer:
             raise ConfigError("lora needs resume_from (the base checkpoint)")
         if src.resolve().is_relative_to(out_dir.resolve()):
             raise ConfigError("resume_from must not be inside this run's output_dir (it would be overwritten)")
-        loaded = load_checkpoint(src, device=device)
+        loaded = _load_base(cfg, load_checkpoint, src, device)
         model = loaded.model
         base = base_identity(loaded.metadata, cfg.resume_from)
         adapters = attach_lora(model, cfg.lora, seed=cfg.seed)
@@ -649,7 +661,7 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     if cfg.resume_from:
         src = cfg.resolve_path(cfg.resume_from)
         assert src is not None
-        model = load_checkpoint(src, device=dev).model
+        model = _load_base(cfg, load_checkpoint, src, dev).model
         if cfg.lora is not None:
             adapters = attach_lora(model, cfg.lora, seed=cfg.seed)
             set_activation_checkpointing(model, cfg.lora.activation_checkpointing)

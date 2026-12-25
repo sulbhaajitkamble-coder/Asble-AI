@@ -25,7 +25,8 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   checks that no training run starts and no file or thread is created; the configuration and
   approval-gate modules do not even import PyTorch. The largest profiles are never allocated
   automatically; anything above 2B parameters needs `allow_large_allocation=True` (on the command
-  line, `--allow-large-model`). The `asble` chat and server pass it only for the model you chose.
+  line, `--allow-large-model`; in a training run, `allow_large_model: true` in its configuration,
+  which its approval names by sha256). The `asble` chat and server pass it only for the model you chose.
 
 ## 2. Checkpoints (`runtime/model_loader.py`)
 

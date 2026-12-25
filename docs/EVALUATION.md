@@ -94,7 +94,8 @@ command asks for it with `--allow-large-model`. `fm eval tasks`, `fm eval replie
 `fm generate`, `fm serve` and the scripts `generate_replay.py`, `eval_chat_checks.py` and
 `eval_injection.py` take it. The refusal names the option and the memory the weights need (in
 bfloat16, about 2 GB per billion parameters). Even with the option, a model whose weights would
-not fit in the free memory is still refused.
+not fit in the free memory is still refused. A training run asks for such a base model in its own
+configuration instead (`allow_large_model: true`, see [TRAINING_GUIDE.md](TRAINING_GUIDE.md)).
 
 ```bash
 fm eval perplexity --checkpoint artifacts/checkpoints/<run> --data local.jsonl --max-docs 100 --window 1024 --out report.json
