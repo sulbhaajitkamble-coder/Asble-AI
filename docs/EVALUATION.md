@@ -47,6 +47,9 @@ and 7 of the 300 step-by-step questions (2.3%). So the overlap can raise an over
 at most that much, even if every one of those questions was answered right only because of it.
 The measured gains are at least four times larger: +9.6 points on direct answers for Runs 2
 and 3, and +20.8 for Run 4. The program-trace scores on their own are less clean than the others.
+The dataset builder can now leave such questions out: with `--exclude-overlap FILE`,
+`scripts/build_chat_dataset.py` draws another task question in place of one that overlaps an
+evaluation example by the same rule, and stops if an identity or replay record does.
 
 **Code execution.** `run_code_execution_task` runs `prompt + completion + tests` for each
 example in the sandbox above and scores pass@1. It refuses unless the caller opts in

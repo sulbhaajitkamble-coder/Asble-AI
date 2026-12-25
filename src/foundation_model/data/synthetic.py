@@ -361,7 +361,10 @@ def check_answer(task: str, question: str, model_answer: str) -> bool:
 
 
 def generate_task_split(task: Task, rng: np.random.Generator, targets: dict[str, int], *,
-                        max_attempt_factor: int = 50) -> dict[str, list[dict[str, Any]]]:
+                        max_attempt_factor: int = 50,
+                        accept: Callable[[str], bool] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Draw questions until every split has its target; ``accept`` may refuse a question, and
+    another is drawn in its place (without it, the draw is the same as before it existed)."""
     out: dict[str, list[dict[str, Any]]] = {s: [] for s in SPLITS}
     seen: set[str] = set()
     attempts, limit = 0, max_attempt_factor * max(sum(targets.values()), 1)
@@ -373,6 +376,9 @@ def generate_task_split(task: Task, rng: np.random.Generator, targets: dict[str,
             continue
         split = split_of(question, task=task.name)
         if len(out[split]) >= targets.get(split, 0):
+            continue
+        if accept is not None and not accept(question):
+            seen.add(question)
             continue
         if task.verify(question) != answer:  # generator and verifier must agree
             raise DatasetError(f"{task.name}: generator answer {answer!r} != verifier for {question!r}")

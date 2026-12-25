@@ -61,6 +61,10 @@ class ContaminationResult:
     def contaminated(self) -> bool:
         return self.overlapping_ngrams > 0 or self.whole_matches > 0
 
+    def found(self, fail_share: float = 0.5) -> frozenset[int]:
+        """The examples the text contains whole, or with at least ``fail_share`` of their n-grams."""
+        return frozenset(p for p, share in self.shares.items() if p in self.whole or share >= fail_share)
+
 
 class ContaminationIndex:
     def __init__(self, eval_texts: Iterable[str], *, n: int = 13, min_words: int = 3) -> None:

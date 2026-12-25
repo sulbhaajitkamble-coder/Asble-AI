@@ -31,7 +31,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -351,6 +351,8 @@ def build_chat_task_dataset(out_dir: str | Path, *, seed: int, system_prompt: st
                             replay_validation_file: str | Path | Sequence[str | Path] | None = None,
                             replay_repeats: int = 1, replay_exclude: Mapping[str, str] | None = None,
                             vary_instructions: bool = False, identity_version: int = 1, plain_per_task: int = 0,
+                            exclude_examples: Sequence[str] = (),
+                            exclude_sources: Sequence[Mapping[str, Any]] = (), exclude_fail_share: float = 0.5,
                             name: str = "asble-chat-tasks") -> dict[str, Any]:
     """Write the dataset (see the module docstring) and return its generation report.
 
@@ -362,6 +364,14 @@ def build_chat_task_dataset(out_dir: str | Path, *, seed: int, system_prompt: st
     and the rest use one of the other wordings in ``INSTRUCTION_VARIANTS`` (validation keeps
     the standard one, as evaluation does).  The choice uses its own random stream, so the
     questions themselves are the same either way.
+
+    ``exclude_examples`` are evaluation examples (the synthetic test questions, say) that no
+    training record may contain, by the rule of ``fm data overlap``: whole, or with at least
+    ``exclude_fail_share`` of an example's 13-word runs.  A task question that would is not used
+    and another is drawn, so every task keeps its counts; how many were redrawn is in the report
+    (``exclude_sources`` names the files, for it).  Then every training record is checked the same
+    way, plain rewordings, identity conversations and replay included, and the build stops if one
+    still contains an example.  Without ``exclude_examples`` the dataset is the same as before.
     """
     from foundation_model.core.config import sha256_file
     from foundation_model.data.manifests import DataFile, DatasetManifest, LicenseInfo, ProvenanceInfo
@@ -377,6 +387,26 @@ def build_chat_task_dataset(out_dir: str | Path, *, seed: int, system_prompt: st
     plain_rng = np.random.default_rng([seed, 5])
     if plain_per_task < 0:
         raise DatasetError("plain_per_task must be >= 0")
+    if not 0 < exclude_fail_share <= 1:
+        raise DatasetError("exclude_fail_share must be above 0 and at most 1")
+    overlap = None
+    if exclude_examples:
+        from foundation_model.data.contamination import ContaminationIndex
+
+        overlap = ContaminationIndex(exclude_examples)
+    redrawn: Counter[str] = Counter()
+
+    def acceptor(task_name: str) -> Callable[[str], bool] | None:
+        if overlap is None:
+            return None
+
+        def accept(question: str) -> bool:
+            if overlap.check(question).found(exclude_fail_share):
+                redrawn[task_name] += 1
+                return False
+            return True
+
+        return accept
 
     def variant(mode: str) -> int:
         if not vary_instructions or wording_rng.random() < 0.5:
@@ -394,7 +424,8 @@ def build_chat_task_dataset(out_dir: str | Path, *, seed: int, system_prompt: st
         n_val = validation_per_task
         n_val_plain = n_val if n_plain else 0
         split = generate_task_split(task, rng, {"train": n_reason + n_direct + n_plain,
-                                                "validation": 2 * n_val + n_val_plain, "test": 0})
+                                                "validation": 2 * n_val + n_val_plain, "test": 0},
+                                    accept=acceptor(task_name))
         rows = split["train"]
         reason_rows, direct_rows = rows[:n_reason], rows[n_reason:n_reason + n_direct]
         plain_rows = rows[n_reason + n_direct:n_reason + n_direct + n_plain]
@@ -469,6 +500,18 @@ def build_chat_task_dataset(out_dir: str | Path, *, seed: int, system_prompt: st
                        "train": len(replay), "repeats": replay_repeats, "excluded": excluded,
                        "validation_files": [{"path": str(f), "sha256": sha256_file(f)} for f in held_out_files],
                        "validation": len(held_out)}
+    overlap_info: dict[str, Any] | None = None
+    if overlap is not None:
+        leaks = [(rec["id"], found) for rec in train for message in rec["messages"]
+                 if (found := overlap.check(message["content"]).found(exclude_fail_share))]
+        if leaks:
+            record, found = leaks[0]
+            raise DatasetError(f"{len(leaks)} training message(s) still contain an evaluation example, e.g. {record}: "
+                               f"{exclude_examples[min(found)][:120]!r}; leave the record out (a replay prompt: "
+                               "replay_exclude) or change it")
+        overlap_info = {"sources": [dict(s) for s in exclude_sources], "examples": len(exclude_examples),
+                        "ngram": overlap.n, "min_words": overlap.min_words, "fail_share": exclude_fail_share,
+                        "too_short_to_check": len(overlap.too_short), "task_questions_redrawn": dict(redrawn)}
     # Both files are shuffled: evaluation during training may read only the first batches of
     # validation.jsonl, which must then still mix every task and the replay.
     order = np.random.default_rng(seed + 1).permutation(len(train))
@@ -508,7 +551,7 @@ def build_chat_task_dataset(out_dir: str | Path, *, seed: int, system_prompt: st
               "task_weights": weights, "vary_instructions": vary_instructions,
               "instruction_variants": dict(Counter(f"{r['kind']}:{r['instruction_variant']}" for r in train
                                                    if "instruction_variant" in r)),
-              "test_split_excluded": True}
+              "test_split_excluded": True, "evaluation_overlap": overlap_info}
     (root / "generation_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n",
                                                  encoding="utf-8")
     return report

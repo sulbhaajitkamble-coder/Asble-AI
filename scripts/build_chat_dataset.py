@@ -49,6 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--weight", action="append", default=[], metavar="TASK=FACTOR",
                         help="scale the number of examples of one task (repeatable)")
     parser.add_argument("--tasks", help="comma-separated task names (default: all)")
+    parser.add_argument("--exclude-overlap", action="append", default=[], metavar="FILE",
+                        help="evaluation set (read as fm data overlap reads it) whose examples no training record "
+                             "may contain; task questions that would are redrawn (repeatable)")
     args = parser.parse_args(argv)
 
     from foundation_model.core.config import sha256_file
@@ -81,6 +84,20 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     facts = IdentityFacts.from_checkpoint_metadata(training, name=MODEL_FAMILY, parameters=int(meta.num_parameters),
                                                    base_release_year=args.base_release_year)
+    from foundation_model.core.errors import DatasetError
+    from foundation_model.data.overlap import load_eval_set
+
+    examples: list[str] = []
+    sources: list[dict[str, object]] = []
+    try:
+        for path in args.exclude_overlap:
+            eval_set = load_eval_set(path)
+            examples.extend(eval_set.texts)
+            sources.append({"path": eval_set.path, "sha256": eval_set.sha256, "examples": len(eval_set.texts),
+                            "skipped_as_training_data": eval_set.skipped})
+    except DatasetError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     report = build_chat_task_dataset(
         args.out, seed=args.seed, system_prompt=system_prompt(training.get("source_repo"), training.get("trained_by")),
         facts=facts, reasoning_per_task=args.reasoning_per_task, direct_per_task=args.direct_per_task,
@@ -88,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
         tasks=args.tasks.split(",") if args.tasks else None, task_weights=weights, replay_file=args.replay,
         replay_validation_file=args.replay_validation, replay_repeats=args.replay_repeats, replay_exclude=exclude,
         vary_instructions=args.vary_instructions, identity_version=args.identity_version,
-        plain_per_task=args.plain_per_task)
+        plain_per_task=args.plain_per_task, exclude_examples=examples, exclude_sources=sources)
     if args.replay_exclude and report["replay"] is not None:
         report["replay"]["exclusions_file"] = {"path": args.replay_exclude, "sha256": sha256_file(args.replay_exclude)}
         report_path = Path(args.out) / "generation_report.json"

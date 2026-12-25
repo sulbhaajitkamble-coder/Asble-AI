@@ -290,3 +290,50 @@ def test_reviewed_replay_replies_can_be_left_out_with_a_reason(tmp_path: Path) -
         build_chat_task_dataset(tmp_path / "ds3", seed=1, system_prompt=SYSTEM, facts=FACTS, reasoning_per_task=1,
                                 direct_per_task=0, validation_per_task=0, tasks=["parity"],
                                 replay_exclude={"Explain rain.": "?"})
+
+
+def test_task_questions_that_overlap_an_evaluation_set_are_redrawn(tmp_path: Path) -> None:
+    from foundation_model.data.overlap import EvalSet, overlap_report
+
+    common = {"seed": 4, "system_prompt": SYSTEM, "facts": FACTS, "reasoning_per_task": 30, "direct_per_task": 10,
+              "validation_per_task": 1, "identity_repeats": 1, "tasks": ["program_trace", "addition"]}
+    build_chat_task_dataset(tmp_path / "plain", **common)
+    rows = [json.loads(line) for line in (tmp_path / "plain" / "train.jsonl").read_text(encoding="utf-8").splitlines()]
+    questions = [r["messages"][1]["content"].rsplit("\n\n", 1)[0] for r in rows
+                 if r["kind"] in ("worked_solution", "direct_answer")]
+    programs = [q for q in questions if q.count("\nx = x") >= 2][:4]
+    # like the real test set: shorter programs with the same first lines as training programs
+    shorter = ["\n".join(p.split("\n")[:-2] + ["print(x)"]) for p in programs]
+    sums = [q for q in questions if q.startswith("What is") and "+" in q][:3]
+    examples = shorter + sums
+    assert len(shorter) == 4 and len(sums) == 3
+    before = overlap_report([tmp_path / "plain" / "train.jsonl"], [EvalSet("eval", "", examples)])
+    assert before["evaluation"][0]["found_in_training"] == 7  # the plain build contains every one
+    report = build_chat_task_dataset(tmp_path / "clean", exclude_examples=examples,
+                                     exclude_sources=[{"path": "eval.jsonl", "sha256": "0" * 64}], **common)
+    after = overlap_report([tmp_path / "clean" / "train.jsonl"], [EvalSet("eval", "", examples)])
+    assert after["clean"] is True and after["evaluation"][0]["found_in_training"] == 0
+    info = report["evaluation_overlap"]
+    assert info["task_questions_redrawn"]["addition"] >= 3 and info["task_questions_redrawn"]["program_trace"] >= 4
+    assert info["sources"] == [{"path": "eval.jsonl", "sha256": "0" * 64}] and info["examples"] == 7
+    assert info["fail_share"] == 0.5 and info["ngram"] == 13
+    assert report["tasks"]["program_trace"]["worked_solution"] == 30  # counts kept: redrawn, not dropped
+    assert report["kinds"]["train"] == {"worked_solution": 60, "direct_answer": 20,
+                                        "identity": len(IDENTITY_CONVERSATIONS)}
+    saved = json.loads((tmp_path / "clean" / "generation_report.json").read_text(encoding="utf-8"))
+    assert saved["evaluation_overlap"] == info
+    plain = json.loads((tmp_path / "plain" / "generation_report.json").read_text(encoding="utf-8"))
+    assert plain["evaluation_overlap"] is None
+
+
+def test_a_curated_record_that_contains_an_evaluation_example_stops_the_build(tmp_path: Path) -> None:
+    common = {"seed": 4, "system_prompt": SYSTEM, "facts": FACTS, "reasoning_per_task": 2, "direct_per_task": 0,
+              "validation_per_task": 0, "identity_repeats": 1, "tasks": ["parity"]}
+    with pytest.raises(DatasetError, match=r"still contain an evaluation example.*Who are you"):
+        build_chat_task_dataset(tmp_path / "a", exclude_examples=["Who are you?"], **common)  # an identity question
+    replay = _replay(tmp_path / "replay.jsonl", ["Tell me a joke about clouds.", "Explain rain."])
+    with pytest.raises(DatasetError, match="replay_exclude"):
+        build_chat_task_dataset(tmp_path / "b", exclude_examples=["Tell me a joke about clouds."],
+                                replay_file=replay, **{**common, "identity_repeats": 0})
+    with pytest.raises(DatasetError, match="exclude_fail_share"):
+        build_chat_task_dataset(tmp_path / "c", exclude_examples=["x y z"], exclude_fail_share=0, **common)
