@@ -74,3 +74,26 @@ def test_an_interrupted_run_resumes_to_the_same_result(tmp_path: Path, tiny_chec
         assert first[key] == second[key], key
     assert second["resumed_batches"] == 1 and first["resumed_batches"] == 0
     assert _script().main([*common, "--out", str(cut), "--resume"]) == 2  # finished: nothing to resume
+
+
+def test_a_run_stopped_at_its_time_limit_resumes_to_the_same_result(tmp_path: Path,
+                                                                     tiny_checkpoints: dict[str, Path]) -> None:
+    prompts = tmp_path / "prompts.yaml"
+    prompts.write_text(yaml.safe_dump({"prompts": [{"text": "Say hi."}, {"text": "Name a colour.", "held_out": True},
+                                                   {"text": "Count to three."}]}), encoding="utf-8")
+    common = ["--checkpoint", str(tiny_checkpoints["qwen3-1.7b"]), "--think", "off", "--prompts", str(prompts),
+              "--max-new-tokens", "3", "--threads", "1", "--batch-size", "1"]
+    whole, cut = tmp_path / "whole", tmp_path / "cut"
+    assert _script().main([*common, "--out", str(whole)]) == 0
+    assert _script().main([*common, "--out", str(cut), "--max-minutes", "0"]) == 0  # stops before any batch
+    stopped = json.loads((cut / "replay_report.json").read_text(encoding="utf-8"))
+    assert stopped["stopped_early"] is True and stopped["kept_train"] + stopped["kept_held_out"] == 0
+    assert _script().main([*common, "--out", str(cut)]) == 2  # without --resume nothing is overwritten
+    assert _script().main([*common, "--out", str(cut), "--resume"]) == 0
+    for name in ("replay_train.jsonl", "replay_heldout.jsonl"):
+        assert (cut / name).read_text(encoding="utf-8") == (whole / name).read_text(encoding="utf-8")
+    first, second = (json.loads((d / "replay_report.json").read_text(encoding="utf-8")) for d in (whole, cut))
+    for key in ("kept_train", "kept_held_out", "dropped", "generated_tokens", "bf16_math"):
+        assert first[key] == second[key], key
+    assert second["stopped_early"] is False and second["bf16_math"] in (["native"], ["fp32"])
+    assert _script().main([*common, "--out", str(cut), "--resume"]) == 2  # finished: nothing to resume

@@ -15,7 +15,11 @@ or sent anywhere; the output directory must not exist yet.
 Each finished batch is appended to ``progress.jsonl`` in the output directory.  If the run is cut
 off (a restart of the machine, say), ``--resume`` with the same arguments continues after the
 last complete batch: the settings recorded in the file's first line must match, and every
-prompt keeps its own seed, so the result is the same as one uninterrupted run.
+prompt keeps its own seed, so the result is the same as one uninterrupted run.  A run that
+stopped at ``--max-minutes`` writes its files and its report (``stopped_early``), and
+``--resume`` continues it too; the files are then written again, with the earlier replies
+unchanged.  On a CPU without native bf16 math, long products are computed in float32 blocks
+(``foundation_model.architecture.cpu_math``); each batch records which math it used.
 """
 
 from __future__ import annotations
@@ -31,6 +35,14 @@ from typing import Any
 import yaml
 
 PROGRESS = "progress.jsonl"
+
+
+def _stopped_early(report: Path) -> bool:
+    """Whether the finished run in ``report`` stopped at its time limit, so it can be resumed."""
+    try:
+        return json.loads(report.read_text(encoding="utf-8")).get("stopped_early") is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -64,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import torch
 
+    from foundation_model.architecture.cpu_math import native_bf16_math
     from foundation_model.conversation.chatml import apply_think_option, thinking_state
     from foundation_model.conversation.messages import Message
     from foundation_model.core.config import sha256_file
@@ -78,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     if out.exists() and not args.resume:
         print(f"error: {out} already exists; replay data is never overwritten", file=sys.stderr)
         return 2
-    if out.exists() and (out / "replay_report.json").exists():
+    if out.exists() and (out / "replay_report.json").exists() and not _stopped_early(out / "replay_report.json"):
         print(f"error: {out} holds a finished run; there is nothing to resume", file=sys.stderr)
         return 2
     if out.exists() and not (out / PROGRESS).exists() and any(out.iterdir()):
@@ -123,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
     kept: dict[str, list[dict[str, Any]]] = {"train": [], "held_out": []}
     dropped: list[dict[str, Any]] = []
     done: set[int] = set()
+    maths: set[str] = set()  # how bf16 products were computed, over every batch of the run
+    math = "native" if native_bf16_math() else "fp32"
     tokens, earlier_seconds = 0, 0.0
     progress = out / PROGRESS
     if progress.exists():
@@ -144,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
             for item in saved["kept"]:
                 kept[item["split"]].append(item["record"])
             dropped.extend(saved["dropped"])
+            maths.add(str(saved.get("math", "not recorded")))
             tokens += int(saved["tokens"])
             earlier_seconds += float(saved["seconds"])
         print(f"  resuming after {len(done)} finished batches", file=sys.stderr, flush=True)
@@ -164,7 +180,8 @@ def main(argv: list[str] | None = None) -> int:
         batch_started = time.perf_counter()
         with torch.no_grad():
             results = engine.generate_batch(ids, [config(args.seed + i) for i, _p in chunk])
-        batch: dict[str, Any] = {"start": start, "kept": [], "dropped": [], "tokens": 0}
+        batch: dict[str, Any] = {"start": start, "kept": [], "dropped": [], "tokens": 0, "math": math}
+        maths.add(math)
         for (i, p), res in zip(chunk, results, strict=True):
             tokens += len(res.token_ids)
             batch["tokens"] += len(res.token_ids)
@@ -202,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
               "sampling": sampling, "thinking": thinking_state(template), "seed": args.seed, "dtype": args.dtype,
               "kept_train": len(kept["train"]),
               "kept_held_out": len(kept["held_out"]), "dropped": dropped, "stopped_early": stopped_early,
+              "bf16_math": sorted(maths),
               "generated_tokens": tokens, "seconds": round(elapsed, 1), "resumed_batches": len(done),
               "tokens_per_second": round(tokens / elapsed, 2) if elapsed else 0.0,
               "note": "Replies are the base model's own outputs; nothing was trained or sent anywhere."}
