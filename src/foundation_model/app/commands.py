@@ -399,7 +399,8 @@ def doctor(screen: Any, store: Store) -> int:
     if low_space:
         notes.append(f"Only {disk_left / disk_total:.0%} of the disk with the models folder is free ({gb(disk_left)} "
                      f"of {gb(disk_total)}): below {LOW_DISK_SHARE:.0%}, downloads, updates, backups and logs can "
-                     "fail. asble storage status shows what asble keeps there; asble rm NAME removes a model.")
+                     "fail. asble storage status shows what asble keeps there; asble storage clean removes what "
+                     "interrupted downloads left, and asble rm NAME a model.")
     screen.panel("asble doctor", pairs, notes=notes)
     return 0
 

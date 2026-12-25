@@ -1501,11 +1501,60 @@ def _storage_status(args: argparse.Namespace) -> int:
           f"of {_size(disk['total_bytes'])}")
     if disk.get("low_space"):
         print("Warning: less than 10% of this disk is free. Downloads, updates, backups and logs can fail; "
-              "asble rm NAME removes a model you no longer use.")
+              "asble storage clean removes what interrupted downloads left, and asble rm NAME a model you no "
+              "longer use.")
     print(_table([[k, _size(v)] for k, v in report["parts"].items()], ["part", "size"]))
     if report["models"]:
         print("\n" + _table([[m["name"], m["precision"], _size(m["bytes"]), m["path"]] for m in report["models"]],
                             ["model", "precision", "weights", "path"]))
+    return 0
+
+
+def _storage_clean(args: argparse.Namespace) -> int:
+    from foundation_model.services.storage import clean_unfinished, unfinished_files
+
+    home = _home(args)
+    report = unfinished_files(home)
+    removable = [item for item in report["unfinished"] if not item["busy"]]
+    if args.yes and removable:
+        report = clean_unfinished(home)
+    if args.json:
+        _json({**report, "removed": report.get("removed", [])})
+        return 0
+    root = home.root
+
+    def shown(path: str) -> str:
+        try:
+            return str(Path(path).relative_to(root))
+        except ValueError:
+            return path
+
+    if report["unfinished"]:
+        rows = [[item["kind"], shown(item["path"]), _size(item["bytes"]), item["changed"],
+                 "changed in the last 15 minutes: a pull may still be writing it; left" if item["busy"] else ""]
+                for item in report["unfinished"]]
+        print(_table(rows, ["unfinished", "path", "size", "changed", ""]))
+    else:
+        print(f"Nothing unfinished in {shown(str(home.store.downloads_dir))} or {shown(str(home.store.models_dir))}.")
+    for folder in report["finished_downloads"]:
+        print(f"{shown(folder['folder'])} holds {_size(folder['bytes'])} of finished downloads, which are not removed "
+              "here: asble pull converts them without fetching them again.")
+    if "removed" in report:
+        print(f"Removed {len(report['removed'])} unfinished item(s), {_size(report['freed_bytes'])} freed. A download "
+              "removed this way starts again from the beginning.")
+        return 0
+    if not removable:
+        return 0
+    count = f"the {len(removable)} unfinished item(s) above ({_size(report['removable_bytes'])})"
+    if not sys.stdin.isatty():
+        print(f"Nothing was removed. To remove {count}, add --yes.")
+        return 0
+    if input(f"Remove {count}? A removed download starts again from the beginning. [y/N] ").strip().lower() not in (
+            "y", "yes"):
+        print("Nothing was removed.")
+        return 0
+    report = clean_unfinished(home)
+    print(f"Removed {len(report['removed'])} unfinished item(s), {_size(report['freed_bytes'])} freed.")
     return 0
 
 
@@ -1718,6 +1767,9 @@ def _backup_restore(args: argparse.Namespace) -> int:
 def build_storage(parser: argparse.ArgumentParser, group: Group) -> None:
     sub = _sub(parser, group)
     _cmd(sub, group, "status", "What ASBLE_HOME holds, and the free disk space.", _storage_status, json_output=True)
+    clean = _cmd(sub, group, "clean", "Remove what interrupted downloads left (.part files, .partial folders), "
+                 "after a yes; installed models are never touched.", _storage_clean, json_output=True)
+    clean.add_argument("--yes", action="store_true", help="remove without asking")
     manifest = _cmd(sub, group, "manifest", "Every installed model: source, revision, files, sizes, SHA-256.",
                     _storage_manifest, json_output=True)
     manifest.add_argument("--write", action="store_true", help="also save it as storage.json")

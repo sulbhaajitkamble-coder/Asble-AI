@@ -1,6 +1,8 @@
 """Storage: what is kept under ASBLE_HOME, the storage manifest, verification, backups and restore.
 
-Models are the big part and are never moved, renamed or deleted here.  The storage manifest lists
+Models are the big part and are never moved, renamed or deleted here; only what an interrupted
+``asble pull`` left (:func:`unfinished_files`, removed by :func:`clean_unfinished` after a yes) is.
+The storage manifest lists
 every installed model with its source, revision, files, sizes and SHA-256 (from the model's own
 records, written when it was verified at download).  ``verify`` re-hashes the weights.
 
@@ -51,13 +53,16 @@ __all__ = [
     "backup_restore",
     "backup_restore_preview",
     "backup_verify",
+    "clean_unfinished",
     "file_sha256",
     "is_encrypted_backup",
     "storage_manifest",
+    "unfinished_files",
     "verify_models",
 ]
 
 BACKUP_FORMAT = 1
+BUSY_SECONDS = 15 * 60  # an unfinished file changed this recently may still be written by a pull: it is left alone
 STATE_FILES = ("profiles.json", "router.json", "router.disabled", "providers.json", "remotes.json", "settings.json",
                "storage.json", "history")
 STATE_DIRS = ("server", "hub", "memory", "sessions", "plugins")  # server/ holds keys, usage and the audit log
@@ -335,3 +340,88 @@ def backup_list(home: Home) -> list[dict[str, Any]]:
                and p.is_file())
     return [{"path": str(p), "bytes": p.stat().st_size, "has_sha256": (p.parent / (p.name + ".sha256")).exists(),
              "encrypted": is_encrypted_backup(p)} for p in sorted(backups, key=lambda p: p.name, reverse=True)]
+
+
+# ---------------------------------------------------------------------------------- unfinished pulls
+def _tree(path: Path) -> tuple[int, float]:
+    """Bytes of the regular files under ``path`` and the newest change in it (symbolic links are not
+    followed)."""
+    total, newest = 0, path.lstat().st_mtime
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs + files:
+            with contextlib.suppress(OSError):
+                info = os.lstat(os.path.join(root, name))
+                newest = max(newest, info.st_mtime)
+                if name in files and not os.path.islink(os.path.join(root, name)):
+                    total += info.st_size
+    return total, newest
+
+
+def unfinished_files(home: Home, *, now: float | None = None) -> dict[str, Any]:
+    """What interrupted pulls left: ``.part`` files under ``downloads/`` (a download's bytes so far,
+    which the next ``asble pull`` resumes) and ``.partial`` folders under ``models/`` (a conversion,
+    which the next pull starts again).  Each has its size, when it last changed, and ``busy`` when that
+    was less than 15 minutes ago (a pull may still be writing it).  Finished downloads are listed
+    apart, by model folder: they are never removed here (``asble pull`` converts them without fetching
+    them again).  Symbolic links are skipped."""
+    current = time.time() if now is None else now
+    store = home.store
+    found: list[dict[str, Any]] = []
+    finished: dict[str, int] = {}
+    downloads = store.downloads_dir
+    if downloads.is_dir() and not downloads.is_symlink():
+        for root, _dirs, files in os.walk(downloads, followlinks=False):
+            for name in sorted(files):
+                path = Path(root) / name
+                try:
+                    info = path.lstat()
+                except OSError:
+                    continue
+                if path.is_symlink() or not path.is_file():
+                    continue
+                if name.endswith(".part"):
+                    found.append({"kind": "download", "path": str(path), "bytes": info.st_size,
+                                  "changed": info.st_mtime})
+                else:
+                    folder = str(path.parent.relative_to(downloads))
+                    finished[folder] = finished.get(folder, 0) + info.st_size
+    models = store.models_dir
+    if models.is_dir() and not models.is_symlink():
+        for child in sorted(models.iterdir()):
+            if child.name.endswith(".partial") and child.is_dir() and not child.is_symlink():
+                try:
+                    size, newest = _tree(child)
+                except OSError:
+                    continue
+                found.append({"kind": "conversion", "path": str(child), "bytes": size, "changed": newest})
+    for item in found:
+        item["busy"] = current - item["changed"] < BUSY_SECONDS
+        item["changed"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(item["changed"]))
+    return {"home": str(home.root), "unfinished": found,
+            "removable_bytes": sum(item["bytes"] for item in found if not item["busy"]),
+            "finished_downloads": [{"folder": str(downloads / folder), "bytes": size}
+                                   for folder, size in sorted(finished.items())]}
+
+
+def clean_unfinished(home: Home, *, now: float | None = None) -> dict[str, Any]:
+    """Remove what :func:`unfinished_files` lists, except what is busy; installed models, finished
+    downloads and anything else are never touched."""
+    report = unfinished_files(home, now=now)
+    roots = {"download": home.store.downloads_dir.resolve(), "conversion": home.store.models_dir.resolve()}
+    removed: list[dict[str, Any]] = []
+    for item in report["unfinished"]:
+        path = Path(item["path"])
+        if item["busy"] or path.is_symlink() or not path.resolve().is_relative_to(roots[item["kind"]]):
+            continue
+        if item["kind"] == "download":
+            if not path.name.endswith(".part") or not path.is_file():
+                continue
+            path.unlink(missing_ok=True)
+        else:
+            if not path.name.endswith(".partial") or not path.is_dir():
+                continue
+            shutil.rmtree(path)
+        removed.append(item)
+    report["removed"] = removed
+    report["freed_bytes"] = sum(item["bytes"] for item in removed)
+    return report

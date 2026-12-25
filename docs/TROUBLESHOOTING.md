@@ -185,8 +185,17 @@ and systemd starts it again.
 ### `asble doctor` or `asble storage status` warns that the disk is nearly full
 
 Less than 10% of the disk that holds `ASBLE_HOME` is free. Downloads, updates, backups and logs can
-then fail part way. `asble storage status` lists what Asble keeps there. `asble rm NAME` removes a
+then fail part way. `asble storage status` lists what Asble keeps there. `asble storage clean`
+removes what interrupted downloads left (it lists them and asks first), `asble rm NAME` removes a
 model you no longer use, and old backups can be removed from the `backups` folder it lists.
+
+### An interrupted `asble pull` left files behind
+
+Running the same `asble pull` again resumes the download and starts the conversion again. To give
+the space back instead, `asble storage clean` lists the `.part` files under `downloads/` and the
+`.partial` folders under `models/`, and removes them after a yes (`--yes` in scripts). It leaves
+anything changed in the last 15 minutes, in case a pull is still writing it, and never touches an
+installed model or a finished download.
 
 ## External providers
 

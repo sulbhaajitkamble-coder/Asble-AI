@@ -66,7 +66,7 @@ Licence next to the weights | Keep each model's licence in its folder | Licence 
 Delete with confirmation | `asble rm` asks unless --yes is given | No accidental loss | | S | | P1 | rm without a terminal and without --yes refuses | I
 Moving the store | Document moving ASBLE_HOME to another disk | Use a larger disk | docs/MODEL_STORAGE.md | S | File permissions must stay private | P2 | A moved home works after setting ASBLE_HOME, tested on a real disk | P
 Shared identical files | Store identical tokenizer files once | Saves disk | | M | | P3 | Two models share one file by hash | N
-Clean-up of partial downloads | Remove unfinished downloads | Recovers disk | | S | Must never touch a complete model | P2 | `asble storage clean` removes only unfinished files | N
+Clean-up of partial downloads | Remove unfinished downloads | Recovers disk | | S | Must never touch a complete model | P2 | `asble storage clean` removes only unfinished files | I
 Registry as JSON | Print the registry as JSON | Audit installed models with other tools | | S | | P2 | `asble model registry --json` prints valid JSON | I
 Engine compatibility record | Record the runtime, whether the model fits, and the converter's version | Detect models that need converting again | | S | | P1 | The registry shows the converter version for each model (runtime and fit are shown today) | P
 Signed metadata | Sign each model's metadata | Weight labels cannot be forged by editing a file | | M | Needs key management | P2 | Editing metadata.json makes verification fail | N
