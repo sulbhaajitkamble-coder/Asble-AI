@@ -294,7 +294,7 @@ Server counters | Requests, errors and external requests since start | Spot prob
 Metrics endpoint | /api/v1/server/metrics returns the counters | Other tools can read them | API | S | Needs a key | P1 | The endpoint returns the counters | I
 Speed in the chat footer | Tokens per second after each answer | The user sees real speed | TUI | S | | P1 | The footer shows the measured speed | I
 Uptime | Seconds since the server started | Detect restarts | | S | | P2 | Status shows uptime | I
-Prometheus format | Expose metrics in Prometheus format | Use standard dashboards | | S | Needs a key or loopback-only access | P2 | A Prometheus scrape works | N
+Prometheus format | Expose metrics in Prometheus format | Use standard dashboards | | S | Needs a key or loopback-only access | P2 | A Prometheus scrape works | I
 Alerts | Send an alert when the server is down or full | The owner learns about problems | | M | Alert targets hold no secrets in logs | P2 | A stopped server triggers an alert | N
 History charts | Keep figures over time | Trends are visible | | M | | P3 | A week of figures can be shown | N
 Latency per profile | Time to first token and total time per profile | Choose profiles from data | PROFILES | S | | P2 | Monitor shows latency per profile | I

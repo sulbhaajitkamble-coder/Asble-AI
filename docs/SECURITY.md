@@ -208,8 +208,10 @@ server log.
   `allow_public_bind` is set, which exists for private networks; keys are still required there.
   The installer changes no firewall rule, no other service and no proxy configuration.
 * **Keys.** Random tokens (`asb_` and 32 random bytes). The server stores only their SHA-256 and
-  compares in constant time (`hmac.compare_digest`). Scopes: `chat`, and `admin` for loading models,
-  switching the profile and reading the audit log. Revoking takes effect at once. A key may have an
+  compares in constant time (`hmac.compare_digest`). Scopes: `chat`, `admin` for loading models,
+  switching the profile and reading the audit log, and `metrics`, which can read the metrics
+  (`/metrics`, `/api/v1/server/metrics`) and nothing else, so a monitoring system never holds a key
+  that can chat. Revoking takes effect at once. A key may have an
   end date, after which it is refused like a revoked one (an end date that cannot be read counts as
   passed); rotating creates the replacement and revokes the old key in one write. **There is no
   loopback exemption**: a reverse proxy's requests arrive from loopback too, so every endpoint

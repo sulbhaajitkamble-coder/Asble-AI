@@ -6,8 +6,10 @@ recognise it in lists.  With 256 random bits a fast hash is enough: there is not
 a slow password hash would add nothing.  Checking compares the hash with every active key in
 constant time.
 
-Scopes: ``chat`` (generation, model lists, own usage) and ``admin`` (server status details,
-loading models, switching profiles, everyone's usage).  ``admin`` includes ``chat``.
+Scopes: ``chat`` (generation, model lists, own usage), ``admin`` (server status details,
+loading models, switching profiles, everyone's usage) and ``metrics`` (reading the server's
+metrics only, for a monitoring system such as Prometheus: it cannot generate).  ``admin``
+includes the others.
 
 ``keys.json`` is 0600, written atomically, and re-read when it changes, so ``asble server keys
 create`` on the server takes effect without a restart.  Given an ``audit`` callback (the server's
@@ -40,7 +42,7 @@ __all__ = ["KEY_PREFIX", "SCOPES", "KeyRecord", "KeyStore", "hash_key", "looks_l
            "utc_seconds"]
 
 KEY_PREFIX = "asb_"
-SCOPES = ("chat", "admin")
+SCOPES = ("chat", "admin", "metrics")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
 _KEY = re.compile(r"^asb_[A-Za-z0-9_-]{43}$")
 _UTC = "%Y-%m-%dT%H:%M:%SZ"

@@ -9,7 +9,9 @@ OpenAI-compatible endpoints (any OpenAI client can use the server by changing it
 * ``POST /v1/chat/completions``: chat, streamed (``stream: true``) or not;
 * ``POST /v1/completions``: raw text completion with a model on the server;
 * ``POST /v1/tokenize``: token IDs for a text, with a model on the server;
-* ``GET  /v1/usage``: this key's usage this month (all keys with the admin scope).
+* ``GET  /v1/usage``: this key's usage this month (all keys with the admin scope);
+* ``GET  /metrics``: the server's metrics in the Prometheus text format, for a key with the chat
+  or the metrics scope (a ``metrics`` key can read metrics and nothing else).
 
 The server's own endpoints (``/api/v1/...``): ``server/status``, ``server/models``,
 ``server/profiles``, ``server/storage``, ``server/training``, ``server/providers``,
@@ -39,7 +41,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -52,6 +54,8 @@ from foundation_model.services.keys import KeyRecord, KeyStore
 from foundation_model.services.manager import Busy, ModelManager, NotEnoughMemory
 from foundation_model.services.monitor import CpuSampler, LatencyStats, headroom_report, snapshot, storage_report
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
+from foundation_model.services.prometheus import CONTENT_TYPE as PROMETHEUS_CONTENT_TYPE
+from foundation_model.services.prometheus import render as render_prometheus
 from foundation_model.services.providers import OpenAICompatibleClient, ProviderError, estimate_cost
 from foundation_model.services.ratelimit import FailureBlocker, RateLimiter
 from foundation_model.services.registry import model_records, record_for
@@ -623,7 +627,10 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 return forwarded.split(",")[-1].strip()[:64]
         return request.client.host if request.client else "unknown"
 
-    def require(scope: str) -> Callable[[Request], KeyRecord]:
+    def require(*scopes: str) -> Callable[[Request], KeyRecord]:
+        """A key with one of ``scopes`` (``admin`` has them all)."""
+        wanted = " or ".join(scopes)
+
         def dependency(request: Request) -> KeyRecord:
             address = client_address(request)
             left = ctx.auth_blocks.blocked(address)
@@ -658,11 +665,12 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                     raise APIError(401, f"this API key expired at {known.expires_at}; ask the server's owner for a new "
                                    "one", "authentication_error", "expired_api_key")
                 raise APIError(401, "missing or invalid API key", "authentication_error", "invalid_api_key")
-            if not record.allows(scope):
+            if not any(record.allows(scope) for scope in scopes):
                 ctx.audit.event("scope_denied", client=address, path=request.url.path,
                                 request_id=str(getattr(request.state, "request_id", "")), key_name=record.name,
-                                scope=scope)
-                raise APIError(403, f"this key does not have the {scope} scope", "permission_error", "insufficient_scope")
+                                scope=wanted)
+                raise APIError(403, f"this key does not have the {wanted} scope", "permission_error",
+                               "insufficient_scope")
             wait = ctx.limiter.take(record.id)
             if wait > 0:
                 raise APIError(429, f"rate limit: {settings.requests_per_minute} requests a minute for this key",
@@ -674,6 +682,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
 
     chat_key = Depends(require("chat"))
     admin_key = Depends(require("admin"))
+    metrics_key = Depends(require("chat", "metrics"))  # a monitoring system's key need not be able to chat
 
     def request_id(request: Request) -> str:
         return str(getattr(request.state, "request_id", "")) or f"req_{uuid.uuid4().hex[:24]}"
@@ -1157,8 +1166,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 "spent_usd_this_month": round(ctx.usage.spent_usd(), 6),
                 "providers": [c.public(providers.token(c) is not None) for c in providers.all().values()]}
 
-    @app.get("/api/v1/server/metrics")
-    async def server_metrics(key: KeyRecord = chat_key) -> dict[str, Any]:
+    async def server_figures() -> dict[str, Any]:
         snap = await run_in_threadpool(snapshot, ctx.cpu)
         counters = dict(ctx.counters)
         writing = counters.get("writing_seconds") or 0.0
@@ -1169,10 +1177,20 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                           "writing_tokens_per_second": round(counters["completion_tokens"] / writing, 2) if writing else None,
                           "reading_tokens_per_second": round(counters["prompt_tokens"] / reading, 2) if reading else None,
                           "error_responses": ctx.error_counts(), "latency": ctx.latency.report()}
+        return snap
+
+    @app.get("/api/v1/server/metrics")
+    async def server_metrics(key: KeyRecord = metrics_key) -> dict[str, Any]:
+        snap = await server_figures()
         loaded = snap["server"]["model"].get("model")
         snap["headroom"] = await run_in_threadpool(lambda: headroom_report(
             ctx.home, memory_check=ctx.manager.memory_check, loaded=loaded, limit=ctx.manager.headroom))
         return snap
+
+    @app.get("/metrics", response_model=None)
+    async def prometheus_metrics(key: KeyRecord = metrics_key) -> Response:
+        snap = await server_figures()
+        return Response(render_prometheus(snap, counters=dict(ctx.counters)), media_type=PROMETHEUS_CONTENT_TYPE)
 
     @app.post("/api/v1/router/explain")
     async def router_explain(req: ExplainRequest, key: KeyRecord = chat_key) -> dict[str, Any]:

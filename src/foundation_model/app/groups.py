@@ -374,8 +374,9 @@ def build_server(parser: argparse.ArgumentParser, group: Group) -> None:
                     "time (2027-01-31T18:00:00Z)")
     create = key_sub.add_parser("create", help="create a key (shown once)")
     create.add_argument("name")
-    create.add_argument("--scope", action="append", choices=["chat", "admin"],
-                        help="chat (default): use models; admin: also load models, change profiles, read audit log")
+    create.add_argument("--scope", action="append", choices=["chat", "admin", "metrics"],
+                        help="chat (default): use models; admin: also load models, change profiles, read audit log; "
+                             "metrics: only read the server's metrics (for Prometheus)")
     create.add_argument("--note")
     create.add_argument("--expires", metavar="WHEN", help=expires_help)
     create.add_argument("--output", help="write the key to this file (mode 600) instead of showing it")

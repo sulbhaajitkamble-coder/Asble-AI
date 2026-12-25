@@ -126,7 +126,8 @@ sudo asble server keys revoke laptop
 * A key is shown once, when it is created (`--output FILE` writes it to a mode-600 file instead).
   The server stores only its SHA-256.
 * `--scope chat` (the default) can chat, list models and read its own usage. `--scope admin` can
-  also load models, switch the profile and read the audit log.
+  also load models, switch the profile and read the audit log. `--scope metrics` can only read the
+  server's metrics, for Prometheus ([API_GUIDE.md](API_GUIDE.md#prometheus)).
 * Changes take effect without a restart.
 
 A key for a visitor, or for a device you lend, can end by itself:

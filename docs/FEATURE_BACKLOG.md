@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **515 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 300 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 164 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 301 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 163 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -26,7 +26,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 11 | [Authentication and API keys](#11-authentication-and-api-keys) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 12 | [Security hardening](#12-security-hardening) | 17 | 11 | 2 | 0 | 4 | 0 |
 | 13 | [Privacy and data protection](#13-privacy-and-data-protection) | 17 | 11 | 0 | 0 | 6 | 0 |
-| 14 | [Monitoring and metrics](#14-monitoring-and-metrics) | 17 | 12 | 0 | 0 | 5 | 0 |
+| 14 | [Monitoring and metrics](#14-monitoring-and-metrics) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 15 | [Logging and audit](#15-logging-and-audit) | 18 | 12 | 0 | 0 | 6 | 0 |
 | 16 | [Command line](#16-command-line) | 17 | 11 | 1 | 0 | 5 | 0 |
 | 17 | [Terminal interface](#17-terminal-interface) | 17 | 11 | 1 | 0 | 5 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 12 | 1 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **515** | **300** | **41** | **1** | **164** | **9** |
+| | **All** | **515** | **301** | **41** | **1** | **163** | **9** |
 
 By priority: P0 136, P1 117, P2 160, P3 102.
 
@@ -1468,7 +1468,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: services/monitor.py, services/api.py
   - Security: figures only; no prompt text
   - Done when: Status shows uptime
-- **MONITOR-007 Prometheus format**: NOT IMPLEMENTED · P2 · complexity S
+- **MONITOR-007 Prometheus format**: IMPLEMENTED · P2 · complexity S
   - Purpose: Expose metrics in Prometheus format
   - Benefit: Use standard dashboards
   - Depends on: services/monitor.py, services/api.py

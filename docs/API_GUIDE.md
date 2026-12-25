@@ -17,7 +17,8 @@ Authorization: Bearer asb_...
 ```
 
 Create keys on the server with `sudo asble server keys create NAME`. A key is shown once, and the server
-stores only its SHA-256. A key needs the `chat` or the `admin` scope; `admin` includes `chat`. Keys are
+stores only its SHA-256. A key has the `chat`, the `admin` or the `metrics` scope; `admin` includes the
+others, and `metrics` can read the server's metrics and nothing else (for a monitoring system). Keys are
 required even on loopback, because requests through an SSH tunnel or a reverse proxy arrive from
 loopback too.
 
@@ -41,7 +42,8 @@ message. `sudo asble server keys rotate NAME` replaces a key in one step.
 | GET | `/api/v1/server/profiles` | chat | the profiles and what each really uses |
 | GET | `/api/v1/server/storage` | chat | what ASBLE_HOME holds |
 | GET | `/api/v1/server/training` | chat | read-only training status (the lock, runs, results) |
-| GET | `/api/v1/server/metrics` | chat | CPU, memory, requests, speed; error answers by status code since the start (`server.error_responses`; probes of `/health` and `/ready` are not counted); the queue (`server.model.waiting` now, `peak_waiting` since the start, `max_waiting`) and the last load (`server.model.last_load`: model, seconds, when; kept after an unload); `server.latency`: for each profile and model, the median and 90th percentile of the seconds to the first token and to the whole answer over its latest 200 answers on this server, from each request's arrival (raw completions have no first-token time) |
+| GET | `/api/v1/server/metrics` | chat or metrics | CPU, memory, requests, speed; error answers by status code since the start (`server.error_responses`; probes of `/health` and `/ready` are not counted); the queue (`server.model.waiting` now, `peak_waiting` since the start, `max_waiting`) and the last load (`server.model.last_load`: model, seconds, when; kept after an unload); `server.latency`: for each profile and model, the median and 90th percentile of the seconds to the first token and to the whole answer over its latest 200 answers on this server, from each request's arrival (raw completions have no first-token time) |
+| GET | `/metrics` | chat or metrics | the same figures in the Prometheus text format (see [Prometheus](#prometheus)) |
 | POST | `/api/v1/router/explain` | chat | where a request would go, and why (generates nothing) |
 | GET | `/api/v1/server/providers` | admin | external providers (tokens only as "set" or "not set") |
 | POST | `/api/v1/server/models/load` | admin | load a model on the server (`{"model": "qwen3-4b"}`) |
@@ -203,6 +205,40 @@ most the 256-token chunk of the prompt it is on, then frees the model for the ne
 request is recorded in the usage log with status 499. `asble remote chat` closes the stream when
 you press Ctrl-C. A request without `"stream": true` is answered to the end even if its client
 leaves, so use streaming for long answers.
+
+## Prometheus
+
+`GET /metrics` answers in the Prometheus text format (version 0.0.4): requests, errors by status
+code (`asble_error_responses_total{code="401"}`), tokens, the loaded model (`asble_model_info`), the
+last load time, the queue (`asble_queue_waiting`, `asble_queue_peak_waiting`), latency per profile
+and model (`asble_first_token_seconds` and `asble_answer_seconds`, with `quantile="0.5"` and
+`"0.9"` over the latest answers, so they are gauges), CPU, memory, swap and the process's memory. A
+figure the server cannot read is left out, never written as 0.
+
+It needs a key, as every endpoint but `/health` and `/ready` does. Give Prometheus a key that can
+only read metrics:
+
+```bash
+sudo asble server keys create prometheus --scope metrics --output /etc/prometheus/asble.key
+```
+
+Then, in `prometheus.yml` (on the server, or on a machine that reaches it through a tunnel or a
+reverse proxy):
+
+```yaml
+scrape_configs:
+  - job_name: asble
+    scrape_interval: 30s
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/asble.key
+    static_configs:
+      - targets: ["127.0.0.1:8000"]
+```
+
+Each scrape counts against that key's `requests_per_minute` (30), so keep the interval at 15 s or
+more. The key file must be readable by the Prometheus user only.
 
 ## Errors
 
