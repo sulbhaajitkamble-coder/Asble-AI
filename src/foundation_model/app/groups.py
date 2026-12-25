@@ -1127,9 +1127,18 @@ def _remote_ask(args: argparse.Namespace) -> int:
         if memory:
             messages.append(memory)
     messages.append({"role": "user", "content": question + _attachments(args.file)})
-    if args.json:
-        _json(client.chat(messages, model=args.model, think=None if args.think is None else args.think == "on",
-                          allow_external=args.allow_external, max_tokens=args.max_tokens, private=args.private))
+    if args.json or args.json_object:
+        reply = client.chat(messages, model=args.model, think=None if args.think is None else args.think == "on",
+                            allow_external=args.allow_external, max_tokens=args.max_tokens, private=args.private,
+                            json_object=args.json_object)
+        if args.json:
+            _json(reply)
+            return 0
+        choice = as_dict((reply.get("choices") or [{}])[0])
+        print(as_dict(choice.get("message")).get("content") or "")  # only the JSON, for a program to read
+        if choice.get("finish_reason") != "stop":
+            raise PlatformError(f"the answer was cut off before its JSON object closed (finish reason "
+                                f"{choice.get('finish_reason')}): raise --max-tokens or ask for less")
         return 0
     _answer, route, done = _stream_answer(client, messages, args, show_reasoning=not args.hide_thinking)
     if done:
@@ -1332,6 +1341,10 @@ def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
     ask.add_argument("--stdin", action="store_true",
                      help="wait for piped text however long it takes (otherwise only text that starts within 2 s)")
     ask.add_argument("--hide-thinking", action="store_true")
+    ask.add_argument("--json-object", action="store_true",
+                     help="JSON output mode: the answer can only be one JSON object, and only it is printed (for "
+                          "programs). Ask for JSON in the question, with the fields you want; a cut-off answer "
+                          "is an error")
     _chat_args(ask)
 
 

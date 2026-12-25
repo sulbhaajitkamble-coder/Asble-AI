@@ -83,6 +83,33 @@ def test_streaming_completion_events(client: TestClient) -> None:
     assert streamed == plain["choices"][0]["text"]
 
 
+def test_json_mode_answers_are_json_and_parse_when_they_end(client: TestClient) -> None:
+    from foundation_model.generation.json_mode import START, feed
+
+    ask = {"messages": [{"role": "user", "content": "Reply with a JSON object."}], "max_tokens": 24,
+           "response_format": {"type": "json_object"}}
+    for seed in range(3):
+        body = {**ask, "temperature": 1.0, "seed": seed}
+        reply = client.post("/v1/chat/completions", json=body)
+        assert reply.status_code == 200, reply.text
+        choice = reply.json()["choices"][0]
+        content = choice["message"]["content"]
+        assert feed(START, content.encode("utf-8")) is not None, content  # always the start of an object
+        complete = True
+        try:
+            json.loads(content)
+        except ValueError:
+            complete = False
+        assert (choice["finish_reason"] == "stop") == complete, (choice["finish_reason"], content)
+        events = _events(client.post("/v1/chat/completions", json={**body, "stream": True}))
+        text = "".join(e["choices"][0]["delta"].get("content", "") for e in events)
+        assert text == content  # the same seed, streamed
+    for change, message in [({"messages": [{"role": "user", "content": "Hi"}]}, "needs the messages to ask for JSON"),
+                            ({"stop": ["}"]}, "cannot be combined with stop sequences")]:
+        refused = client.post("/v1/chat/completions", json={**ask, **change})
+        assert refused.status_code == 400 and message in refused.json()["error"]["message"]
+
+
 def test_streaming_chat_events(client: TestClient) -> None:
     events = _events(client.post("/v1/chat/completions", json={
         "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5, "temperature": 0, "stream": True,
@@ -135,7 +162,7 @@ ENDPOINTS = [("/v1/completions", COMPLETION), ("/v1/chat/completions", CHAT)]
     {"logit_bias": {"65": 2.0}},
     {"tools": [{"type": "function", "function": {"name": "f"}}]},
     {"functions": [{"name": "f"}]},
-    {"response_format": {"type": "json_object"}},
+    {"response_format": {"type": "json_schema", "json_schema": {"name": "answer"}}},
     {"stream_options": {"include_usage": True}},
     {"modalities": ["text", "audio"]},
     {"max_new_tokens": 5},  # a misspelt parameter must not be silently ignored

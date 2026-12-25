@@ -106,6 +106,37 @@ def test_cli_ask_labels_the_answer_as_remote(server_home: Home, laptop: Home, to
     assert token not in out + err
 
 
+def test_cli_ask_json_object_prints_only_the_json(server_home: Home, laptop: Home, token: str,
+                                                 capsys: pytest.CaptureFixture[str],
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    from foundation_model.generation.streaming import StreamChunk
+    from foundation_model.runtime.inference import InferenceRuntime
+
+    asked: dict[str, Any] = {}
+
+    def stream(self: Any, prompt_ids: Any, chat_config: Any, **options: Any) -> Iterator[StreamChunk]:
+        asked["json_object"] = chat_config.json_object
+        yield StreamChunk('{"colors": ["red", "blue"]}', token_ids=[1], completion_tokens=1, finish_reason="stop")
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with running_server(server_home) as url:
+        RemoteStore(laptop).add("vps", url, key=token)
+        command = ["remote", "ask", "Two", "colors", "as", "JSON.", "--json-object", "--model", "qwen2.5-1.5b",
+                   "--max-tokens", "8", "--home", str(laptop.root)]
+        cut_off = dispatch(command)  # the tiny random model runs out of tokens inside its object
+        cut_out, cut_err = capsys.readouterr()
+        monkeypatch.setattr(InferenceRuntime, "stream_prepared", stream)
+        code = dispatch(command)
+        out, err = capsys.readouterr()
+        refused = dispatch([*command[:2], "Two colors.", *command[6:]])  # the question does not ask for JSON
+        refused_err = capsys.readouterr().err
+    assert cut_off != 0 and "cut off before its JSON object closed" in cut_err and cut_out.lstrip().startswith("{")
+    assert code == 0 and asked["json_object"] is True
+    assert out == '{"colors": ["red", "blue"]}\n' and json.loads(out) == {"colors": ["red", "blue"]}
+    assert "REMOTE" not in out + err  # nothing but the JSON on stdout, and no route footer
+    assert refused != 0 and "needs the messages to ask for JSON" in refused_err
+
+
 def test_cli_chat_saves_the_conversation_with_its_route(server_home: Home, laptop: Home, token: str,
                                                         capsys: pytest.CaptureFixture[str],
                                                         monkeypatch: pytest.MonkeyPatch) -> None:

@@ -67,7 +67,12 @@ from foundation_model.serving.app import (
     _error_body,
     _finish,
 )
-from foundation_model.serving.schemas import ChatCompletionRequest, CompletionRequest, TokenizeRequest
+from foundation_model.serving.schemas import (
+    ChatCompletionRequest,
+    CompletionRequest,
+    TokenizeRequest,
+    reasoning_refusal,
+)
 
 __all__ = ["PlatformSettings", "ServerContext", "create_server_app", "load_settings"]
 
@@ -217,6 +222,7 @@ class _Options:
     context: int | None = None
     tools: list[dict[str, Any]] = field(default_factory=list)  # described to the model; calls are returned, never run
     parallel_tool_calls: bool = True
+    json_object: bool = False  # JSON output mode: the answer can only be one JSON object
 
 
 # ---------------------------------------------------------------------------------- middleware
@@ -354,6 +360,14 @@ def _options_from(req: Any, key: KeyRecord, settings: PlatformSettings, default_
         except ToolValidationError as exc:
             raise APIError(400, str(exc)) from exc
         options.parallel_tool_calls = req.parallel_tool_calls is not False
+    if getattr(req, "json_mode", None) is not None and req.json_mode():  # chat requests only
+        problem = req.json_mode_problem()
+        if problem:
+            raise APIError(400, problem)
+        if options.think:
+            raise APIError(400, "asble.think cannot be true with response_format 'json_object': the answer, reasoning "
+                                "included, could only be JSON", code="unsupported_parameter")
+        options.json_object = True
     return options
 
 
@@ -410,6 +424,10 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
                                 "format has no tool-call markers)", code="unsupported_parameter")
         thinking_mode = str(getattr(template, "thinking", "none"))
         think = options.think if options.think is not None else (profile.think if profile.think is not None else True)
+        if options.json_object:  # reasoning is not JSON: a hybrid model answers without it
+            if thinking_mode == "always":
+                raise APIError(400, reasoning_refusal(decision.model), code="unsupported_parameter")
+            think = False
         if thinking_mode == "hybrid":
             template.set_thinking(bool(think))
         conversation = list(messages)
@@ -423,6 +441,8 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
                                    max_new_tokens=options.max_new_tokens)
         if options.stop or options.penalties:
             config = config.updated(stop_sequences=options.stop or config.stop_sequences, **options.penalties).validate()
+        if options.json_object:
+            config = config.updated(json_object=True)
         ids, report, chat_config = runtime.prepare_chat(conversation, config, tools=options.tools or None)
         cache = ctx.prompt_cache(options.key_id, loaded)
         prefix = str(getattr(template, "generation_prefix", ""))
@@ -662,6 +682,9 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                                                          for m in messages)):
                 raise APIError(400, "tools work with this server's own models only: an external provider is never "
                                     "given tool definitions, calls or results", code="unsupported_parameter")
+            if decision.location == "external" and options.json_object:
+                raise APIError(400, "response_format 'json_object' works with this server's own models only: an "
+                                    "external provider's answer is not held to JSON here", code="unsupported_parameter")
         if decision.location == "external":
             return await _external_chat(req, rid, key, decision, messages, options, started)
         if req.stream:
@@ -673,14 +696,19 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             record_usage(rid, key, decision, status, endpoint="chat", started=started)
             raise APIError(status, error_text, error_kind, exc.code if isinstance(exc, APIError) else None) from exc
         from foundation_model.conversation.chatml import parse_tool_calls_text
+        from foundation_model.safety.json_output import redact_json_text
         from foundation_model.safety.validators import OutputPolicy, validate_output_text
 
         start = next(info for kind, info in events if kind == "start")
         done = next(info for kind, info in events if kind == "done")
         answer = "".join(text for kind, text in events if kind == "answer").strip()
         reasoning = "".join(text for kind, text in events if kind == "reasoning").strip()
-        checked = validate_output_text(answer, OutputPolicy())  # tool-call arguments included
-        text = checked.text if checked.text is not None else answer
+        if options.json_object:  # redacted inside the JSON's strings, so it stays JSON
+            text, findings = redact_json_text(answer, OutputPolicy())
+        else:
+            checked = validate_output_text(answer, OutputPolicy())  # tool-call arguments included
+            text = checked.text if checked.text is not None else answer
+            findings = checked.findings
         message: dict[str, Any] = {"role": "assistant", "content": text}
         finish = done["finish_reason"] or "stop"
         tool_info: dict[str, Any] = {}
@@ -704,17 +732,19 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 "asble": route_info(decision, rid, {"timing": {k: done[k] for k in ("reading_seconds", "writing_seconds")},
                                                     "reused_prompt_tokens": done["reused_prompt_tokens"],
                                                     "dropped_messages": start["dropped_messages"],
-                                                    "output_findings": len(checked.findings),
+                                                    "output_findings": len(findings),
                                                     **({"tool_calls": tool_info} if tool_info else {})})}
 
     def _local_stream(rid: str, key: KeyRecord, decision: RouteDecision, messages: list[Any], options: _Options,
                       started: float, *, include_usage: bool) -> StreamingResponse:
         from foundation_model.conversation.chatml import ToolCallStreamSplitter
+        from foundation_model.safety.json_output import JsonStreamingRedactor
         from foundation_model.safety.validators import OutputPolicy, StreamingRedactor
 
         head = {"id": f"chatcmpl-{rid}", "object": "chat.completion.chunk", "created": int(time.time()),
                 "model": decision.model}
-        redactor = StreamingRedactor(OutputPolicy())
+        redactor: StreamingRedactor | JsonStreamingRedactor = (
+            JsonStreamingRedactor(OutputPolicy()) if options.json_object else StreamingRedactor(OutputPolicy()))
         splitter = ToolCallStreamSplitter() if options.tools else None  # holds the text once a tool call starts
         state: dict[str, Any] = {"done": None, "status": 200}
 

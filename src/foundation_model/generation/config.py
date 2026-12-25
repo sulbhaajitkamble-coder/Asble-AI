@@ -41,6 +41,9 @@ class GenerationConfig:
     skip_special_tokens: bool = True
     return_logprobs: bool = False
     max_time_seconds: float | None = None
+    # JSON output mode: the answer can only be one JSON object, and it ends when the object closes
+    # (generation/json_mode.py).  It may differ between rows of one batch.
+    json_object: bool = False
 
     @property
     def greedy(self) -> bool:
@@ -80,8 +83,8 @@ class GenerationConfig:
     def batch_key(self) -> tuple[Any, ...]:
         """Settings that must be identical for requests decoded together in one batch.
 
-        ``max_new_tokens``, ``stop_sequences``, ``seed``, ``skip_special_tokens`` and
-        ``return_logprobs`` may differ between rows.
+        ``max_new_tokens``, ``stop_sequences``, ``seed``, ``skip_special_tokens``,
+        ``return_logprobs`` and ``json_object`` may differ between rows.
         """
         return (
             self.greedy,

@@ -50,8 +50,10 @@ threshold, or larger than the free memory, are refused before allocation.
 | `skip_special_tokens` | true | when decoding the output text |
 | `return_logprobs` | false | log-probabilities of the chosen tokens |
 | `max_time_seconds` | none | wall-clock limit per request |
+| `json_object` | false | JSON output mode: the answer can only be one JSON object (below); may differ between rows |
 
-Finish reasons: `stop` (EOS, a stop token or a stop sequence), `length` (`max_new_tokens`),
+Finish reasons: `stop` (EOS, a stop token, a stop sequence, or in JSON mode the closing of the object),
+`length` (`max_new_tokens`),
 `context_length` (the model's `max_seq_len` was reached first) and `time_limit`. The results
 report prompt and completion token counts.
 
@@ -65,6 +67,17 @@ failure or a Python `MemoryError`) closes the decoding session and is raised as
 `GenerationMemoryError` ("reduce the batch size, prompt length or max_new_tokens"). The
 engine stays usable afterwards, and the API answers 503 `out_of_memory`. Tests simulate this
 on the `debug` model.
+
+**JSON output mode** (`generation/json_mode.py`). A byte-level checker follows the JSON grammar
+(RFC 8259) as the answer grows. After the sampling filters, only tokens that keep the text the start
+of a JSON object can be chosen, and the answer ends (`stop`, detail `json_object_complete`) as soon as
+the object closes. The check is lazy: it tries tokens in order of likelihood. Greedy decoding takes the
+first that fits; sampling keeps those of the 64 most likely that fit. When none of the tokens left by
+the filters fits, the model's own ranking decides, read in blocks of 1,024. Special tokens, stop tokens
+and every added token of a pretrained vocabulary never fit. Added tokens include the `<think>` and
+`<tool_call>` markers, which Qwen does not mark special. Strings must be valid UTF-8 and nesting is
+limited to 32 levels. Whitespace outside strings is limited to 8 characters in a row, plus 4 for each
+open bracket. The mode guarantees the form, never the content.
 
 **Streaming.** `engine.stream()` yields text deltas that never contain a partial UTF-8
 character or any part of a stop sequence. Their concatenation equals the non-streaming
@@ -140,10 +153,11 @@ external API is called. Responses carry
 
 Supported request fields: `model`, `max_tokens` (`max_completion_tokens` for chat),
 `temperature`, `top_p`, `top_k`, `min_p`, `repetition_penalty`, `presence_penalty`,
-`frequency_penalty`, `stop` (up to 16 sequences), `seed`, `stream`.
+`frequency_penalty`, `stop` (up to 16 sequences), `seed`, `stream`, and for chat
+`response_format: {"type": "json_object"}` (JSON output mode, below).
 Any other field is rejected with 400 `unsupported_parameter`, never silently ignored. That
 includes `n` ≠ 1, `logprobs`, `logit_bias`, `echo`, `best_of` > 1, `suffix`,
-`response_format` other than text, `stream_options`, **`tools`**, `tool_choice` other than
+`response_format` other than text or `json_object`, `stream_options`, **`tools`**, `tool_choice` other than
 `none` or `auto`, and unknown or misspelt names such as `max_new_tokens`. Accepted without
 effect: `user`, `metadata`, `store`, `service_tier` and `parallel_tool_calls`, which on hosted
 services only label, store or route requests. A field sent as `null` counts as not sent.

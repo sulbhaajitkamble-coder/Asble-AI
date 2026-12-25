@@ -154,6 +154,13 @@ server log.
   it releases text only at word boundaries, and it holds back from where a whitespace-spanning
   secret could begin until that secret is complete. Tests check that streamed output equals
   the whole-text result.
+* **JSON output mode** (`safety/json_output.py`): an answer held to JSON is scanned string by
+  string. The JSON escapes in each string are decoded first, so a key after an escaped line break
+  (`\n`) or quote is found. A string with a finding is written back with JSON's own escapes, so a
+  redacted answer still parses. Keys of objects are scanned like values. Text outside strings
+  (numbers, `true`, brackets) is not scanned: a number cannot be read as one of these key formats.
+  JSON mode guarantees the answer's form, never its content: the model chooses the keys and the
+  values, so a program must still check them as untrusted input.
 * Optional PII detection (e-mail addresses, Luhn-valid card numbers, phone numbers) is
   available and **off by default** in the server.
 * **Limits:** these are regular expressions. They miss secrets in formats they do not know,

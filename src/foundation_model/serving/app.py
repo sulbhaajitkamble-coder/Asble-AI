@@ -42,6 +42,7 @@ from foundation_model.generation.config import GenerationConfig
 from foundation_model.generation.stopping import FinishReason
 from foundation_model.generation.streaming import StreamChunk
 from foundation_model.runtime.inference import NOT_LOADED_MESSAGE, InferenceRuntime
+from foundation_model.safety.json_output import JsonStreamingRedactor, redact_json_text
 from foundation_model.safety.validators import (
     OutputPolicy,
     StreamingRedactor,
@@ -53,6 +54,7 @@ from foundation_model.serving.schemas import (
     CompletionRequest,
     DetokenizeRequest,
     TokenizeRequest,
+    reasoning_refusal,
 )
 from foundation_model.serving.settings import ServerSettings
 
@@ -500,10 +502,19 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
         for m in messages:
             check_text(m.content, f"{m.role} message")
         config = generation_config(req, req.max_completion_tokens if req.max_completion_tokens is not None else req.max_tokens)
+        json_mode, think = req.json_mode(), None
+        if json_mode:  # the answer can only be one JSON object (generation/json_mode.py)
+            problem = req.json_mode_problem()
+            if problem:
+                raise APIError(400, problem)
+            if getattr(runtime.template, "thinking", "none") == "always":
+                raise APIError(400, reasoning_refusal(runtime.model_name or "this model"), code="unsupported_parameter")
+            config, think = config.updated(json_object=True), False  # a hybrid model answers without reasoning
         if req.stream:
             head = envelope("chat.completion.chunk", "chatcmpl")
             first = {"sent": False}
-            redactor = StreamingRedactor(OutputPolicy())
+            redactor: StreamingRedactor | JsonStreamingRedactor = (
+                JsonStreamingRedactor(OutputPolicy()) if json_mode else StreamingRedactor(OutputPolicy()))
 
             def render(chunk: StreamChunk) -> list[dict[str, Any]]:
                 events = []
@@ -525,15 +536,20 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
                 return events
 
             admit()
-            return StreamingResponse(_stream_events(lambda: runtime.stream_chat(messages, config), render, release),
+            return StreamingResponse(_stream_events(lambda: runtime.stream_chat(messages, config, think=think), render,
+                                                    release),
                                      media_type="text/event-stream")
         admit()
         try:
-            result = await run_in_threadpool(runtime.chat, messages, config)
+            result = await run_in_threadpool(runtime.chat, messages, config, think=think)
         finally:
             release()
-        checked = validate_output_text(result.message.content, OutputPolicy())
-        content = checked.text if checked.text is not None else result.message.content
+        if json_mode:  # redacted inside the JSON's strings, so it stays JSON
+            content, findings = redact_json_text(result.message.content, OutputPolicy())
+        else:
+            checked = validate_output_text(result.message.content, OutputPolicy())
+            content = checked.text if checked.text is not None else result.message.content
+            findings = checked.findings
         message: dict[str, Any] = {"role": "assistant", "content": content}
         finish = _finish(result.generation.finish_reason)
         if result.message.tool_calls:
@@ -548,6 +564,6 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
                 "fm_metadata": {**metadata(), "finish_detail": gen.finish_reason.value,
                                 "context": {"dropped_messages": result.fit.dropped_messages,
                                             "truncated_last_message": result.fit.truncated_last_message},
-                                "parse_errors": result.parsed.parse_errors, "output_findings": len(checked.findings)}}
+                                "parse_errors": result.parsed.parse_errors, "output_findings": len(findings)}}
 
     return app

@@ -271,10 +271,14 @@ class RemoteClient:
 
     def chat(self, messages: list[dict[str, Any]], *, model: str | None = None, max_tokens: int | None = None,
              think: bool | None = None, allow_external: bool = False, temperature: float | None = None,
-             private: bool = False) -> dict[str, Any]:
-        return as_dict(self._request("POST", "/v1/chat/completions",
-                                     json_body=self._body(messages, model, max_tokens, think, allow_external,
-                                                          temperature, stream=False, private=private)))
+             private: bool = False, json_object: bool = False) -> dict[str, Any]:
+        """One answer, not streamed.  ``json_object`` asks for JSON output mode: the answer can only be one
+        JSON object (the messages must ask for JSON)."""
+        body = self._body(messages, model, max_tokens, think, allow_external, temperature, stream=False,
+                          private=private)
+        if json_object:
+            body["response_format"] = {"type": "json_object"}
+        return as_dict(self._request("POST", "/v1/chat/completions", json_body=body))
 
     @staticmethod
     def _body(messages: list[dict[str, Any]], model: str | None, max_tokens: int | None, think: bool | None,

@@ -249,6 +249,7 @@ class StreamingRedactor:
         self.max_holdback = max_holdback
         self.max_secret_holdback = max_secret_holdback
         self.findings: list[Finding] = []
+        self.consumed = 0  # characters of the input released so far (scanned, possibly redacted)
         self._pending = ""
 
     def push(self, text: str) -> str:
@@ -265,6 +266,7 @@ class StreamingRedactor:
             if cut < 0:
                 return ""
         ready, self._pending = self._pending[: cut + 1], self._pending[cut + 1 :]
+        self.consumed += len(ready)
         return self._scan(ready)
 
     def _unsettled_secret_start(self, release_end: int) -> int | None:
@@ -283,6 +285,7 @@ class StreamingRedactor:
     def flush(self) -> str:
         """Release (and scan) whatever is still held back."""
         ready, self._pending = self._pending, ""
+        self.consumed += len(ready)
         return self._scan(ready) if ready else ""
 
     def _scan(self, text: str) -> str:

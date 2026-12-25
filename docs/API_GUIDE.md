@@ -71,7 +71,8 @@ print(answer.choices[0].message.content)
 * left out, to use the server's selected profile.
 
 The usual OpenAI fields are accepted: `messages`, `max_tokens`, `temperature`, `top_p`, `stop`, `seed`,
-`stream`, `stream_options: {"include_usage": true}`, and `tools` (see [Tools](#tools)). A field the server cannot honour is refused with
+`stream`, `stream_options: {"include_usage": true}`, `tools` (see [Tools](#tools)) and
+`response_format` (see [JSON output](#json-output)). A field the server cannot honour is refused with
 `400 unsupported_parameter`, never silently ignored.
 
 Asble's own options go in an `asble` object:
@@ -160,6 +161,39 @@ print(answer.choices[0].message.content)
 Qwen's publishers trained these models to call tools in this format. This project has not measured how
 well they do it, so treat a call as a suggestion to check, not as a decision.
 
+### JSON output
+
+`response_format: {"type": "json_object"}` holds the answer to one JSON object. At each step the engine
+can only choose a token that keeps the text the start of a valid JSON object, and the answer ends as
+soon as the object closes. An answer with `finish_reason: "stop"` therefore parses with any JSON parser.
+One with `"length"` ran out of tokens first and is not complete JSON.
+
+```python
+answer = client.chat.completions.create(
+    model="asble-pro", response_format={"type": "json_object"},
+    messages=[{"role": "user", "content": "Give the capital of France as JSON with the keys country and capital."}])
+data = json.loads(answer.choices[0].message.content)   # when finish_reason is "stop"
+```
+
+* As on OpenAI's API, a system or user message must ask for JSON: the word `JSON` must be in it, ideally
+  with the fields you want. JSON mode holds the answer to the form; what goes in it is up to the model.
+  A request without such a message is refused (400). A message marked `untrusted` does not count.
+* JSON mode guarantees the form, not the content: the model chooses the keys and the values. Check them
+  as you would any untrusted input (the fields you expect, their types).
+* A model that can switch its reasoning off (Qwen3) answers without it. A model that always reasons
+  first (DeepSeek-R1) cannot be held to JSON and is refused, as is `asble.think: true`.
+* Not with `tools` (an answer held to JSON cannot call a tool), not with `stop` (a stop sequence could
+  only cut the object short), and not on an external provider: JSON mode runs in this server's engine.
+* `{"type": "json_schema", ...}` is refused: the server does not hold an answer to a schema. Use
+  `json_object` and describe the fields in the messages.
+* Keys and tokens in the answer are still replaced with `[REDACTED:<kind>]`, inside the JSON's strings,
+  so the answer stays JSON.
+* The top level is always an object, nested at most 32 levels deep. Whitespace between the parts is
+  limited (8 characters in a row, plus 4 for each open bracket), so a model cannot stall in it.
+
+`asble remote ask --json-object "..."` does the same from the command line. It prints only the JSON, for
+a program to read, and exits with an error when the answer was cut off.
+
 Closing a streamed answer stops it. The server writes at most the piece it is working on, or reads at
 most the 256-token chunk of the prompt it is on, then frees the model for the next request. The
 request is recorded in the usage log with status 499. `asble remote chat` closes the stream when
@@ -172,7 +206,7 @@ Errors use the OpenAI shape, `{"error": {"message", "type", "code"}}`:
 
 | Status | When |
 |---|---|
-| 400 | an invalid request: too many messages, a conversation over the size limit, `max_tokens` over the server limit, an unsupported field, a malformed tool definition, tools for a model or provider that cannot take them |
+| 400 | an invalid request: too many messages, a conversation over the size limit, `max_tokens` over the server limit, an unsupported field, a malformed tool definition, tools for a model or provider that cannot take them, JSON output mode without a message that asks for JSON or with a model that always reasons |
 | 401 | missing or invalid key (`invalid_api_key`) |
 | 403 | the key lacks the scope (`insufficient_scope`) |
 | 404 | no such model (`model_not_found`) |

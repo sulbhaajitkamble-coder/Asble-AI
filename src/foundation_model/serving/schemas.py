@@ -31,6 +31,21 @@ NO_EFFECT_FIELDS = frozenset({"user", "metadata", "store", "service_tier", "para
 _MAX_NAMES_SHOWN = 8
 
 
+def reasoning_refusal(model: str) -> str:
+    """Why JSON output mode cannot run on a model that always reasons before it answers."""
+    return (f"{model} always reasons before it answers, and its reasoning is not JSON, so its answers cannot be "
+            "held to JSON: leave out response_format 'json_object', or use a model that can answer without reasoning")
+
+
+def _text_of(content: Any) -> str:
+    """A message's text, lowercased: a string, or the text parts of a list of content parts."""
+    if isinstance(content, str):
+        return content.lower()
+    if isinstance(content, list):
+        return " ".join(str(part.get("text", "")) for part in content if isinstance(part, dict)).lower()
+    return ""
+
+
 def _names(names: list[str]) -> str:
     shown = [name if len(name) <= 64 else name[:61] + "..." for name in names[:_MAX_NAMES_SHOWN]]
     more = len(names) - len(shown)
@@ -129,9 +144,47 @@ class ChatCompletionRequest(_Request):
         if self.tool_choice not in (None, "none", "auto"):
             problems.append("tool_choice must be 'auto' or 'none': this server cannot make a model call a tool "
                             "('required' or a named function)")
-        if self.response_format and self.response_format.get("type") not in (None, "text"):
-            problems.append("only response_format type 'text' is supported")
+        problems.extend(self._response_format_problems())
         return problems
+
+    def json_mode(self) -> bool:
+        """Whether ``response_format`` asks for JSON output mode (``{"type": "json_object"}``): the answer
+        can only be one JSON object (generation/json_mode.py)."""
+        return bool(self.response_format and self.response_format.get("type") == "json_object")
+
+    def _response_format_problems(self) -> list[str]:
+        if not self.response_format:
+            return []
+        kind = self.response_format.get("type")
+        if kind == "json_schema":
+            return ["response_format type 'json_schema' is not supported: use type 'json_object' and describe "
+                    "the fields you want in the messages"]
+        if kind not in (None, "text", "json_object"):
+            return ["response_format type must be 'text' or 'json_object'"]
+        problems = []
+        extra = sorted(set(self.response_format) - {"type"})
+        if extra:
+            problems.append(f"response_format takes only 'type' (also sent: {_names(extra)})")
+        if kind == "json_object" and self.tools and self.tool_choice != "none":
+            problems.append("response_format 'json_object' cannot be combined with tools: an answer held to JSON "
+                            "cannot call a tool")
+        if kind == "json_object" and self.stop_list():
+            problems.append("response_format 'json_object' cannot be combined with stop sequences: the answer ends "
+                            "when its JSON object closes, and a stop sequence could only cut it short")
+        return problems
+
+    def json_mode_problem(self) -> str | None:
+        """Why the messages do not allow JSON mode, or ``None``.  As on OpenAI's API, a system or user
+        message must ask for JSON (the word "JSON" in it): JSON mode holds the answer to the form, and the
+        model writes only what it is asked for.  A message marked untrusted does not count."""
+        if not self.json_mode():
+            return None
+        for message in self.messages:
+            if message.role in ("system", "user") and not message.untrusted and "json" in _text_of(message.content):
+                return None
+        return ("response_format 'json_object' needs the messages to ask for JSON: say so in a system or user "
+                "message, with the fields you want (for example: answer with a JSON object with the keys name and "
+                "age). JSON mode holds the answer to that form; what goes in it is up to the model")
 
     def tool_definitions(self) -> list[dict[str, Any]]:
         """The tools to describe to the model, checked (also when ``tool_choice`` is ``none``, which

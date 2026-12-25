@@ -215,7 +215,7 @@ OpenAPI schema | `asble api openapi` prints the schema | Clients can be generate
 OpenAI-style errors | Errors in the OpenAI format with a code | Clients handle errors | | S | Errors reveal no internals | P0 | Each error has type, code and message | I
 Log probabilities | Return token log probabilities | Tools and evaluation | ENGINE | M | | P3 | logprobs returns values for each token | N
 Several answers per request | Support n greater than 1 | Compare answers | ENGINE | M | Limited by the generation time limit | P3 | n=2 returns two answers | N
-JSON output mode | response_format json_object | Structured output for programs | ENGINE | L | Output is still untrusted text | P2 | Answers parse as JSON | N
+JSON output mode | response_format json_object | Structured output for programs | ENGINE | L | Output is still untrusted text | P2 | Answers parse as JSON | I
 Embeddings | POST /v1/embeddings | Retrieval with the server's models | MEMORY | L | | P3 | Returns vectors for input texts | N
 Tool calling | tools and tool_choice in chat requests | Models can ask for tools | TOOLS | L | Every call needs approval; nothing runs automatically | P2 | A tool call is returned, not executed | I
 Versioning policy | Document what changes break clients | Clients upgrade safely | docs/API_GUIDE.md | S | | P2 | The guide states the compatibility promise | N

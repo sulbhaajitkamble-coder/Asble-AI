@@ -13,6 +13,7 @@ engines (e.g. an external high-throughput server) would plug in here — INTERFA
 from __future__ import annotations
 
 import contextlib
+import copy
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -299,29 +300,41 @@ class InferenceRuntime:
         # special tokens must stay visible to the parser (tool calls / reasoning markers)
         return config.updated(stop_token_ids=stops, skip_special_tokens=False)
 
+    def _template_for(self, think: bool | None) -> Any:
+        """The chat template, with reasoning turned on or off for one request (a copy, so a request that
+        runs at the same time is not affected) when ``think`` is given and the model can switch it."""
+        if think is None or getattr(self.template, "thinking", "none") != "hybrid":
+            return self.template
+        template: Any = copy.copy(self.template)  # a hybrid template (chatml) has set_thinking
+        template.set_thinking(think)
+        return template
+
     def prepare_chat(self, messages: Sequence[Message], config: GenerationConfig, *,
-                     tools: Sequence[Mapping[str, Any]] | None = None) -> tuple[list[int], FitReport, GenerationConfig]:
+                     tools: Sequence[Mapping[str, Any]] | None = None,
+                     think: bool | None = None) -> tuple[list[int], FitReport, GenerationConfig]:
         """The prompt for ``messages`` fitted to the context window; ``tools`` are described to the model
-        (in its own chat format; a format without tools refuses them)."""
+        (in its own chat format; a format without tools refuses them).  ``think`` turns a hybrid model's
+        reasoning on or off for this prompt only."""
         chat_config = self._chat_config(config)
         limit = self.max_seq_len or 2048
-        manager = ContextManager(self.template, limit, tools=tools)
+        manager = ContextManager(self._template_for(think), limit, tools=tools)
         _kept, rendered, report = manager.fit(messages, reserve_for_generation=min(chat_config.max_new_tokens, limit // 2))
         return rendered.input_ids, report, chat_config
 
-    def chat(self, messages: Sequence[Message], config: GenerationConfig) -> ChatResult:
+    def chat(self, messages: Sequence[Message], config: GenerationConfig, *, think: bool | None = None) -> ChatResult:
         backend = self._require_backend()
-        ids, report, chat_config = self.prepare_chat(messages, config)
+        ids, report, chat_config = self.prepare_chat(messages, config, think=think)
         with self._model_lock():
             result = backend.generate_batch([ids], chat_config)[0]
-        parsed = self.template.parse_assistant_output(result.token_ids)
+        parsed = self._template_for(think).parse_assistant_output(result.token_ids)
         message = Message("assistant", parsed.content, tool_calls=parsed.tool_calls)
         return ChatResult(message=message, parsed=parsed, generation=result, fit=report, warning=result.warning)
 
-    def stream_chat(self, messages: Sequence[Message], config: GenerationConfig) -> Iterator[StreamChunk]:
+    def stream_chat(self, messages: Sequence[Message], config: GenerationConfig, *,
+                    think: bool | None = None) -> Iterator[StreamChunk]:
         """Stream visible assistant text (special tokens are not displayed)."""
         backend = self._require_backend()
-        ids, _report, chat_config = self.prepare_chat(messages, config)
+        ids, _report, chat_config = self.prepare_chat(messages, config, think=think)
         chat_config = chat_config.updated(skip_special_tokens=True)
         with self._model_lock():
             yield from backend.stream(ids, chat_config)

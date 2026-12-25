@@ -43,6 +43,7 @@ from foundation_model.core.estimates import format_bytes, kv_cache_bytes
 from foundation_model.core.metadata import WeightsStatus
 from foundation_model.core.precision import dtype_name
 from foundation_model.generation.config import GenerationConfig
+from foundation_model.generation.json_mode import JsonConstraint, TokenBytes
 from foundation_model.generation.processors import DecodingState
 from foundation_model.generation.sampling import build_processors, make_generators, sample_next_tokens
 from foundation_model.generation.stopping import FinishReason
@@ -237,6 +238,12 @@ class DecodeSession:
             track_seen=self.config.repetition_penalty != 1.0,
             track_counts=bool(self.config.presence_penalty or self.config.frequency_penalty),
         )
+        # JSON output mode (by row index): only tokens that keep the answer a JSON object.
+        self._json: list[JsonConstraint | None] | None = None
+        if any(self.configs[i].json_object for i in self._active):
+            token_bytes = engine.json_token_bytes()
+            self._json = [JsonConstraint(token_bytes, stop_ids=self._stop_ids) if c.json_object else None
+                          for c in self.configs]
         batch = len(live_prompts)
         max_prompt = max(len(p) for p in live_prompts)
         self._cache_len = max_prompt
@@ -298,11 +305,22 @@ class DecodeSession:
         if self.config.max_time_seconds is not None and self.elapsed() > self.config.max_time_seconds:
             return self._finish_all(FinishReason.TIME_LIMIT)
         assert self._next_logits is not None
-        scores = self._processors(self._next_logits, self._state)
+        scores = plain = self._processors(self._next_logits, self._state)
+        if self._json is not None:
+            scores = plain.clone()
+            for pos, row_index in enumerate(self._active):
+                constraint = self._json[row_index]
+                if constraint is not None:
+                    scores[pos] = constraint.restrict(plain[pos], self._next_logits[pos], greedy=self.config.greedy,
+                                                      temperature=self.config.temperature)
         tokens = sample_next_tokens(scores, greedy=self.config.greedy, generators=self._generators)
         chosen_logprobs: list[float] | None = None
-        if self._want_logprobs:
-            chosen_logprobs = torch.log_softmax(scores, dim=-1).gather(1, tokens[:, None]).squeeze(1).tolist()
+        if self._want_logprobs:  # by the model's own distribution, not the one JSON mode narrowed
+            chosen = torch.log_softmax(plain, dim=-1).gather(1, tokens[:, None]).squeeze(1)
+            if self._json is not None and not torch.isfinite(chosen).all():  # a token the filters had removed
+                raw = torch.log_softmax(self._next_logits.float(), dim=-1).gather(1, tokens[:, None]).squeeze(1)
+                chosen = torch.where(torch.isfinite(chosen), chosen, raw)
+            chosen_logprobs = chosen.tolist()
         self._state.update(tokens)
 
         events: list[TokenEvent] = []
@@ -323,9 +341,16 @@ class DecodeSession:
                 if logprob is not None:
                     row.logprobs.append(logprob)
                 delta = row.text.push(token)
+                constraint = self._json[row_index] if self._json is not None else None
+                if constraint is not None:
+                    constraint.advance(token)
                 if row.text.stopped:
                     finish = FinishReason.STOP
                     row.stop_detail = "stop_sequence"
+                elif constraint is not None and constraint.complete:  # the JSON object is closed: the answer ends
+                    finish = FinishReason.STOP
+                    row.stop_detail = "json_object_complete"
+                    delta += row.text.finish()
                 elif row.sampled >= row_config.max_new_tokens:
                     finish = FinishReason.LENGTH
                 elif context_full:
@@ -453,6 +478,13 @@ class GenerationEngine:
         # Padded vocabulary rows (ids the tokenizer cannot decode) and non-generatable
         # special tokens can never be sampled.
         self.suppress_ids = sorted(set(tokenizer.non_generatable_ids()) | set(range(tokenizer.vocab_size, self.vocab_size)))
+        self._json_token_bytes: TokenBytes | None = None
+
+    def json_token_bytes(self) -> TokenBytes:
+        """The bytes of each token, for JSON output mode (looked up as needed and kept)."""
+        if self._json_token_bytes is None:
+            self._json_token_bytes = TokenBytes(self.tokenizer, blocked=self.suppress_ids)
+        return self._json_token_bytes
 
     # ----------------------------------------------------------------------------------
     @property

@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 277 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 186 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 278 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 185 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -22,7 +22,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 7 | [Product profiles](#7-product-profiles) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 8 | [Routing](#8-routing) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 9 | [External providers and budgets](#9-external-providers-and-budgets) | 17 | 6 | 5 | 0 | 6 | 0 |
-| 10 | [HTTP API](#10-http-api) | 18 | 12 | 0 | 0 | 6 | 0 |
+| 10 | [HTTP API](#10-http-api) | 18 | 13 | 0 | 0 | 5 | 0 |
 | 11 | [Authentication and API keys](#11-authentication-and-api-keys) | 17 | 10 | 0 | 0 | 7 | 0 |
 | 12 | [Security hardening](#12-security-hardening) | 17 | 9 | 2 | 0 | 6 | 0 |
 | 13 | [Privacy and data protection](#13-privacy-and-data-protection) | 17 | 10 | 0 | 0 | 7 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 12 | 1 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **277** | **41** | **1** | **186** | **9** |
+| | **All** | **514** | **278** | **41** | **1** | **185** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -1078,7 +1078,7 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: ENGINE
   - Security: Limited by the generation time limit
   - Done when: n=2 returns two answers
-- **API-014 JSON output mode**: NOT IMPLEMENTED · P2 · complexity L
+- **API-014 JSON output mode**: IMPLEMENTED · P2 · complexity L
   - Purpose: response_format json_object
   - Benefit: Structured output for programs
   - Depends on: ENGINE
