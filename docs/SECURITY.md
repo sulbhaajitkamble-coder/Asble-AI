@@ -175,8 +175,13 @@ server log.
   A documented example that is not a real key can end its line with `secret-scan: allow`; a real
   key is revoked, never allowed.
 * Training data must be described by a manifest whose licence review and authorisation are
-  recorded by the owner. Personal data is flagged in the manifest for the owner's review; the
-  code does not decide whether it may be used.
+  recorded by the owner. Personal data is the owner's decision too, and the code makes sure the
+  decision is taken: `fm data prepare`, `fm train validate` and the trainer scan every record
+  (`data/personal_data.py`) for text shaped like an email address, a phone number, a public IP
+  address, a payment card number or an IBAN, and stop unless the manifest says
+  `contains_personal_data: yes` with `personal_data_reviewed_by`. `fm data personal-data MANIFEST`
+  lists the records to review. Reports give counts and record ids, never what was found. The
+  scan is a heuristic: it cannot find names or street addresses.
 
 ## 8. The Asble Server and its clients (`services/`)
 

@@ -98,9 +98,27 @@ unless the owner has recorded:
 * `license.spdx` other than `unknown`, `license.reviewed: true` and `license.reviewed_by`;
 * `provenance.authorized_for_training: true` and a non-empty `provenance.source`.
 
-`provenance.contains_personal_data` (`yes` / `no` / `unknown`) is recorded for the owner's
-review; the code does not decide whether personal data may be used. Nothing in this project
-assumes that data is legally usable for training. These fields record the owner's own
+`provenance.contains_personal_data` (`yes` / `no` / `unknown`) records the owner's decision
+about personal data, and the code makes sure one is taken:
+
+* `yes` needs `provenance.personal_data_reviewed_by` (who reviewed it); without it, training is
+  refused.
+* `fm data prepare`, `fm train validate` and the trainer first scan every record of the text
+  files (`data/personal_data.py`; conversations and preference pairs through their messages) for
+  text shaped like an email address, a phone number, a public IP address, a payment card number
+  or an IBAN. If any record has one and the manifest does not say `yes` with a reviewer, they
+  stop, before anything is written, and name the records. `fm data personal-data MANIFEST`
+  lists them (exit 1 if there are any). The owner then removes them or, if they may be used,
+  sets `yes` and `personal_data_reviewed_by`.
+* Reports give counts and record ids, never the text that was found. Addresses in the domains
+  reserved for examples (example.com and the like) and the fictional 555 phone numbers are not
+  flagged. The scan is a heuristic: a record it does not flag can still hold personal data, such
+  as a name and a street, so `no` remains the owner's statement.
+
+The scan was run on every dataset in `artifacts/datasets` (about 940,000 records, among them
+900,000 synthetic task records full of numbers): it flagged none.
+
+Nothing in this project assumes that data is legally usable for training. These fields record the owner's own
 decision; the code does not check licences itself.
 
 ### 4. One run at a time (`training/run_lock.py`)

@@ -103,6 +103,15 @@ def _manifest_checks(report: ValidationReport, config: TrainingConfig, verify_ha
                   "conversations": {"conversations"}, "preferences": {"preferences"}}[config.data.format]
         report.add(f"manifest file formats match data.format{tag}", formats <= wanted,
                    f"manifest has {sorted(formats)}, data.format={config.data.format} expects {sorted(wanted)}")
+        if not problems and formats - {"tokens"}:
+            from foundation_model.data.personal_data import personal_data_problem
+
+            try:
+                personal = personal_data_problem(manifest, manifest_path=str(raw))
+            except Exception as exc:  # noqa: BLE001 - report, never raise
+                personal = f"the records could not be scanned: {exc}"
+            report.add(f"training data holds no personal data the owner has not reviewed{tag}", personal is None,
+                       personal or "")
     if config.data.validation_manifest:
         vpath = config.resolve_path(config.data.validation_manifest)
         try:

@@ -393,6 +393,31 @@ def test_loop_refuses_unauthorized_data_even_when_called_directly(tmp_path: Path
         _dry_run(monkeypatch, _run_config(tmp_path, max_steps=2, precision="fp32"))
 
 
+def test_loop_and_validation_refuse_personal_data_the_owner_has_not_reviewed(tmp_path: Path,
+                                                                            monkeypatch: pytest.MonkeyPatch):
+    import yaml
+
+    from foundation_model.core.errors import TrainingLockedError
+    from foundation_model.training.validation import validate_training_config
+
+    config = _run_config(tmp_path, max_steps=2, precision="fp32")
+    _authorize_test_copy(tmp_path)
+    train = tmp_path / "data" / "train.jsonl"
+    rows = [json.loads(line) for line in train.read_text(encoding="utf-8").splitlines()]
+    rows[3]["text"] += " Questions? Write to anna.kowalska@qx7-fixture-mail.de."
+    train.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    with pytest.raises(TrainingLockedError, match=r"1 of .* records look like they contain personal data"):
+        _dry_run(monkeypatch, config)
+    check = [c for c in validate_training_config(config).checks if "personal data" in c.name]
+    assert len(check) == 1 and not check[0].passed and "email 1" in check[0].detail
+    manifest = tmp_path / "data" / "train.manifest.yaml"
+    data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    data["provenance"].update({"contains_personal_data": "yes", "personal_data_reviewed_by": "unit-test fixture"})
+    manifest.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    check = [c for c in validate_training_config(config).checks if "personal data" in c.name]
+    assert check[0].passed  # the owner reviewed it and decided
+
+
 def test_loop_dry_run_logs_evaluates_rotates_checkpoints_and_resumes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     extra = {"max_steps": 6, "log_every_steps": 1, "eval_every_steps": 3, "precision": "fp32",
              "checkpoint": {"every_steps": 4, "keep_last": 2}, "seed": 5}

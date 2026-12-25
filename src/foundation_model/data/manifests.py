@@ -17,6 +17,7 @@ A manifest is a YAML file::
       collected_at: "2027-01-10"
       authorized_for_training: false   # explicit owner authorization
       contains_personal_data: unknown  # yes | no | unknown
+      personal_data_reviewed_by: ""    # who reviewed it; needed for training when the above is yes
     files:
       - path: corpus/part-0000.jsonl   # relative to the manifest's directory
         format: jsonl                  # text | jsonl | csv | parquet | conversations | preferences | tokens
@@ -47,6 +48,9 @@ MANIFEST_FORMAT_VERSION = 1
 _REMOTE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 
 
+PERSONAL_DATA_VALUES = ("yes", "no", "unknown")
+
+
 @dataclass
 class LicenseInfo:
     spdx: str = "unknown"
@@ -61,6 +65,7 @@ class ProvenanceInfo:
     collected_at: str = ""
     authorized_for_training: bool = False
     contains_personal_data: str = "unknown"  # yes | no | unknown
+    personal_data_reviewed_by: str = ""  # the owner who reviewed the personal data (needed when "yes")
 
 
 @dataclass
@@ -122,6 +127,9 @@ class DatasetManifest:
             issues.append("name is empty")
         if not self.files:
             issues.append("manifest lists no files")
+        if self.provenance.contains_personal_data not in PERSONAL_DATA_VALUES:
+            issues.append(f"provenance.contains_personal_data must be yes, no or unknown, not "
+                          f"{self.provenance.contains_personal_data!r}")
         for entry in self.files:
             if entry.format not in FILE_FORMATS:
                 issues.append(f"{entry.path}: unknown format {entry.format!r}")
@@ -152,7 +160,14 @@ class DatasetManifest:
             issues.append("provenance.authorized_for_training is false")
         if not self.provenance.source.strip():
             issues.append("provenance.source is empty")
+        if self.provenance.contains_personal_data == "yes" and not self.provenance.personal_data_reviewed_by.strip():
+            issues.append("provenance.contains_personal_data is yes and personal_data_reviewed_by is empty: the owner "
+                          "has not reviewed the personal data")
         return issues
+
+    def personal_data_reviewed(self) -> bool:
+        """True when the owner has said the data holds personal data and named who reviewed it."""
+        return self.provenance.contains_personal_data == "yes" and bool(self.provenance.personal_data_reviewed_by.strip())
 
     def to_dict(self) -> dict[str, Any]:
         return to_plain(self)

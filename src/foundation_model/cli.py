@@ -292,6 +292,33 @@ def cmd_data_overlap(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_data_personal(args: argparse.Namespace) -> int:
+    from foundation_model.core.errors import DatasetError
+    from foundation_model.data.manifests import DatasetManifest
+    from foundation_model.data.personal_data import KINDS, scan_manifest
+
+    if args.examples < 0:
+        raise DatasetError("--examples must be 0 or more")
+    manifest = DatasetManifest.load(args.manifest)
+    problems = manifest.problems(check_files=True)
+    if problems:
+        raise DatasetError("manifest problems: " + "; ".join(problems))
+    scan = scan_manifest(manifest, max_records=args.max_records, examples=args.examples)
+    _print_json({"manifest": manifest.name, **scan.to_dict(),
+                 "contains_personal_data": manifest.provenance.contains_personal_data,
+                 "reviewed": manifest.personal_data_reviewed(), "looked_for": list(KINDS),
+                 "note": "a heuristic: it cannot find names or street addresses, and what it finds may be "
+                         "harmless; the owner reviews the records and decides"})
+    if scan.flagged:
+        kinds = ", ".join(f"{kind} {count}" for kind, count in sorted(scan.kinds.items()))
+        print(f"personal data: {scan.flagged} of {scan.records} records look like they contain some ({kinds}); "
+              "review the records listed under flagged_record_ids", file=sys.stderr)
+        return 1
+    print(f"no record of {scan.records} looks like it contains an email address, phone number, public IP "
+          "address, card number or IBAN", file=sys.stderr)
+    return 0
+
+
 # --------------------------------------------------------------------------------------
 # eval / checkpoint
 # --------------------------------------------------------------------------------------
@@ -669,6 +696,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--examples", type=int, default=3, help="matches to show per evaluation set (default 3)")
     p.add_argument("--out", help="also write the report to this new JSON file")
     p.set_defaults(func=cmd_data_overlap)
+    p = dsub.add_parser("personal-data", help="list the records that look like they contain personal data (reads "
+                                              "only; exit 1 if any do)")
+    p.add_argument("manifest")
+    p.add_argument("--max-records", type=int)
+    p.add_argument("--examples", type=int, default=50, help="flagged record ids to list (default 50)")
+    p.set_defaults(func=cmd_data_personal)
     p = dsub.add_parser("synth", help="generate the synthetic verifiable task dataset (local; never overwrites)")
     p.add_argument("--out", required=True)
     p.add_argument("--seed", type=int, default=1234)

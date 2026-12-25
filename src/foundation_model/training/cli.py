@@ -187,6 +187,11 @@ def cmd_tokenizer_train(args: argparse.Namespace) -> int:
     tok_config = load_tokenizer_config(config.tokenizer_profile)  # type: ignore[arg-type]
     manifest = DatasetManifest.load(request.dataset_manifest)  # type: ignore[arg-type]
     problems = manifest.training_problems()
+    if not problems:
+        from foundation_model.data.personal_data import personal_data_problem
+
+        personal = personal_data_problem(manifest, manifest_path=str(request.dataset_manifest))
+        problems = [personal] if personal else []
     if problems:
         return _print_locked("Dataset not authorized for training: " + "; ".join(problems))
     texts = (r.text for r in iter_manifest(manifest, max_records=config.data.max_documents))

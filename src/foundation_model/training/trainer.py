@@ -499,6 +499,11 @@ class Trainer:
             raise ConfigError("no dataset manifest configured")
         manifest = DatasetManifest.load(path)
         problems = manifest.training_problems()
+        if authorize and not problems:
+            from foundation_model.data.personal_data import personal_data_problem
+
+            personal = personal_data_problem(manifest, manifest_path=str(path))
+            problems = [personal] if personal else []
         if problems and authorize:
             raise TrainingLockedError(f"dataset {manifest.name!r} is not authorized for training: " + "; ".join(problems))
         return manifest
