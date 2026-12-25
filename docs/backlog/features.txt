@@ -447,10 +447,10 @@ Credentials on request | --include-credentials adds the credentials folder | Ful
 Guide for moving servers | Document moving Asble to a new server with a backup | Painless migration | docs/BACKUPS.md | S | | P2 | The guide covers backup, copy, restore and pull | I
 Scheduled backups | Back up on a timer (`asble backup timer`; `backup create --keep N`) | Recent backups without remembering | DEPLOY | S | Removes only files named as backups; never replaces another unit | P1 | A systemd timer creates a backup each night | P
 Off-site copy | Copy backups to another machine or storage | Survives the loss of the server | | M | Destination credentials must stay private | P2 | One command copies the latest backup | N
-Backup retention | Keep the last N backups | Bounded disk use | | S | | P2 | Older archives are removed after a new one | N
+Backup retention | Keep the last N backups | Bounded disk use | | S | | P2 | Older archives are removed after a new one | I
 Weights on request | Optionally include model weights | Restore without downloading again | | S | Archives become very large | P3 | --include-models adds the weights | N
 Backup before update | The installer backs up before changing the code | Safer updates | INSTALL | S | | P2 | An update leaves a fresh backup | N
-Restore preview | List what a restore would change | Review before restoring | | S | | P2 | --dry-run lists files without changing them | N
+Restore preview | List what a restore would change | Review before restoring | | S | | P2 | --dry-run lists files without changing them | I
 Incremental backups | Store only what changed | Frequent backups use little space | | M | | P3 | A second backup is smaller than the first | N
 Scheduled verification | Verify archives regularly | Find damaged backups early | | S | | P3 | A timer verifies every archive weekly | N
 

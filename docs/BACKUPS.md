@@ -146,6 +146,33 @@ ASBLE_HOME/backups/asble-state-20261225-081405.tar.gz.gpg: encrypted, sha256 mat
 
 ## Restore
 
+First see what a restore would change. `--dry-run` changes nothing:
+
+```bash
+asble backup restore FILE --dry-run
+```
+
+It lists each file the restore would add or replace, and counts the ones already the same. Real output
+from a scratch home, after a note was edited, a key added and `profiles.json` removed since the backup:
+
+```
+change   file                      bytes
+-------  ------------------------  -----
+new      profiles.json             24
+replace  server/audit/audit.jsonl  119
+replace  server/keys.json          379
+replace  memory/notes.txt          11
+
+A restore of asble-state-20261225-083658.tar.gz into ASBLE_HOME would add 1 file and replace 3 files (each moved aside first); 2 files are the same already. Files the backup does not hold, and models, stay as they are. Nothing was changed.
+```
+
+`server/keys.json` in that list means the restore brings back the keys of the backup's day: a key made
+since then would stop working. `--json` gives the same as data. For an encrypted backup the preview asks
+for the passphrase (or takes `--passphrase-file FILE`) and decrypts into a private temporary folder,
+removed afterwards.
+
+Then restore:
+
 ```bash
 asble backup restore FILE --yes
 ```

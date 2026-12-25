@@ -148,7 +148,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | M | CODING MODE (`workspace`) | `code`, `workspace list`, `trust`, `untrust` | IMPLEMENTED |
 | N | MEMORY | `memory add`, `list`, `search`, `forget` (your documents, BM25 search, cited) | IMPLEMENTED |
 | O | STORAGE | `storage status`, `manifest`, `verify` | IMPLEMENTED |
-| O | BACKUPS (`backup`) | `backup create` (`--keep N`, `--encrypt`), `list`, `verify`, `restore`, `timer` (each night, systemd), `new-passphrase` | IMPLEMENTED |
+| O | BACKUPS (`backup`) | `backup create` (`--keep N`, `--encrypt`), `list`, `verify`, `restore` (`--dry-run` to see first), `timer` (each night, systemd), `new-passphrase` | IMPLEMENTED |
 | P | API | `api endpoints`, `openapi`, `example` | IMPLEMENTED |
 | Q | SECURITY | `security audit`, `deps` (known vulnerabilities of the installed Python packages, from PyPI) | IMPLEMENTED |
 | R | MONITORING (`monitor`) | `monitor [--once] [--local] [--server NAME]` | IMPLEMENTED |

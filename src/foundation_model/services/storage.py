@@ -49,6 +49,7 @@ __all__ = [
     "backup_list",
     "backup_prune",
     "backup_restore",
+    "backup_restore_preview",
     "backup_verify",
     "file_sha256",
     "is_encrypted_backup",
@@ -92,10 +93,14 @@ def verify_models(home: Home, name: str | None = None) -> list[dict[str, Any]]:
 
 
 def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
+        return _stream_sha256(handle)
+
+
+def _stream_sha256(handle: IO[bytes]) -> str:
+    digest = hashlib.sha256()
+    for block in iter(lambda: handle.read(1 << 20), b""):
+        digest.update(block)
     return digest.hexdigest()
 
 
@@ -266,6 +271,39 @@ def backup_restore(home: Home, path: Path, *, passphrase: bytes | None = None) -
                 restored.append(member.name)
     return {"restored": len(restored), "previous_files_moved_to": str(aside) if aside.exists() else None,
             "backup": info}
+
+
+def backup_restore_preview(home: Home, path: Path, *, passphrase: bytes | None = None,
+                           work_dir: Path | None = None) -> dict[str, Any]:
+    """What :func:`backup_restore` would do, changing nothing in the home.
+
+    Each file the backup holds is marked ``new`` (the home has no such file), ``replace`` (the home has
+    it with other contents, or something that is not a plain file: the restore moves it aside first) or
+    ``same`` (identical contents).  Files of the home that the backup does not hold are left alone by a
+    restore and are not listed.  An encrypted backup is decrypted into a private temporary folder in
+    ``work_dir``, removed afterwards."""
+    _check_sha256(path)
+    root = home.root
+    files: list[dict[str, Any]] = []
+    with _plain_archive(path, passphrase, work_dir) as plain:
+        info, _ = _archive_info(plain, path)  # the same checks as a restore, before anything is compared
+        with tarfile.open(plain, "r:gz") as archive:
+            for member in _safe_members(archive):
+                if member.name == "asble-backup.json" or member.isdir():
+                    continue
+                source = archive.extractfile(member)
+                if source is None:
+                    continue
+                target = root / member.name
+                if target.is_symlink() or (target.exists() and not target.is_file()):
+                    change = "replace"
+                elif not target.exists():
+                    change = "new"
+                else:
+                    change = "same" if file_sha256(target) == _stream_sha256(source) else "replace"
+                files.append({"path": member.name, "change": change, "bytes": member.size})
+    counts = {kind: sum(1 for f in files if f["change"] == kind) for kind in ("new", "replace", "same")}
+    return {"home": str(root), "files": files, **counts, "backup": info}
 
 
 _BACKUP_NAME = re.compile(r"asble-state-\d{8}-\d{6}\.tar\.gz(?:\.gpg)?")

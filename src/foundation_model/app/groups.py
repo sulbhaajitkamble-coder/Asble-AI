@@ -1641,12 +1641,35 @@ def _backup_verify(args: argparse.Namespace) -> int:
     return 0 if result["sha256_matches"] is not False else 1
 
 
+def _backup_preview(args: argparse.Namespace, home: Home, path: Path, passphrase: bytes | None) -> int:
+    from foundation_model.services.storage import backup_restore_preview
+
+    preview = backup_restore_preview(home, path, passphrase=passphrase, work_dir=_backup_work_dir(home))
+    if args.json:
+        _json(preview)
+        return 0
+    rows = [[f["change"], f["path"], f["bytes"]] for f in preview["files"] if f["change"] != "same"]
+    if rows:
+        print(_table(rows, ["change", "file", "bytes"]))
+        print()
+    def files(count: int) -> str:
+        return f"{count} file" + ("" if count == 1 else "s")
+
+    same = preview["same"]
+    print(f"A restore of {path.name} into {home.root} would add {files(preview['new'])} and replace "
+          f"{files(preview['replace'])} (each moved aside first); {files(same)} {'is' if same == 1 else 'are'} the "
+          "same already. Files the backup does not hold, and models, stay as they are. Nothing was changed.")
+    return 0
+
+
 def _backup_restore(args: argparse.Namespace) -> int:
     from foundation_model.services.storage import backup_restore, backup_verify, is_encrypted_backup
 
     home = _home(args)
     path = Path(args.file).expanduser()
     passphrase = _backup_passphrase(args, new=False) if path.is_file() and is_encrypted_backup(path) else None
+    if args.dry_run:
+        return _backup_preview(args, home, path, passphrase)
     check = backup_verify(path, passphrase=passphrase, work_dir=_backup_work_dir(home))
     if not args.yes:
         if not sys.stdin.isatty():
@@ -1707,9 +1730,11 @@ def build_backup(parser: argparse.ArgumentParser, group: Group) -> None:
     verify.add_argument("file")
     verify.add_argument("--passphrase-file", metavar="FILE", help="the passphrase of an encrypted backup")
     restore = _cmd(sub, group, "restore", "Put a backup's files back (replaced files are moved aside).",
-                   _backup_restore)
+                   _backup_restore, json_output=True)
     restore.add_argument("file")
     restore.add_argument("--yes", action="store_true")
+    restore.add_argument("--dry-run", action="store_true",
+                         help="list the files a restore would write or replace, and change nothing")
     restore.add_argument("--passphrase-file", metavar="FILE", help="the passphrase of an encrypted backup")
 
 
