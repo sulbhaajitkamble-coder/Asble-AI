@@ -46,7 +46,7 @@ SSH tunnel as the default | Document the tunnel as the way to connect | Nothing 
 Server log command | `asble server logs` shows recent log lines | Diagnose problems without hunting for files | | S | Logs never hold prompt text | P1 | Shows the last lines of the server log | I
 Server status command | `asble server status` shows whether it answers, the profile, models, keys, routing and usage | One command to check the server | | S | Needs local access to the server's home | P0 | The output matches the server's state | I
 Swap warning | Warn when a model would only fit with swap | Avoids answers that crawl | app/system.py | S | | P2 | `asble doctor` warns when a model needs swap | N
-Security updates check | Report whether automatic security updates are on | The server stays patched | services/vps.py | S | Read-only | P2 | `asble vps audit` shows the setting | N
+Security updates check | Report whether automatic security updates are on | The server stays patched | services/vps.py | S | Read-only | P2 | `asble vps audit` shows the setting | I
 Disk space warning | Warn when the model store's disk is nearly full | Downloads and logs do not fail without warning | MONITOR | S | | P2 | A warning appears below 10% free space | N
 Clock check | Report whether the clock is synchronised | Valid certificates and correct usage months | services/vps.py | S | | P3 | `asble vps audit` shows the time synchronisation state | N
 Uninstall that keeps data | `--uninstall` removes the program, service and command and keeps the data | Installs can be undone | | S | Data is kept unless the owner deletes it | P0 | After uninstall the command is gone and the data remains | P

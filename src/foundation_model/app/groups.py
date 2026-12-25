@@ -2073,6 +2073,8 @@ def _vps_audit(args: argparse.Namespace) -> int:
         item = as_dict(report[key])
         print(f"\n{label}: " + (item.get("output", "") or item.get("error", "") if item.get("available") else
                                  "not installed or not visible"))
+    updates = as_dict(report["security_updates"])
+    print(f"\nsecurity updates: {updates.get('status')} ({updates.get('detail')})")
     for finding in report["findings"]:
         print(f"\n! {finding}")
     print(f"\n{report['note']}")

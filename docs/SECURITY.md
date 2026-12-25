@@ -218,8 +218,8 @@ server log.
   heuristic as section 6: it removes the shapes of real keys, not every secret a person can
   type, so a private conversation should still be marked private.
 * **Audits.** `asble security audit` checks this installation (file modes, keys, bind address,
-  routing, plugins); `asble vps audit` reads the machine's ports, firewall, services and containers
-  without changing anything.
+  routing, plugins); `asble vps audit` reads the machine's ports, firewall, services, containers
+  and whether the system installs security updates by itself, without changing anything.
 
 ## 9. Coding mode (`app/workspace.py`)
 

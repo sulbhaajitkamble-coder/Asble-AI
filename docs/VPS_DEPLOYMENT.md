@@ -255,6 +255,12 @@ An update that changes the code records the version it replaced, so `--rollback`
 Rolling back twice goes forward again. Updates never touch `/opt/asble/models`, the adapter, the
 settings, the API key hashes or the conversations.
 
+Those are updates of Asble. The system's own security updates are a separate matter:
+`sudo asble vps audit` says whether the machine installs them by itself (on Ubuntu and Debian,
+unattended-upgrades and APT's periodic settings), lists each reason when it does not, and gives
+the command that turns them on. It also says when a reboot is pending to finish an update. The
+audit only reads: it installs and changes nothing.
+
 ## Backups
 
 ```bash
