@@ -414,6 +414,22 @@ def cmd_checkpoint_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_checkpoint_merge_adapter(args: argparse.Namespace) -> int:
+    from foundation_model.adapters.merge import merge_adapter
+    from foundation_model.app.pull import quant_spec
+    from foundation_model.core.config import sha256_file
+
+    meta = merge_adapter(args.base, args.adapter, args.dst, quantization=quant_spec(args.precision),
+                         allow_large_allocation=args.allow_large_model)
+    out = Path(args.dst)
+    _print_json({"path": str(out), "precision": args.precision, "weights_status": meta.weights_status,
+                 "weights_sha256": meta.weights_sha256, "base": args.base, "adapter": args.adapter,
+                 "base_weights_unchanged_note": "the base checkpoint and the adapter were only read",
+                 "size_mib": round(sum(f.stat().st_size for f in out.rglob("*") if f.is_file()) / 2**20, 2),
+                 "weights_file_sha256_checked": sha256_file(out / meta.weights_file) == meta.weights_sha256})
+    return 0
+
+
 def cmd_model_fetch_base(args: argparse.Namespace) -> int:
     from foundation_model.interop.base_model import download_plan, fetch_and_import
 
@@ -779,6 +795,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dst")
     p.add_argument("--dtype", choices=["float32", "bfloat16", "float16"])
     p.set_defaults(func=cmd_checkpoint_export)
+    p = csub.add_parser("merge-adapter", help="a NEW checkpoint with a trained LoRA adapter merged into a copy of "
+                                               "the weights it was trained on (the base and the adapter are only read)")
+    p.add_argument("base", help="the checkpoint the adapter was trained on")
+    p.add_argument("adapter", help="the adapter directory")
+    p.add_argument("dst", help="a new, empty directory for the merged copy")
+    p.add_argument("--precision", choices=["bf16", "int8", "int4"], default="bf16",
+                   help="how the merged linear layers are stored (int8 and int4 approximate them; default bf16)")
+    _large_model_option(p)
+    p.set_defaults(func=cmd_checkpoint_merge_adapter)
 
     md = sub.add_parser("model", help="the base model Asble runs on: pinned download, import and checks")
     msub = md.add_subparsers(dest="model_command", required=True)

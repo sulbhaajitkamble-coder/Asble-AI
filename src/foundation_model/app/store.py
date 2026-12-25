@@ -95,8 +95,12 @@ def describe_checkpoint(path: Path, *, legacy: bool = False) -> InstalledModel |
     precision = str(quant.get("method")) if isinstance(quant, dict) else _DTYPE_LABELS.get(str(extras.get("dtype")), "bf16")
     weights = path / meta.weights_file
     size = weights.stat().st_size if weights.is_file() else 0
-    return InstalledModel(name=entry.name if entry else path.name, path=path, catalog=entry, precision=precision,
-                          weights_bytes=size, legacy=legacy, chat=chat, weights_sha256=meta.weights_sha256)
+    # a copy with an adapter merged into it is a model of its own: named by its directory, so that it
+    # never takes the place of the catalog model it was made from (the catalog entry still describes it)
+    merged = training.get("provenance") == "merged"
+    return InstalledModel(name=entry.name if entry and not merged else path.name, path=path, catalog=entry,
+                          precision=precision, weights_bytes=size, legacy=legacy, chat=chat,
+                          weights_sha256=meta.weights_sha256)
 
 
 class Store:

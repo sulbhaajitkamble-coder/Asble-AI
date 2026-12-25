@@ -436,3 +436,19 @@ def test_chat_program_shows_the_adapter(tmp_path: Path) -> None:
     text = out.getvalue()
     assert "with adapter" in text and "Fine-tuned by this project: LoRA adapter unit-adapter (run unit, 3 steps" in text
     assert "model asble-debug+unit-adapter" in text
+
+
+def test_a_merged_copy_of_random_weights_stays_labelled_random(tmp_path: Path) -> None:
+    from foundation_model.adapters.merge import merge_adapter
+    from foundation_model.chat_cli import describe_origin
+
+    base, adapter, expected = _trained_adapter(tmp_path)
+    before = sha256_file(base / "model.pt")
+    meta = merge_adapter(base, adapter, tmp_path / "merged")
+    assert sha256_file(base / "model.pt") == before  # the .pt weights were mapped copy-on-write
+    merged = load_checkpoint(tmp_path / "merged")
+    assert torch.allclose(logits(merged.model), expected, atol=1e-5)
+    assert meta.status.value == "random_init" and not merged.metadata.status.is_trained
+    lines = describe_origin(meta)
+    assert lines[0] == "Weights status: random_init (not a trained assistant)."
+    assert "Fine-tuned by this project: LoRA adapter unit-adapter (run unit, 3 steps) merged into the weights." in lines

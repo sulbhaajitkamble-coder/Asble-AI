@@ -40,8 +40,9 @@ priority, the test that will mark it done, and its status today.
 2. **Run the Windows installer and client on Windows**: both are written and checked, and neither
    has run on Windows.
 3. **A faster PRO.** The adapter is applied unmerged (exact) and writes about 25% more slowly
-   ([RUN_002_REPORT.md](RUN_002_REPORT.md)). Merging is implemented; a merged copy still has to be
-   made, evaluated against the unmerged one and timed.
+   ([RUN_002_REPORT.md](RUN_002_REPORT.md)). `fm checkpoint merge-adapter` now writes a merged copy
+   (tested on tiny models); the PRO copy still has to be made, evaluated against the unmerged adapter
+   and timed.
 4. **Commands in coding mode** with an allowlist, approval before every command, a separate
    confirmation for anything destructive, and still no automatic execution of generated code.
 5. **HTTPS through the proxy that already runs on the VPS**: a ready-made route, so the owner does not

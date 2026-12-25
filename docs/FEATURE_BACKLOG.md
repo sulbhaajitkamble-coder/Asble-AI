@@ -533,7 +533,7 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Purpose: Merge an adapter into a separate copy of the weights
   - Benefit: A faster PRO profile
   - Depends on: adapters/
-  - Security: The original checkpoint is never overwritten
+  - Security: The original checkpoint is never overwritten: `fm checkpoint merge-adapter` only reads the base and the adapter and writes a new directory; tested on tiny models, not yet timed on real weights
   - Done when: The merged copy matches the unmerged answers and writes faster
 - **ENGINE-012 Speculative decoding**: NOT IMPLEMENTED · P2 · complexity L
   - Purpose: Draft with a small model and check with a large one

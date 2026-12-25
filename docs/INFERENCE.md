@@ -90,6 +90,31 @@ fm generate --random-init --model-config debug --chat --stream "Hello"
 `--repetition-penalty` and `--stop` are available; `--checkpoint DIR` loads a local
 checkpoint instead of random weights.
 
+### A merged adapter copy
+
+A LoRA adapter applied at run time is exact, but every adapted layer does two extra small matrix
+products per token. `fm checkpoint merge-adapter` writes a **new** checkpoint with the adapter's
+update added to a copy of the weights (W + scaling · B · A):
+
+```bash
+fm checkpoint merge-adapter BASE_CHECKPOINT ADAPTER_DIR NEW_DIR --precision bf16
+```
+
+* The adapter must be trained, and trained on exactly these weights (the same SHA-256). An adapter
+  made on another precision of the same model, or on a quantized copy, is refused: it would be
+  merged into weights it was not trained on.
+* The base checkpoint and the adapter are only read (the weights are mapped copy-on-write), and
+  `NEW_DIR` must be new or empty. A failed merge leaves no files.
+* `--precision int8` or `int4` stores the merged linear layers quantized, which approximates their
+  values; the default keeps the base's bf16. `--allow-large-model` is needed above 2 billion
+  parameters.
+* The copy keeps the base's weights status and names both makers: the publisher's weights and this
+  project's adapter (its run and steps), never "trained by this project". In the `asble` store it is
+  a model of its own, named by its folder, and an adapter for the base never applies to it again.
+
+On tiny test models the copy gives the adapted answers exactly in float32 and within rounding in bf16.
+A merged copy of a real model has not been evaluated against its unmerged adapter or timed yet.
+
 ## Local API server (`serving/`)
 
 ```bash

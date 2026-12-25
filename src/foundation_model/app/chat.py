@@ -362,6 +362,12 @@ class ChatApp:
                                    else "."))
             else:
                 notes.insert(0, f"LoRA adapter {model.adapter.get('name')} is untrained (no effect).")
+        elif model.training.get("provenance") == "merged":
+            from foundation_model.adapters.merge import merged_description
+
+            notes.insert(0, f"Fine-tuned by this project: {merged_description(model.training)}"
+                            + (f", stored as {model.precision}, which approximates the merged weights."
+                               if model.precision in ("int8", "int4") else "."))
         elif self._adapter_available(model):
             assert model.entry is not None and model.entry.adapter is not None
             notes.append(f"This project's fine-tuned adapter for {model.label} is not installed: "

@@ -99,7 +99,10 @@ def record_for(installed: InstalledModel, store: Store, host: Machine | None = N
     extras = as_dict(meta.get("extras"))
     entry: CatalogModel | None = installed.catalog or (find(installed.name) if installed.name else None)
     quant = (as_dict(extras.get("quantization")) or None)
-    quantization = f"{quant.get('method')} weight-only" if quant else "none (bf16, the publisher's values)"
+    merged = training.get("provenance") == "merged"
+    quantization = f"{quant.get('method')} weight-only" if quant else (
+        "none (bf16: the publisher's values with this project's adapter added)" if merged else
+        "none (bf16, the publisher's values)")
     sources = as_dict(training.get("source_sha256"))
     sizes = {f.name: f.size for f in entry.files} if entry else {}
     files = [{"name": name, "sha256": digest, "size": sizes.get(name)} for name, digest in sorted(sources.items())]
@@ -109,13 +112,22 @@ def record_for(installed: InstalledModel, store: Store, host: Machine | None = N
     adapter = _installed_adapter(store, installed)
     if repo:
         origin = f"downloaded from huggingface.co/{repo} at revision {str(revision)[:12]}, checked against pinned " \
-                 f"SHA-256 hashes and converted by Asble ({installed.precision})"
+                 f"SHA-256 hashes and converted by Asble" + (
+                     f"; then this project's LoRA adapter was merged into a copy ({installed.precision})" if merged
+                     else f" ({installed.precision})")
     else:
         origin = "a local checkpoint (no source repository recorded)"
     provenance = str(training.get("provenance") or "")
-    if provenance == "imported" or repo:
+    untrained = meta.get("weights_status") in ("random_init", "synthetic_test")
+    if provenance == "merged":
+        from foundation_model.adapters.merge import merged_description
+
+        made = (f"pretrained and instruction-tuned by {trained_by or 'its publisher'}, not by Asble" if repo else
+                "RANDOM WEIGHTS: untrained, not an assistant" if untrained else "trained by this project")
+        status = f"{made}; fine-tuned by this project: {merged_description(training)}"
+    elif provenance == "imported" or repo:
         status = f"pretrained and instruction-tuned by {trained_by or 'its publisher'}; not trained by Asble"
-    elif meta.get("weights_status") == "random":
+    elif untrained:
         status = "RANDOM WEIGHTS: untrained, not an assistant"
     else:
         status = f"trained by {trained_by or 'unknown'} ({provenance or 'provenance not recorded'})"
