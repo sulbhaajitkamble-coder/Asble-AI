@@ -123,7 +123,7 @@ int4 weights | Store linear layers in 4 bits | Even larger models fit | | L | | 
 Automatic precision | Choose bf16, int8 or int4 from free memory | MAX works on an 8 GB VPS | services/profiles.py | S | | P0 | The chosen precision fits in free memory | I
 Thread setting | Use all cores or a set number | Leave room for other services | | S | | P2 | --threads 2 uses two cores | I
 Benchmark command | `asble bench` measures reading and writing speed | Real figures for this machine | | S | | P1 | Prints tokens per second for reading and writing | I
-Faster int8 prompt reading | Read prompts in int8 as fast as in bf16 | Long prompts on int8 models | | L | | P1 | int8 reads at least 80% as fast as bf16 | P
+Faster int8 prompt reading | Read prompts in int8 as fast as in bf16 | Long prompts on int8 models | | L | | P1 | int8 reads at least 80% as fast as bf16 | I
 int4 using less memory than int8 | Keep int4 peak memory below int8's | Room for longer conversations | | M | | P1 | int4 peak memory is measured below int8 | N
 Cache quantization | Store the key-value cache in 8 bits | Longer conversations in the same memory | | L | | P2 | Memory per token halves with small quality loss, measured | N
 Compiled models | Use torch.compile for decoding | Faster answers | | M | | P3 | Measured faster on the VPS with the same output | P
