@@ -69,7 +69,7 @@ Inside the chat, type `/help` for the commands:
 | `/file PATH` | attach a file's text to your next message |
 | `/save [PATH]`, `/copy [N]` | save the conversation as Markdown, copy the last answer (or its code block N) |
 | `/code [N] PATH`, `/diff [N] PATH`, `/ls [FOLDER]` | save a code block of the last answer (asks first), show what it would change (writes nothing), list the workspace's files |
-| `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created (shows the change, asks first) |
+| `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created (shows the change, asks first; asks a second time before it deletes a file or loses edits made after the write) |
 | `/tools`, `/tools on\|off` | list the built-in tools; let the model ask for them (each call asks you first) |
 | `/stats`, `/info`, `/exit` | speed and token counts, the model's facts, leave |
 
@@ -96,8 +96,9 @@ asble code ~/projects/myapp
   file is written without asking only in a folder you trusted with `asble workspace trust FOLDER`.
 * `/undo-write` undoes the last write: it shows what it would change, asks, then puts the earlier
   content back byte for byte, or removes a file the write created. It warns when the file changed after
-  the write (undoing also loses those changes). Only the last write is kept, for as long as the chat
-  runs.
+  the write (undoing also loses those changes). **A delete asks twice**, and so does an undo that would
+  lose edits made after the write, because neither is kept anywhere. Only the last write is kept, for as
+  long as the chat runs.
 * **The code is never run**: no shell commands, no tests, no generated code. Read the code before you
   run it. With `--tools`, only the built-in tools and the read-only file tools can run, each after you
   say yes.

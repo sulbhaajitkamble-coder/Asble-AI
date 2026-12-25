@@ -868,7 +868,8 @@ class ChatApp:
         """Put back what the last /code or /save replaced, or remove the file it created (asks first)."""
         last = self.last_write
         if last is None:
-            self.screen.note("This chat has written no file yet, so there is nothing to undo.")
+            self.screen.note("No file was written since the chat started or since the last undo, so there is nothing "
+                             "to undo.")
             return
         try:  # in coding mode, still inside the workspace (links followed) and not a protected file
             target = self.workspace.writable(last.path) if self.workspace is not None else last.path
@@ -876,7 +877,12 @@ class ChatApp:
         except (OSError, WorkspaceError) as exc:
             self.screen.error(f"Cannot undo the write to {last.label}: {exc}")
             return
-        if now != last.after:
+        if last.before is None and now is None:
+            self.last_write = None
+            self.screen.note(f"{last.label}, which the write at {last.at} created, no longer exists: nothing to undo.")
+            return
+        changed_since = now is not None and now != last.after
+        if changed_since:
             self.screen.warn(f"{last.label} changed after the write at {last.at}: undoing the write also loses "
                              "those changes.")
         if last.before is None:
@@ -888,13 +894,21 @@ class ChatApp:
                 if change:
                     self.screen.line(change)
             question = f"Put back the content {last.label} had before the write at {last.at}?"
-        if not self.screen.confirm(question):
+        # A delete, and an undo that loses edits made after the write, ask a second time: neither is kept anywhere.
+        again: str | None
+        if last.before is None:
+            again = (f"Delete {last.label} for good, with the changes made to it after the write? They are not "
+                     "kept anywhere." if changed_since else
+                     f"Delete {last.label} for good? A deleted file cannot be brought back from the chat.")
+        else:
+            again = (f"Lose the changes made to {last.label} after the write at {last.at}? They are not kept "
+                     "anywhere." if changed_since else None)
+        if not self.screen.confirm(question) or (again is not None and not self.screen.confirm(again)):
             self.screen.note("Nothing was changed.")
             return
         try:
             if last.before is None:
-                if now is not None:
-                    target.unlink()
+                target.unlink()
             else:
                 target.write_bytes(last.before)
         except OSError as exc:

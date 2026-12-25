@@ -276,7 +276,8 @@ server log.
 * Saving a code block shows the diff and asks before replacing a file. A new file is written without
   asking only in a folder the owner trusted (`asble workspace trust`).
 * `/undo-write` asks before it puts back or removes anything, and it checks the path again first: a
-  file that became a link leading out of the folder is refused.
+  file that became a link leading out of the folder is refused. Deleting a file, or losing edits made
+  after the write, needs a second yes. No chat command writes more than one file.
 * With tools on, the model can ask to list, read and search the folder (`app/workspace_tools.py`), each
   call after the owner's yes, within the same limits, which are checked before the owner is asked and
   again when the tool runs: no path outside the folder or through a link that leads out, no secret file

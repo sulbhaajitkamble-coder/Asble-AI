@@ -199,14 +199,17 @@ def test_undo_write_puts_back_what_the_last_write_replaced(tiny_store: Any, code
         "/undo-write", "y",
         "/undo-write",  # one level only
         "Another", "/code new.py", "y",
-        "/undo-write", "y",  # a file the write created is removed
+        "/undo-write", "y", "n",  # a delete asks twice: the second "no" keeps the file
+        "/undo-write", "y", "y",  # a file the write created is removed after two yeses
         "/exit"])
-    assert "has written no file yet" in out and out.count("nothing to undo") == 2
+    assert out.count("No file was written since the chat started or since the last undo") == 2
     assert "+print('old')" in out and "-print('new')" in out  # the change it would make, shown before asking
-    assert "Put back the content app.py had before the write at" in out and "Nothing was changed." in out
+    assert "Put back the content app.py had before the write at" in out and out.count("Nothing was changed.") == 2
     assert "app.py has its content from before the write at" in out
+    assert "Lose the changes" not in out  # app.py was not edited after the write: one question was enough
     assert (project / "app.py").read_text() == "print('old')\n"
-    assert "Remove new.py, which the write at" in out and "Removed new.py." in out and not (project / "new.py").exists()
+    assert "Remove new.py, which the write at" in out and out.count("Delete new.py for good?") == 2
+    assert "Removed new.py." in out and not (project / "new.py").exists()
 
 
 def test_undo_write_warns_about_later_changes_and_stays_inside_the_workspace(
@@ -216,12 +219,15 @@ def test_undo_write_warns_about_later_changes_and_stays_inside_the_workspace(
     app = ChatApp(tiny_store, screen, ChatOptions(threads=1, workspace=str(project)))
     app.open(tiny_store.get("medium"))
     app.send("Improve it")
-    screen.stdin = io.StringIO("y\ny\ny\n")  # type: ignore[attr-defined]
+    screen.stdin = io.StringIO("y\ny\nn\ny\ny\ny\n")  # type: ignore[attr-defined]
     app.command("/code app.py")
     (project / "app.py").write_text("print('edited by hand')\n")
-    app.command("/undo-write")
+    app.command("/undo-write")  # yes, then no to losing the edit made by hand: nothing changes
     out = screen.out.getvalue() + screen.err.getvalue()  # type: ignore[attr-defined]
     assert "app.py changed after the write at" in out and "also loses those changes" in out
+    assert "Lose the changes made to app.py after the write at" in out and "Nothing was changed." in out
+    assert (project / "app.py").read_text() == "print('edited by hand')\n"
+    app.command("/undo-write")  # yes twice
     assert (project / "app.py").read_text() == "print('old')\n"
     app.command("/code app.py")  # write again, then make the file a link that leads outside
     (project / "app.py").unlink()
@@ -230,3 +236,30 @@ def test_undo_write_warns_about_later_changes_and_stays_inside_the_workspace(
     out = screen.out.getvalue() + screen.err.getvalue()  # type: ignore[attr-defined]
     assert "Cannot undo the write to app.py" in out and "outside the workspace" in out
     assert (tmp_path / "outside.txt").read_text() == "private notes\n"
+
+
+def test_undo_write_of_a_created_file_asks_twice_and_says_when_it_is_gone(
+        tiny_store: Any, coder: FakeRuntime, project: Path) -> None:
+    coder.replies = ["```python\nx = 1\n```", "```python\ny = 2\n```"]
+    screen = PlainScreen(out=io.StringIO(), err=io.StringIO(), stdin=io.StringIO(""), interactive=True)
+    app = ChatApp(tiny_store, screen, ChatOptions(threads=1, workspace=str(project)))
+    app.open(tiny_store.get("medium"))
+    app.send("Write it")
+    screen.stdin = io.StringIO("y\ny\ny\ny\n")  # type: ignore[attr-defined]
+    app.command("/code new.py")
+    (project / "new.py").write_text("x = 1\nkept = True\n")  # edited after the write
+    app.command("/undo-write")
+    out = screen.out.getvalue() + screen.err.getvalue()  # type: ignore[attr-defined]
+    assert "Delete new.py for good, with the changes made to it after the write?" in out
+    assert "Removed new.py." in out and not (project / "new.py").exists()
+    app.send("Another")
+    app.command("/code other.py")
+    (project / "other.py").unlink()  # removed by hand: there is nothing left to undo, and nothing is asked
+    before = screen.stdin.read()  # type: ignore[attr-defined]
+    screen.stdin = io.StringIO(before)  # type: ignore[attr-defined]
+    app.command("/undo-write")
+    out = screen.out.getvalue() + screen.err.getvalue()  # type: ignore[attr-defined]
+    assert "other.py, which the write at" in out and "no longer exists: nothing to undo." in out
+    assert screen.stdin.read() == before  # type: ignore[attr-defined]
+    app.command("/undo-write")
+    assert "since the last undo" in screen.out.getvalue() + screen.err.getvalue()  # type: ignore[attr-defined]
