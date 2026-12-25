@@ -76,13 +76,15 @@ from foundation_model.core.errors import CheckpointError, ConfigError
 from foundation_model.core.metadata import CheckpointMetadata, WeightsStatus, utc_now_iso
 from foundation_model.interop.qwen2 import QWEN2_TOKENIZER_PROFILE, ImportSource, qwen2_model_config
 from foundation_model.interop.safetensors_format import (
-    _ALIGN,
     _DTYPES,
     _TORCH_TO_NAME,
     SafetensorsHeader,
     _tensor_bytes,
+    layout_alignment,
     load_file,
+    padded_header,
     read_header,
+    tensor_order,
 )
 from foundation_model.runtime.model_loader import write_checkpoint_files
 from foundation_model.tokenizer.pretrained import PRETRAINED_TOKENIZER_FILE, PretrainedBPETokenizer, TokenizerProfile
@@ -408,29 +410,30 @@ def write_safetensors_stream(path: str | Path, entries: Sequence[tuple[str, str,
     """Write a safetensors file whose tensors are produced one at a time; returns its SHA-256.
 
     ``entries`` declares every tensor's name, safetensors dtype and shape up front (the header
-    comes first in the file).  Tensors are then requested with ``produce(name)`` in sorted
-    name order, the order :func:`~foundation_model.interop.safetensors_format.save_file` uses,
-    so equal inputs give byte-identical files.  The file appears under its name only when
-    complete.
+    comes first in the file).  Tensors are then requested with ``produce(name)`` in the order
+    and layout :func:`~foundation_model.interop.safetensors_format.save_file` uses, so equal
+    inputs give byte-identical files.  The file appears under its name only when complete.
     """
     path = Path(path)
     declared: dict[str, Any] = {}
     if metadata:
         declared["__metadata__"] = dict(metadata)
-    order = sorted(name for name, _dtype, _shape in entries)
-    if len(order) != len(set(order)):
+    names = [name for name, _dtype, _shape in entries]
+    if len(names) != len(set(names)):
         raise CheckpointError("duplicate tensor names")
     info = {name: (dtype, tuple(shape)) for name, dtype, shape in entries}
+    for name, (dtype, _shape) in info.items():
+        if dtype not in _DTYPES:
+            raise CheckpointError(f"tensor {name!r}: unknown dtype {dtype}")
+    sizes = {name: _numel(shape) * _DTYPES[dtype][0].itemsize for name, (dtype, shape) in info.items()}
+    align = layout_alignment(dtype for dtype, _shape in info.values())
+    order = tensor_order(sizes, align)
     offset = 0
     for name in order:
         dtype, shape = info[name]
-        if dtype not in _DTYPES:
-            raise CheckpointError(f"tensor {name!r}: unknown dtype {dtype}")
-        nbytes = _numel(shape) * _DTYPES[dtype][0].itemsize
-        declared[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [offset, offset + nbytes]}
-        offset += nbytes
-    header = json.dumps(declared, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    header += b" " * (-len(header) % _ALIGN)
+        declared[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [offset, offset + sizes[name]]}
+        offset += sizes[name]
+    header = padded_header(declared, align)
     digest = hashlib.sha256()
     tmp = path.with_name(path.name + ".partial")
     written = 0

@@ -107,9 +107,19 @@ A 4B model needs about 8 GB in bf16, and a 7B model about 15 GB. That is too muc
   group the importer tries a few clipping ranges and keeps the one with the smallest error).
   About a quarter of the memory of bf16; expect some loss of quality.
 
-Embeddings and norms stay in bf16. Reading a prompt uses the kernels that are fastest for many
-tokens at once; generating uses PyTorch's CPU kernels for quantized weights
-(`_weight_int8pack_mm`, `_weight_int4pack_mm_for_cpu`). The precision is chosen at pull
+Embeddings and norms stay in bf16. Generating (a few tokens per call) uses PyTorch's CPU kernels
+for quantized weights (`_weight_int8pack_mm`, `_weight_int4pack_mm_for_cpu`), up to 16 tokens per
+call for int8 and 48 for int4. Their cost grows with every token, so a longer call (reading a
+prompt) dequantizes the weight one block of rows at a time (about 4 million weights, 8 MB) into a
+buffer that is reused, and multiplies each block with an ordinary matrix product; no copy of the
+whole weight is made, and the values are exactly the dequantized weights. The int8 kernel's
+AVX-512 code crashes the process on memory that is not aligned (its input off a 32-byte boundary,
+or, for 4 or more tokens, its weight off a 16-byte one), so the input is copied when needed and a
+weight that is not aligned is read block by block instead. Checkpoint files with int8 or int4
+weights written by this version start every tensor whose size is a multiple of 64 bytes on a
+64-byte boundary (older ones aligned tensors to 8 bytes only). Other files keep the earlier layout
+byte for byte, because an adapter recognises the exact weights it was trained on by the file's
+SHA-256. The precision is chosen at pull
 time from the machine's memory (`--precision auto|bf16|int8|int4`): the most exact precision
 whose estimated need (weights, an 8,192-token conversation and 700 MiB for the program) fits in
 85% of the free memory. Above 60% it is marked "tight", and the download plan warns before asking. The tests check the quantized layers against

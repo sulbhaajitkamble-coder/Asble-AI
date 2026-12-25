@@ -30,7 +30,7 @@ def test_round_trip_all_dtypes(tmp_path: Path) -> None:
     path = save_file(tensors, tmp_path / "t.safetensors", metadata={"format": "pt", "note": "x"})
     header = read_header(path)
     assert header.metadata == {"format": "pt", "note": "x"}
-    assert header.data_start % 8 == 0  # the header is padded so the data section is aligned
+    assert header.data_start % 64 == 0  # the header is padded so the data section is aligned (int8 data: 64)
     loaded = load_file(path)
     assert set(loaded) == set(tensors)
     for name, tensor in tensors.items():
@@ -129,3 +129,37 @@ def test_writes_are_deterministic(tmp_path: Path) -> None:
     first = save_file(tensors, tmp_path / "1.safetensors").read_bytes()
     second = save_file(dict(reversed(list(tensors.items()))), tmp_path / "2.safetensors").read_bytes()
     assert first == second
+
+
+def test_tensors_of_whole_64_byte_multiples_start_aligned_in_the_file_and_in_memory(tmp_path: Path) -> None:
+    tensors = {"a_odd": torch.ones(3, dtype=torch.int8), "b_weight": torch.ones(128, 32, dtype=torch.int8),
+               "c_odd": torch.ones(5, dtype=torch.bfloat16), "d_scales": torch.ones(128, dtype=torch.bfloat16),
+               "e_norm": torch.ones(32, dtype=torch.bfloat16)}
+    path = save_file(tensors, tmp_path / "aligned.safetensors")
+    header = read_header(path)
+    loaded = load_file(path)
+    for name in ("b_weight", "d_scales", "e_norm"):
+        assert (header.data_start + header.tensors[name].begin) % 64 == 0, name
+        assert loaded[name].data_ptr() % 64 == 0, name
+    raw = json.loads(path.read_bytes()[8:header.data_start])  # the padding is plain spaces after the JSON
+    assert raw["b_weight"]["data_offsets"][0] == 0
+    for name, tensor in tensors.items():
+        assert torch.equal(loaded[name], tensor), name
+
+
+def test_a_file_without_quantized_weights_keeps_the_earlier_byte_layout(tmp_path: Path) -> None:
+    """bf16 imports must stay byte-identical across versions: adapters recognise their base by its SHA-256."""
+    tensors = {"z.weight": torch.randn(4, 8).to(torch.bfloat16), "a.bias": torch.randn(3).to(torch.bfloat16),
+               "m.norm": torch.ones(8, dtype=torch.float32)}
+    path = save_file(tensors, tmp_path / "plain.safetensors", metadata={"format": "pt"})
+    entries: dict = {"__metadata__": {"format": "pt"}}  # the earlier writer: names sorted, header padded to 8
+    offset, data = 0, b""
+    for name in sorted(tensors):
+        blob = tensors[name].contiguous().view(torch.uint8).numpy().tobytes() if tensors[name].dtype == torch.bfloat16 \
+            else tensors[name].numpy().tobytes()
+        entries[name] = {"dtype": {torch.bfloat16: "BF16", torch.float32: "F32"}[tensors[name].dtype],
+                         "shape": list(tensors[name].shape), "data_offsets": [offset, offset + len(blob)]}
+        offset, data = offset + len(blob), data + blob
+    header = json.dumps(entries, separators=(",", ":")).encode()
+    header += b" " * (-len(header) % 8)
+    assert path.read_bytes() == struct.pack("<Q", len(header)) + header + data

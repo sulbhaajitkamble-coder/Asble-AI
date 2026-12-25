@@ -140,6 +140,14 @@ them. `asble hub inspect ORG/MODEL` says whether a Hugging Face model is support
 a fallback answered. The answer says so ("fallback, because ..."). Install the model (`asble pull NAME`),
 or see `asble profile show NAME`.
 
+**An int8 model stops with `Segmentation fault` while reading a short message.** Versions before this
+fix could hand PyTorch's int8 kernel a weight that was not aligned in memory, which crashes on CPUs
+with AVX-512 when a call reads exactly 4 tokens at once (a 4-token message after the previous
+turn, for example). Update (`sudo asble update` on a server, or
+run the installer again). The fixed version reads such weights another way, so the model files
+can stay as they are; importing the model again (`asble rm NAME`, then `asble pull NAME`) writes
+aligned files, which read short messages a little faster.
+
 ## External providers
 
 **`external routing is off (the default; asble router external on)`.** Nothing is sent outside your

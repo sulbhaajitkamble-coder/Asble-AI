@@ -52,8 +52,10 @@ separately, with and without the adapter: see `RUN_002_REPORT.md`.
 ## What this shows, and what it does not
 
 * **int8 is close to lossless here** for all four models (top-1 agreement 0.967–0.983, perplexity
-  within about 1%) and lowers peak memory by 16–43%.  On this CPU it reads prompts 2–6 times more
-  slowly than bf16, and it writes more slowly too, except on the tiny smollm2-135m.
+  within about 1%) and lowers peak memory by 16–43%.  On this CPU it read prompts 2–6 times more
+  slowly than bf16, and it writes more slowly too, except on the tiny smollm2-135m.  These reading
+  speeds were measured before int8 and int4 layers read long calls block by block; they have not
+  been measured again yet.
 * **int4 costs more quality on the small models** (perplexity +13% to +30%) than on qwen3-4b
   (+3.5%).  It writes fastest of the three, but its peak memory was about the same as int8's
   (within 5%), not lower.
