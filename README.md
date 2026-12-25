@@ -136,6 +136,7 @@ weights.
 | `/copy` | copy the last answer (in terminals that allow it) |
 | `/retry`, `/undo` | answer the last message again; forget the last exchange |
 | `/new` | start a new conversation |
+| `/compact` | a long conversation: the model writes a short summary of the earlier messages, which it is then given instead of them (a summary can leave out details; `/save` still saves every message) |
 | `/system TEXT` | change the instructions the model gets first |
 | `/temp 0.3`, `/max 2048` | sampling temperature; longest answer, in tokens |
 | `/save` | save the conversation as a Markdown file |

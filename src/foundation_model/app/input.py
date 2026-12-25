@@ -22,6 +22,7 @@ COMMANDS: dict[str, str] = {
     "/models": "list the models",
     "/new": "start a new conversation",
     "/clear": "clear the screen and start a new conversation",
+    "/compact": "/compact [N]  replace all but the last N exchanges (1 if not given) with a summary the model writes",
     "/system": "/system TEXT  set the system prompt (/system off: none)",
     "/temp": "/temp X  temperature: 0 always picks the most likely word",
     "/max": "/max N  longest answer, in tokens",

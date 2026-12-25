@@ -229,9 +229,13 @@ def footer_text(turn: Turn, session: ChatSession) -> str:
         notes.append(f"stopped at the {limit / 60:.0f}-minute limit for one answer; asble --max-seconds "
                      f"{int(2 * limit)} allows longer")
     elif stats.finish_reason == "context_length":
-        notes.append("the conversation filled the context; /new starts a fresh one")
+        notes.append("the conversation filled the context; /compact replaces its earlier messages with a summary, "
+                     "/new starts a fresh one")
     if stats.dropped_messages:
-        notes.append(f"{stats.dropped_messages} older messages were left out to fit the {session.context:,}-token context")
+        notes.append(f"{stats.dropped_messages} older messages were left out to fit the {session.context:,}-token "
+                     "context; /compact replaces earlier messages with a summary the model writes")
+    if stats.truncated_message:
+        notes.append(f"the start of your message was cut to fit the {session.context:,}-token context")
     if not turn.kept:
         notes.append("no answer was written, so this exchange was not added to the conversation")
     return line + "".join(f"\n  ({note})" for note in notes)
@@ -251,6 +255,7 @@ class ChatApp:
         self.no_history = options.no_history
         self._prompt_session: Any = None
         self._carried: list[Turn] = []  # the conversation, kept while no model is loaded
+        self._carried_summary: tuple[str | None, list[Turn]] = (None, [])  # its /compact summary, likewise
         self.workspace = Workspace.open(options.workspace, home=store.home) if options.workspace else None
         self.last_write: LastWrite | None = None  # for /undo-write
         self.tools_on = options.tools  # /tools on|off
@@ -262,6 +267,7 @@ class ChatApp:
         """Load ``model`` and start (or continue) the conversation with it."""
         if self.session is not None:
             self._carried = list(self.session.turns)
+            self._carried_summary = (self.session.summary, list(self.session.compacted))
         self.unload()  # first: two models may not fit in memory together
         loaded = load_model(self.store, model, self.options, self.screen)
         if getattr(loaded.runtime.template, "format_name", None) not in ("chatml", "deepseek-r1"):
@@ -280,6 +286,7 @@ class ChatApp:
         if self.options.think is not None:
             self.session.set_thinking(self.options.think)
         self.session.turns, self._carried = self._carried, []
+        (self.session.summary, self.session.compacted), self._carried_summary = self._carried_summary, (None, [])
         self.refresh_config()
         self._apply_tools()
 
@@ -600,6 +607,59 @@ class ChatApp:
         self.pending = []
         self.screen.ok("New conversation.")
 
+    def cmd_compact(self, arg: str) -> None:
+        assert self.model is not None and self.session is not None
+        try:
+            keep = int(arg) if arg else 1
+            if keep < 0:
+                raise ValueError
+        except ValueError:
+            self.screen.warn("Give the number of recent exchanges to keep as they are, for example /compact 2.")
+            return
+        earlier = max(0, len(self.session.exchanges) - keep)
+        if not earlier:
+            self.screen.note("Nothing to summarise yet: /compact replaces the earlier exchanges of a conversation with "
+                             "a short summary written by the model"
+                             + {0: ".", 1: " and keeps the last one as it is."}.get(keep, f" and keeps the last {keep}."))
+            return
+        count = f"{earlier} earlier exchange{'s' if earlier != 1 else ''}"
+        what = count + (" and the summary before them" if self.session.summary else "")
+        kept = {0: "", 1: " (the last exchange stays as it is)"}.get(keep, f" (the last {keep} stay as they are)")
+        self.screen.note(f"Asking {self.model.label} to summarise {what}{kept}.")
+        from foundation_model.core.errors import FoundationModelError
+
+        try:
+            with self.screen.reply(f"{self.model.label} · summary", show_reasoning=False) as view:
+                result = self.session.compact(view, keep_last=keep)
+                view.finish(None)
+        except FoundationModelError as exc:
+            self.screen.error(f"{exc}; the conversation is unchanged.")
+            return
+        except KeyboardInterrupt:
+            self.screen.note("■ stopped; the conversation is unchanged.")
+            return
+        assert result is not None
+        if result.turn.stopped:
+            self.screen.note("■ stopped; the conversation is unchanged.")
+        elif result.longer:
+            self.screen.warn(f"The summary is no shorter than the {count} it would replace ({result.after_tokens:,} "
+                             f"tokens instead of {result.before_tokens:,}), so the conversation is unchanged; /compact "
+                             "helps once a conversation is long.")
+        elif not result.changed:
+            self.screen.warn("The model wrote no summary, so the conversation is unchanged.")
+        else:
+            cut = " The oldest part did not fit in the request, so it is not in the summary." if (
+                result.turn.stats.truncated_message) else ""
+            if result.overflowed:
+                used = " Older messages were being left out to fit the context; the summary now stands for them."
+            else:
+                used = (f" The conversation now takes {result.after_tokens:,} tokens of the {self.session.context:,}-"
+                        f"token context, instead of {result.before_tokens:,}.")
+            self.screen.ok(f"{result.replaced} exchange{'s' if result.replaced != 1 else ''} replaced by this summary, "
+                           "written by the model: it can leave out details or get them wrong. From now on the model "
+                           "sees the summary, not those messages; /save still saves them all, /new starts over."
+                           + cut + used)
+
     def cmd_clear(self, arg: str) -> None:
         self.cmd_new(arg)
         self.screen.clear()
@@ -683,7 +743,7 @@ class ChatApp:
 
     def cmd_save(self, arg: str) -> None:
         assert self.session is not None
-        if not self.session.exchanges:
+        if not self.session.exchanges and not self.session.compacted:
             self.screen.note("Nothing to save yet.")
             return
         name = time.strftime("asble-chat-%Y%m%d-%H%M%S.md")
@@ -944,6 +1004,10 @@ class ChatApp:
                  ("context", f"{self.session.context_used():,} of {self.session.context:,} tokens used"),
                  ("exchanges", str(len(self.session.exchanges))),
                  ("sampling", _sampling_text(self.session.config))]
+        if self.session.summary:
+            replaced = len(self.session.compacted)
+            pairs.insert(3, ("summary", f"{replaced} earlier exchange{'s' if replaced != 1 else ''} replaced by a "
+                                        f"{len(self.session.summary.split())}-word summary (/compact)"))
         if turn is not None:
             stats = turn.stats
             pairs += [("last prompt", f"{stats.prompt_tokens:,} tokens, {stats.reused_tokens:,} reused from the "

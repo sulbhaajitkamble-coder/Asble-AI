@@ -64,6 +64,7 @@ Inside the chat, type `/help` for the commands:
 | `/model NAME`, `/models` | switch model (it says so), list them |
 | `/new`, `/clear` | start a new conversation (`/clear` also clears the screen) |
 | `/retry`, `/undo` | ask the last question again, forget the last exchange |
+| `/compact [N]` | replace all but the last N exchanges (1 if not given) with a summary the model writes; from then on the model is given the summary instead of them. It is used only if it makes the conversation shorter (or older messages were already left out to fit the context); it can leave out details, and `/save` still saves every message |
 | `/system TEXT`, `/temp T`, `/max N`, `/think on\|off` | system prompt, temperature, answer length, reasoning |
 | `/file PATH` | attach a file's text to your next message |
 | `/save [PATH]`, `/copy [N]` | save the conversation as Markdown, copy the last answer (or its code block N) |

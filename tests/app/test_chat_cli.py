@@ -317,7 +317,8 @@ def test_speeds_and_the_time_limit_note_read_well() -> None:
 
     assert "(stopped at the 8-token limit; /max 16 allows longer answers)" in note("length")
     assert "(stopped at the 30-minute limit for one answer; asble --max-seconds 3600 allows longer)" in note("time_limit")
-    assert "(the conversation filled the context; /new starts a fresh one)" in note("context_length")
+    assert ("(the conversation filled the context; /compact replaces its earlier messages with a summary, /new "
+            "starts a fresh one)") in note("context_length")
     assert not any("((" in note(r) or "))" in note(r) for r in ("length", "time_limit", "context_length"))
 
 

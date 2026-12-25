@@ -37,6 +37,14 @@ __all__ = ["MAX_ATTACHMENT_BYTES", "ChatSession", "CodeBlock", "ThinkSplitter", 
 
 MAX_ATTACHMENT_BYTES = 256 * 1024
 PREFILL_CHUNK = 256  # prompt tokens read per model call (progress is reported between calls)
+# /compact: the model is asked for a summary of the exchanges before the last one
+COMPACT_INSTRUCTION = ("Summarise the conversation below so that an assistant can continue it without the messages: "
+                       "what the user wants, the facts, names and numbers they gave, what was answered or decided, "
+                       "and any open question. Write only the summary, in at most 120 words.")
+COMPACT_MAX_NEW_TOKENS = 320
+COMPACT_THINKING_TOKENS = 1536  # a model that always reasons first needs room for its reasoning too
+COMPACT_MESSAGE_CHARS = 4000  # each message is cut to this length in the request for a summary
+SUMMARY_NOTE = "Summary of the earlier conversation (written by the assistant; it can leave out details):"
 
 
 class TurnSink(Protocol):
@@ -154,6 +162,7 @@ class TurnStats:
     thinking_seconds: float = 0.0  # of which reasoning
     finish_reason: str | None = None
     dropped_messages: int = 0  # older messages left out to fit the context
+    truncated_message: bool = False  # the start of the last message was cut to fit the context
     context_limit: int = 0
     rounds: int = 0  # model replies in this turn: more than one when it asked for tools
     earlier_read_tokens: int = 0  # read in the rounds before the last
@@ -292,6 +301,8 @@ class ChatSession:
         self.prefill_chunk = prefill_chunk
         self.context = context
         self.tool_definitions: list[dict[str, Any]] | None = None  # described to the model when set (/tools on)
+        self.summary: str | None = None  # /compact: what the model wrote about the exchanges it replaced
+        self.compacted: list[Turn] = []  # those exchanges, kept for /save but no longer sent to the model
         runtime.max_seq_len = context
 
     # ------------------------------------------------------------------ settings
@@ -338,6 +349,13 @@ class ChatSession:
                 messages += step.messages()
             messages.append(Message("assistant", turn.raw))
         messages.append(Message("user", user_text))
+        if self.summary:  # with the system prompt, or before the first message when there is none
+            note = f"{SUMMARY_NOTE}\n{self.summary}"
+            if self.system:
+                messages[0] = Message("system", f"{self.system}\n\n{note}")
+            else:
+                index = next(i for i, message in enumerate(messages) if message.role == "user")
+                messages[index] = Message("user", f"{note}\n\n{messages[index].content}")
         return messages
 
     def _conversation(self, turn: Turn) -> list[Message]:
@@ -349,7 +367,56 @@ class ChatSession:
 
     def new(self) -> None:
         self.turns.clear()
+        self.summary, self.compacted = None, []
         self.prompt_cache.clear()
+
+    def compact(self, sink: TurnSink | None = None, *, keep_last: int = 1,
+                max_new_tokens: int = COMPACT_MAX_NEW_TOKENS) -> Compaction | None:
+        """Ask the model for a short summary of every exchange but the last ``keep_last`` and send
+        that summary instead of them from now on.  The exchanges are kept in :attr:`compacted` (for
+        ``/save``); an earlier summary is summarised again with them.  Returns None when there is
+        nothing to summarise.  A stopped or empty summary changes nothing (``changed`` is False), nor
+        does one that would make the conversation longer, unless messages were already being left out
+        to fit the context (then the summary stands for them)."""
+        kept = self.exchanges
+        old = kept[:max(0, len(kept) - keep_last)]
+        if not old:
+            return None
+        before, overflowed = self.prompt_size()
+        parts = [f"Earlier summary: {self.summary}"] if self.summary else []
+        for turn in old:
+            parts += [f"User: {_cut(turn.user, COMPACT_MESSAGE_CHARS)}", f"Assistant: {_cut(turn.answer, COMPACT_MESSAGE_CHARS)}"]
+        request = Turn(user="\n\n".join(parts), typed="/compact", model=self.label)
+        messages = [Message("system", COMPACT_INSTRUCTION), Message("user", request.user)]
+        saved = self.tool_definitions, self.config, self.thinking
+        self.tool_definitions = None  # no tool calls in a summary
+        if self.thinking_mode == "always":
+            max_new_tokens = max(max_new_tokens, COMPACT_THINKING_TOKENS)
+        if self.config is not None:  # greedy: the most likely summary
+            self.config = self.config.updated(do_sample=False, max_new_tokens=max_new_tokens)
+        self.set_thinking(False)  # a hybrid model answers straight away (the others are unchanged)
+        try:
+            self._round(request, messages, sink or _NullSink())
+        finally:
+            self.tool_definitions, self.config = saved[0], saved[1]
+            self.set_thinking(saved[2])
+        summary = request.answer.strip()
+        outcome = Compaction(summary=summary, replaced=0, turn=request, changed=False, before_tokens=before,
+                             after_tokens=before, overflowed=overflowed)
+        if request.stopped or not summary or request.pending is not None:
+            return outcome
+        previous = self.turns, self.compacted, self.summary
+        gone = {id(turn) for turn in old}
+        self.turns = [turn for turn in self.turns if id(turn) not in gone]
+        self.compacted, self.summary = [*self.compacted, *old], summary
+        outcome.after_tokens = self.prompt_size()[0]
+        if outcome.after_tokens >= before and not overflowed:  # no shorter: keep the messages themselves
+            self.turns, self.compacted, self.summary = previous
+            outcome.longer = True
+            return outcome
+        self.prompt_cache.clear()  # the conversation's start has changed
+        outcome.replaced, outcome.changed = len(old), True
+        return outcome
 
     def undo(self) -> Turn | None:
         """Forget the last exchange (returns it)."""
@@ -367,6 +434,16 @@ class ChatSession:
     def context_used(self) -> int:
         last = self.exchanges[-1] if self.exchanges else None
         return last.stats.context_used if last else 0
+
+    def prompt_size(self, user_text: str = "") -> tuple[int, bool]:
+        """The length in tokens of the prompt the next message ``user_text`` would be sent in, and
+        whether older messages (or the start of the message) had to be left out to fit the context."""
+        messages = self.messages(user_text)
+        if self.tool_definitions:
+            ids, report, _config = self.runtime.prepare_chat(messages, self.config, tools=self.tool_definitions)
+        else:
+            ids, report, _config = self.runtime.prepare_chat(messages, self.config)
+        return len(ids), bool(report.dropped_messages or getattr(report, "truncated_last_message", False))
 
     # ------------------------------------------------------------------ asking
     def ask(self, text: str, sink: TurnSink | None = None, *, typed: str | None = None) -> Turn:
@@ -416,6 +493,7 @@ class ChatSession:
             stats.earlier_read_tokens, stats.earlier_completion_tokens = stats.read_tokens, stats.completion_tokens
         stats.rounds += 1
         stats.prompt_tokens, stats.dropped_messages = len(ids), report.dropped_messages
+        stats.truncated_message = bool(getattr(report, "truncated_last_message", False))
         stats.context_limit = self.context
         splitter = ThinkSplitter(self._reply_mode())
         calls = ToolCallStreamSplitter() if tools else None  # a call is read, never shown as text
@@ -477,6 +555,25 @@ class ChatSession:
         turn.kept = bool(turn.answer.strip()) or bool(turn.steps)
 
 
+@dataclass
+class Compaction:
+    """What :meth:`ChatSession.compact` did."""
+
+    summary: str
+    replaced: int  # exchanges the summary now stands for
+    turn: Turn  # the request for the summary (its statistics; ``stopped`` after Ctrl-C)
+    changed: bool
+    before_tokens: int = 0  # the prompt for the next message, before and after
+    after_tokens: int = 0
+    overflowed: bool = False  # messages were being left out to fit the context before
+    longer: bool = False  # not used: the conversation would have been no shorter with it
+
+
+def _cut(text: str, limit: int) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit].rstrip() + " [...]"
+
+
 def _result_line(result: Any, limit: int = 300) -> str:
     text = " ".join(str(result.content).split())
     return text if len(text) <= limit else text[:limit - 1] + "…"
@@ -490,7 +587,12 @@ def transcript_markdown(session: ChatSession, *, title: str = "Asble conversatio
              "check anything important.", ""]
     if session.system:
         lines += ["**System prompt:** " + session.system, ""]
-    for turn in session.exchanges:
+    turns = [*session.compacted, *session.exchanges]
+    for position, turn in enumerate(turns):
+        if session.summary and position == len(session.compacted):
+            lines += ["> **Summary** written by the model with /compact, sent in place of the messages above "
+                      "(it can leave out details):", ">", *[f"> {line}" if line else ">" for line in
+                                                           session.summary.splitlines()], ""]
         lines += ["## You", "", turn.typed.strip(), "", f"## {turn.model}", ""]
         for step in turn.steps:
             if step.text.strip():
