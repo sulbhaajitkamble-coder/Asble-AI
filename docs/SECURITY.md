@@ -187,7 +187,8 @@ server log.
   compares in constant time (`hmac.compare_digest`). Scopes: `chat`, and `admin` for loading models,
   switching the profile and reading the audit log. Revoking takes effect at once. **There is no
   loopback exemption**: a reverse proxy's requests arrive from loopback too, so every endpoint
-  except `/health` needs a key. The installer writes the first key to a mode-600 file and never
+  except `/health` and `/ready` needs a key (both say only up or ready, nothing about what runs
+  there). The installer writes the first key to a mode-600 file and never
   prints it; clients store keys in `ASBLE_HOME/credentials/` (mode 600), never in `remotes.json`.
 * **Requests.** The `Host` header must be loopback or listed in `allowed_hosts` (against DNS
   rebinding). `X-Forwarded-For` is believed only with `trust_forwarded_for`. Limits: requests per

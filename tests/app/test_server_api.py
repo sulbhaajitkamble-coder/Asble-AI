@@ -346,7 +346,7 @@ def test_systemd_unit_is_hardened_and_holds_no_secret() -> None:
             systemd_unit(**{"launcher": "/usr/local/bin/asble", "home": Path("/opt/asble"), **bad})
 
 
-def test_a_real_server_on_loopback(home: Home, keys: dict[str, str]) -> None:
+def test_a_real_server_on_loopback(home: Home, keys: dict[str, str], capsys: pytest.CaptureFixture[str]) -> None:
     """The actual uvicorn server, over a real loopback socket."""
     import socket
     import threading
@@ -354,7 +354,8 @@ def test_a_real_server_on_loopback(home: Home, keys: dict[str, str]) -> None:
 
     import uvicorn
 
-    from foundation_model.services.serverctl import health, port_free, uvicorn_config
+    from foundation_model.app.cli import main
+    from foundation_model.services.serverctl import health, port_free, ready, uvicorn_config
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -368,14 +369,47 @@ def test_a_real_server_on_loopback(home: Home, keys: dict[str, str]) -> None:
             if server.started:
                 break
             time.sleep(0.05)
+        url = f"http://127.0.0.1:{port}"
         assert not port_free("127.0.0.1", port)
-        assert health(f"http://127.0.0.1:{port}")["status"] == "ok"
-        response = httpx.post(f"http://127.0.0.1:{port}/v1/chat/completions", json=QUESTION,
-                              headers=_auth(keys["chat"]), timeout=60)
+        assert health(url)["status"] == "ok"
+        assert ready(url) is False  # no preload: nothing is loaded before the first request
+        assert main(["server", "health", "--url", url, "--wait-ready", "0"]) == 1
+        response = httpx.post(f"{url}/v1/chat/completions", json=QUESTION, headers=_auth(keys["chat"]), timeout=60)
         assert response.status_code == 200 and response.headers["x-request-id"]
         assert "server" not in {k.lower() for k in response.headers}  # no server banner
+        assert ready(url) is True
+        capsys.readouterr()
+        assert main(["server", "health", "--url", url, "--wait-ready", "30", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["ready"] is True
+        assert main(["server", "health", "--url", url, "--wait-ready", "-1"]) == 1
     finally:
         server.should_exit = True
         thread.join(timeout=10)
     with pytest.raises(PlatformError, match="no answer"):
         health(f"http://127.0.0.1:{port}", timeout=1)
+    with pytest.raises(PlatformError, match="no answer"):
+        ready(f"http://127.0.0.1:{port}", timeout=1)
+
+
+def test_ready_reports_a_server_older_than_the_endpoint() -> None:
+    import http.server
+    import threading
+
+    from foundation_model.services.serverctl import ready
+
+    class _Older(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # the name http.server calls
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *_args: Any) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Older)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert ready(f"http://127.0.0.1:{server.server_port}") is None
+    finally:
+        server.shutdown()
+        server.server_close()

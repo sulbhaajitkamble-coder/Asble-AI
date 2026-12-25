@@ -87,6 +87,7 @@ class ModelManager:
         self._lock = threading.Lock()  # held by the request using the model
         self._state = threading.Lock()  # guards the fields below
         self._current: _Loaded | None = None
+        self._loading: str | None = None  # the model being loaded now
         self._last_used = clock()  # when the last request finished, or the model was loaded
         self.waiting = 0
         self.max_waiting = 16
@@ -100,8 +101,9 @@ class ModelManager:
     def status(self) -> dict[str, Any]:
         with self._state:
             current = self._current
-            data: dict[str, Any] = {"loaded": current is not None, "waiting": self.waiting,
-                                    "busy": self._lock.locked(), "requests_served": self.requests_served,
+            data: dict[str, Any] = {"loaded": current is not None, "loading": self._loading is not None,
+                                    "waiting": self.waiting, "busy": self._lock.locked(),
+                                    "requests_served": self.requests_served,
                                     "idle_unload_seconds": self.idle_unload_seconds}
             if current is not None:
                 data["idle_seconds"] = round(max(0.0, self._clock() - self._last_used), 1)
@@ -112,6 +114,12 @@ class ModelManager:
                         weights_bytes=model.weights_bytes, loaded_at=time.strftime(
                             "%Y-%m-%dT%H:%M:%SZ", time.gmtime(current.loaded_at)), load_seconds=round(current.load_seconds, 1))
         return data
+
+    def ready(self) -> tuple[bool, bool]:
+        """``(ready, loading)``: ready when a model is loaded and no other is being loaded."""
+        with self._state:
+            loading = self._loading is not None
+            return self._current is not None and not loading, loading
 
     # ------------------------------------------------------------------ memory
     def memory_check(self, installed: InstalledModel, context: int) -> tuple[int, int]:
@@ -132,22 +140,28 @@ class ModelManager:
                 f"{installed.name} ({installed.precision}) needs about {needed / GIB:.1f} GiB with a {context}-token "
                 f"context, and {available / GIB:.1f} GiB is free; use a smaller profile or precision, or a shorter context")
         self._unload_locked()
-        if self._loader is not None:
-            started = time.monotonic()
-            model = self._loader(installed, adapter=adapter, context=context)
-        else:
-            from foundation_model.app.chat import ChatOptions, load_model
-
-            options = ChatOptions(no_adapter=not adapter, context=context, threads=self.threads)
-            started = time.monotonic()
-            model = load_model(self.store, installed, options, NullScreen())
-        native = getattr(getattr(model, "runtime", None), "max_seq_len", None)
-        loaded = _Loaded(name=installed.name, path=str(installed.path), adapter=adapter, model=model,
-                         loaded_at=time.time(), load_seconds=time.monotonic() - started,
-                         native_context=int(native) if native else None)
         with self._state:
-            self._current = loaded
-            self._last_used = self._clock()
+            self._loading = installed.name
+        try:
+            if self._loader is not None:
+                started = time.monotonic()
+                model = self._loader(installed, adapter=adapter, context=context)
+            else:
+                from foundation_model.app.chat import ChatOptions, load_model
+
+                options = ChatOptions(no_adapter=not adapter, context=context, threads=self.threads)
+                started = time.monotonic()
+                model = load_model(self.store, installed, options, NullScreen())
+            native = getattr(getattr(model, "runtime", None), "max_seq_len", None)
+            loaded = _Loaded(name=installed.name, path=str(installed.path), adapter=adapter, model=model,
+                             loaded_at=time.time(), load_seconds=time.monotonic() - started,
+                             native_context=int(native) if native else None)
+            with self._state:
+                self._current = loaded
+                self._last_used = self._clock()
+        finally:
+            with self._state:
+                self._loading = None
         self.on_event("model_loaded", model=installed.name, adapter=bool(getattr(model, "adapter", None)),
                       precision=installed.precision, seconds=round(loaded.load_seconds, 1))
         return loaded

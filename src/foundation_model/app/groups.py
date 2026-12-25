@@ -182,14 +182,28 @@ def _server_status(args: argparse.Namespace) -> int:
 
 
 def _server_health(args: argparse.Namespace) -> int:
-    from foundation_model.services.serverctl import health
+    from foundation_model.services.serverctl import health, ready
 
+    if args.wait_ready is not None and not 0 <= args.wait_ready <= 86400:
+        raise PlatformError("--wait-ready takes a number of seconds from 0 to 86400")
     url = args.url or _server_url(_home(args))
     data = health(url, timeout=args.timeout)
+    is_ready = ready(url, timeout=args.timeout)
+    if args.wait_ready is not None and is_ready is False:
+        deadline = time.monotonic() + args.wait_ready
+        while is_ready is False and time.monotonic() < deadline:
+            time.sleep(min(2.0, max(0.0, deadline - time.monotonic())))
+            is_ready = ready(url, timeout=args.timeout)
+    data = {**data, "ready": is_ready}
     if args.json:
         _json(data)
     else:
-        print(f"{url}: {data['status']} (Asble server {data.get('version')})")
+        state = {True: "a model is loaded", False: "no model loaded yet",
+                 None: "readiness unknown (the server is older than /ready)"}[is_ready]
+        print(f"{url}: {data['status']} (Asble server {data.get('version')}); {state}")
+    if args.wait_ready is not None and is_ready is False:
+        print(f"no model was loaded within {args.wait_ready:g} s; see `asble server logs`", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -309,6 +323,8 @@ def build_server(parser: argparse.ArgumentParser, group: Group) -> None:
                   json_output=True)
     health.add_argument("--url")
     health.add_argument("--timeout", type=float, default=5.0)
+    health.add_argument("--wait-ready", type=float, metavar="SECONDS",
+                        help="wait up to SECONDS for a model to be loaded (/ready); exit 1 if none is")
     config = _cmd(sub, group, "config", "Show or change server settings (server/server.json).", _server_config,
                   json_output=True)
     config.add_argument("--set", action="append", metavar="NAME=VALUE", help="e.g. port=8010, requests_per_minute=60")

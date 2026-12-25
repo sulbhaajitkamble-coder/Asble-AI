@@ -22,7 +22,8 @@ from typing import Any
 
 from foundation_model.services.paths import Home, PlatformError
 
-__all__ = ["BACKUP_UNIT", "SERVICE_NAME", "backup_timer_units", "health", "port_free", "preload_selected", "run_server",
+__all__ = ["BACKUP_UNIT", "SERVICE_NAME", "backup_timer_units", "health", "port_free", "preload_selected", "ready",
+           "run_server",
            "systemd_unit", "uvicorn_config"]
 
 SERVICE_NAME = "asble-server"
@@ -56,6 +57,28 @@ def health(url: str, *, timeout: float = 5.0) -> dict[str, Any]:
     if not isinstance(data, dict) or data.get("service") != "asble-server":
         raise PlatformError(f"{target} answered, but it is not an Asble server")
     return data
+
+
+def ready(url: str, *, timeout: float = 5.0) -> bool | None:
+    """``GET url/ready``: True when a model is loaded, False when not yet, None when the server
+    is older than ``/ready``; raises PlatformError when it does not answer."""
+    target = url.rstrip("/") + "/ready"
+    request = urllib.request.Request(target, headers={"user-agent": "asble/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read(4096).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 503:
+            return False
+        if exc.code == 404:
+            return None
+        raise PlatformError(f"{target} answered HTTP {exc.code}") from exc
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise PlatformError(f"no answer from {target}: {reason}") from exc
+    if not isinstance(data, dict) or data.get("ready") is not True:
+        raise PlatformError(f"{target} answered 200, but not as an Asble server does")
+    return True
 
 
 def preload_selected(ctx: Any) -> None:

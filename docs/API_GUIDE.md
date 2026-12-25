@@ -10,7 +10,7 @@ OpenAI-style requests listed below against real models.
 
 ## Authentication
 
-Every endpoint except `/health` needs a key, sent in the `Authorization` header:
+Every endpoint except `/health` and `/ready` needs a key, sent in the `Authorization` header:
 
 ```
 Authorization: Bearer asb_...
@@ -26,6 +26,7 @@ loopback too.
 | Method | Path | Scope | What |
 |---|---|---|---|
 | GET | `/health` | none | up or not, and nothing else |
+| GET | `/ready` | none | `200 {"ready": true}` when a model is loaded; `503 {"ready": false}` before that (with `Retry-After: 5` while one is loading). It names no model |
 | GET | `/v1/models` | chat | the profiles (`asble-light`, `asble-pro`, `asble-max`), the installed models, and external models only when external routing is on |
 | POST | `/v1/chat/completions` | chat | chat; `"stream": true` streams server-sent events |
 | POST | `/v1/completions` | chat | raw text completion, with a model on the server (no streaming) |

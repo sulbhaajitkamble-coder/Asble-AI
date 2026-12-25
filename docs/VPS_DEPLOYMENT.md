@@ -233,7 +233,13 @@ If the VPS runs other programs that need the memory, the server can give it back
 chatting: `sudo asble server config --set idle_unload_minutes=30` unloads the model after 30 minutes
 without requests (then `sudo systemctl restart asble-server`). The next question loads it again, so
 its answer starts later, by the model's load time. A model that a request is using or waiting for is
-never unloaded. The default, 0, keeps the model loaded. Details: [PRODUCT_PROFILES.md](PRODUCT_PROFILES.md), [MODEL_ROUTING.md](MODEL_ROUTING.md).
+never unloaded. The default, 0, keeps the model loaded.
+
+After a restart, `asble server health --wait-ready 300` waits until the model is loaded (the open
+`/ready` endpoint answers 200), and exits 1 if it is not loaded within 300 seconds; `asble server
+logs` then says why. Liveness is `/health`: with `idle_unload_minutes` set, `/ready` is 503 again
+after an idle unload until the next question loads the model, so it is no check for a proxy then.
+Details: [PRODUCT_PROFILES.md](PRODUCT_PROFILES.md), [MODEL_ROUTING.md](MODEL_ROUTING.md).
 
 ## Update, roll back, remove
 

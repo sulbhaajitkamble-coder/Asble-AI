@@ -3,6 +3,7 @@
 OpenAI-compatible endpoints (any OpenAI client can use the server by changing its base URL):
 
 * ``GET  /health``: no key needed, says only that the server is up;
+* ``GET  /ready``: no key needed, says only whether a model is loaded (200) or not yet (503);
 * ``GET  /v1/models``: the profiles (``asble-light``, ``asble-pro``, ``asble-max``), the installed
   models and, only when external routing is on, the profiles' external models;
 * ``POST /v1/chat/completions``: chat, streamed (``stream: true``) or not;
@@ -15,7 +16,7 @@ The server's own endpoints (``/api/v1/...``): ``server/status``, ``server/models
 ``server/metrics``, ``router/explain``, and for admin keys ``server/models/load``,
 ``server/models/unload``, ``server/profile`` and ``server/audit``.
 
-Every endpoint but ``/health`` needs an API key (``Authorization: Bearer asb_...``), even on
+Every endpoint but ``/health`` and ``/ready`` needs an API key (``Authorization: Bearer asb_...``), even on
 loopback: requests that come through a reverse proxy or an SSH tunnel arrive from loopback too.
 Every answer carries ``asble.route``: where it ran (``vps`` or ``external``), the model, the
 provider, whether it is billable, and the router's reasons.  Answers from models on the server
@@ -610,6 +611,16 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "asble-server", "version": __version__}
+
+    @app.get("/ready", response_model=None)
+    async def ready() -> JSONResponse:
+        # Liveness is /health; this says whether an answer can start without a load first.  It
+        # names no model: like /health it needs no key.  After an idle unload it is 503 again
+        # until a request loads the model, so it is no health check for a proxy in that case.
+        is_ready, loading = ctx.manager.ready()
+        if is_ready:
+            return JSONResponse({"ready": True})
+        return JSONResponse({"ready": False}, status_code=503, headers={"Retry-After": "5"} if loading else None)
 
     # ---------------------------------------------------------------- OpenAI-compatible
     @app.get("/v1/models")

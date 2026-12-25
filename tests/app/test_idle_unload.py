@@ -145,3 +145,40 @@ def test_the_server_passes_the_setting_and_reports_it(tiny_store: Any) -> None:
     client = TestClient(create_server_app(ctx), base_url="http://127.0.0.1:8000")
     status = client.get("/api/v1/server/status", headers={"authorization": f"Bearer {admin}"}).json()
     assert status["limits"]["idle_unload_minutes"] == 30
+
+
+def test_ready_is_open_and_says_only_whether_a_model_is_loaded(tiny_store: Any) -> None:
+    started, release = threading.Event(), threading.Event()
+
+    def loader(installed: Any, *, adapter: bool, context: int) -> _Model:
+        started.set()
+        assert release.wait(10)
+        return _Model(installed.name)
+
+    manager = ModelManager(tiny_store, loader=loader)
+    ctx = ServerContext(Home(tiny_store.home, store=tiny_store), PlatformSettings(preload=False), manager=manager)
+    client = TestClient(create_server_app(ctx), base_url="http://127.0.0.1:8000")
+    first = client.get("/ready")  # no key: like /health
+    assert first.status_code == 503 and first.json() == {"ready": False} and "retry-after" not in first.headers
+    medium = tiny_store.get("qwen2.5-1.5b")
+    loading = threading.Thread(target=lambda: manager.preload(medium, adapter=False, context=1024))
+    loading.start()
+    assert started.wait(10)
+    during = client.get("/ready")
+    assert during.status_code == 503 and during.headers["retry-after"] == "5"
+    assert manager.ready() == (False, True) and manager.status()["loading"] is True
+    release.set()
+    loading.join(10)
+    after = client.get("/ready")
+    assert after.status_code == 200 and after.json() == {"ready": True}  # names no model
+    assert manager.ready() == (True, False) and manager.status()["loading"] is False
+    manager.unload()
+    assert client.get("/ready").status_code == 503
+
+    def broken(installed: Any, *, adapter: bool, context: int) -> _Model:
+        raise OSError("the weights could not be read")
+
+    failing = ModelManager(tiny_store, loader=broken)
+    with pytest.raises(OSError):
+        failing.preload(medium, adapter=False, context=1024)
+    assert failing.ready() == (False, False)  # a failed load is not "loading" forever
