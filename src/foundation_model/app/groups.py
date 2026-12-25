@@ -228,37 +228,61 @@ def _server_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def _show_new_key(record: Any, token: str, output: str | None, verb: str) -> None:
+    ends = f", until {record.expires_at}" if record.expires_at else ""
+    if output:
+        from foundation_model.services.paths import write_secret
+
+        write_secret(Path(output).expanduser(), token)
+        print(f"{verb} key {record.name} ({', '.join(record.scopes)}{ends}); it was written to {output} (mode 600) "
+              "and is not shown")
+    else:
+        print(f"{verb} key {record.name} ({', '.join(record.scopes)}{ends}). Copy it now: it is shown only this once.\n")
+        print(f"  {token}\n")
+        print("Only its SHA-256 is kept on this server. Lost keys cannot be shown again: revoke and create a new one.")
+
+
 def _keys_create(args: argparse.Namespace) -> int:
     from foundation_model.services.audit import AuditLog
-    from foundation_model.services.keys import KeyStore
+    from foundation_model.services.keys import KeyStore, parse_expiry
 
     home = _home(args)
     keys = KeyStore(home.keys_path, audit=AuditLog(home.audit_dir).event)
-    record, token = keys.create(args.name, args.scope, note=args.note or "")
-    if args.output:
-        from foundation_model.services.paths import write_secret
+    expires_at = parse_expiry(args.expires) if args.expires else None
+    record, token = keys.create(args.name, args.scope, note=args.note or "", expires_at=expires_at)
+    _show_new_key(record, token, args.output, "created")
+    return 0
 
-        write_secret(Path(args.output).expanduser(), token)
-        print(f"created key {record.name} ({', '.join(record.scopes)}); it was written to {args.output} (mode 600) "
-              "and is not shown")
-    else:
-        print(f"created key {record.name} ({', '.join(record.scopes)}). Copy it now: it is shown only this once.\n")
-        print(f"  {token}\n")
-        print("Only its SHA-256 is kept on this server. Lost keys cannot be shown again: revoke and create a new one.")
+
+def _keys_rotate(args: argparse.Namespace) -> int:
+    from foundation_model.services.audit import AuditLog
+    from foundation_model.services.keys import KeyStore, parse_expiry
+
+    home = _home(args)
+    keys = KeyStore(home.keys_path, audit=AuditLog(home.audit_dir).event)
+    new, token, old = keys.rotate(args.name, expires_at=parse_expiry(args.expires) if args.expires else None)
+    _show_new_key(new, token, args.output, "new")
+    print(f"The old key {old.name} ({old.hint}…, id {old.id}) was revoked: requests with it are refused from now on. "
+          "On each client that used it, run asble remote add NAME URL again and paste the new key.")
     return 0
 
 
 def _keys_list(args: argparse.Namespace) -> int:
-    from foundation_model.services.keys import KeyStore
+    from foundation_model.services.keys import KeyStore, utc_seconds
+    from foundation_model.services.usage import UsageLedger
 
-    records = KeyStore(_home(args).keys_path).records()
+    home = _home(args)
+    records = KeyStore(home.keys_path).records()
+    used = UsageLedger(home.usage_dir).last_use(records, utc_seconds)
+    last = {kid: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when)) for kid, when in used.items()}
     if args.json:
-        _json([r.public() for r in records])
+        _json([{**r.public(), "last_used": last.get(r.id)} for r in records])
         return 0
-    rows = [[r.name, r.id, ",".join(r.scopes), r.hint + "…", r.created_at, r.revoked_at or "active", r.note]
+    rows = [[r.name, r.id, ",".join(r.scopes), r.hint + "…", r.created_at, r.expires_at or "-",
+             r.state if r.state != "revoked" else f"revoked {r.revoked_at}", last.get(r.id, "no record"), r.note]
             for r in records]
-    print(_table(rows, ["name", "id", "scopes", "starts", "created", "state", "note"]) if rows else
-          "no keys yet: asble server keys create NAME --scope admin")
+    print(_table(rows, ["name", "id", "scopes", "starts", "created", "ends", "state", "last used", "note"]) if rows
+          else "no keys yet: asble server keys create NAME --scope admin")
     return 0
 
 
@@ -329,20 +353,30 @@ def build_server(parser: argparse.ArgumentParser, group: Group) -> None:
                   json_output=True)
     config.add_argument("--set", action="append", metavar="NAME=VALUE", help="e.g. port=8010, requests_per_minute=60")
     config.add_argument("--unset", action="append", metavar="NAME", help="back to the default")
-    keys = _cmd(sub, group, "keys", "API keys: create, list, revoke.", lambda a: 0)
-    key_sub = keys.add_subparsers(dest="keys_command", metavar="create|list|revoke", required=True)
+    keys = _cmd(sub, group, "keys", "API keys: create, list, rotate, revoke.", lambda a: 0)
+    key_sub = keys.add_subparsers(dest="keys_command", metavar="create|list|rotate|revoke", required=True)
+    expires_help = ("end date, after which the key is refused: 12h, 30d or 2w from now, a UTC date (2027-01-31) or "
+                    "time (2027-01-31T18:00:00Z)")
     create = key_sub.add_parser("create", help="create a key (shown once)")
     create.add_argument("name")
     create.add_argument("--scope", action="append", choices=["chat", "admin"],
                         help="chat (default): use models; admin: also load models, change profiles, read audit log")
     create.add_argument("--note")
+    create.add_argument("--expires", metavar="WHEN", help=expires_help)
     create.add_argument("--output", help="write the key to this file (mode 600) instead of showing it")
     create.add_argument("--home")
     create.set_defaults(func=lambda a: _keys_create(_default_scope(a)))
-    listing = key_sub.add_parser("list", help="list keys (never the keys themselves)")
+    listing = key_sub.add_parser("list", help="list keys with their state and last use (never the keys themselves)")
     listing.add_argument("--json", action="store_true")
     listing.add_argument("--home")
     listing.set_defaults(func=_keys_list)
+    rotate = key_sub.add_parser("rotate", help="replace a key and revoke the old one in one step (the new key is "
+                                "shown once)")
+    rotate.add_argument("name")
+    rotate.add_argument("--expires", metavar="WHEN", help=expires_help + "; default: the old key's end date, if any")
+    rotate.add_argument("--output", help="write the new key to this file (mode 600) instead of showing it")
+    rotate.add_argument("--home")
+    rotate.set_defaults(func=_keys_rotate)
     revoke = key_sub.add_parser("revoke", help="revoke a key by name or id")
     revoke.add_argument("name")
     revoke.add_argument("--home")

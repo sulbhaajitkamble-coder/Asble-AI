@@ -209,7 +209,9 @@ server log.
   The installer changes no firewall rule, no other service and no proxy configuration.
 * **Keys.** Random tokens (`asb_` and 32 random bytes). The server stores only their SHA-256 and
   compares in constant time (`hmac.compare_digest`). Scopes: `chat`, and `admin` for loading models,
-  switching the profile and reading the audit log. Revoking takes effect at once. **There is no
+  switching the profile and reading the audit log. Revoking takes effect at once. A key may have an
+  end date, after which it is refused like a revoked one (an end date that cannot be read counts as
+  passed); rotating creates the replacement and revokes the old key in one write. **There is no
   loopback exemption**: a reverse proxy's requests arrive from loopback too, so every endpoint
   except `/health` and `/ready` needs a key (both say only up or ready, nothing about what runs
   there). The installer writes the first key to a mode-600 file and never
@@ -224,7 +226,10 @@ server log.
   `admin_load`, `admin_unload`, `profile_selected`, `external_request`, `preload_failed`,
   `preload_skipped`, `model_loaded`, `model_unloaded` (with `reason: idle` after an idle unload),
   and `key_created` and `key_revoked` from `asble server keys`) and never a key, a
-  token or prompt text. Entries name the API key involved by its name (`key_name`).
+  token or prompt text. Entries name the API key involved by its name (`key_name`). A refused key
+  that was once real, revoked or expired, is named in its `auth_failed` entry: a retired key still in
+  use may have been copied. The usage ledger records each request's key id, from which
+  `asble server keys list` shows when each key was last used.
 * **The service.** systemd runs it as the system user `asble` (no login), with `NoNewPrivileges`,
   `ProtectSystem=strict` (it may write only `/opt/asble`), `ProtectHome`, `PrivateTmp`,
   `PrivateDevices`, no capabilities, restricted address families and namespaces, `UMask=0077`, and a

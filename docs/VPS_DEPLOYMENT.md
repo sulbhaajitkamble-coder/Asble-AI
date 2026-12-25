@@ -110,6 +110,41 @@ sudo asble server keys revoke laptop
   also load models, switch the profile and read the audit log.
 * Changes take effect without a restart.
 
+A key for a visitor, or for a device you lend, can end by itself:
+
+```bash
+sudo asble server keys create visitor --expires 30d
+```
+
+`--expires` takes `12h`, `30d` or `2w` from now, a UTC date (`2027-01-31`, the start of that day) or
+a UTC time (`2027-01-31T18:00:00Z`). From then on the server answers that key with 401 and the
+message `this API key expired at ...`. `sudo asble security audit` warns a week before a key ends.
+
+To replace a key, for example once a year or when a device was lost, rotate it:
+
+```bash
+sudo asble server keys rotate laptop
+```
+
+The new key keeps the old one's name, scope, note and end date (`--expires` gives another), and the
+old key is refused from the same moment. On the device, run `asble remote add` again with the new
+key. An expired key is not rotated: make a new one with `keys create`.
+
+`keys list` shows each key's state and when it was last used, read from the usage ledger. A key
+nobody uses can be revoked; one used after you thought it retired may have been copied. Output from a
+scratch home (two keys created, the first rotated):
+
+```
+name    id        scopes  starts     created               ends                  state                         last used  note
+------  --------  ------  ---------  --------------------  --------------------  ----------------------------  ---------  ----
+laptop  c17bd964  chat    asb_5o7g…  2026-12-25T08:30:36Z  2027-01-24T08:30:36Z  revoked 2026-12-25T08:30:37Z  no record
+owner   9e3e6fa1  admin   asb_UfhB…  2026-12-25T08:30:37Z  -                     active                        no record
+laptop  6133b851  chat    asb_ZADR…  2026-12-25T08:30:37Z  2027-01-24T08:30:36Z  active                        no record
+```
+
+"no record" means the ledger has no request from that key. A revoked or expired key that is still
+sent is named in the audit log (`auth_failed`, with `sent: the revoked key laptop`).
+
 ## Connect from another computer
 
 **1. Install the client** (no model, no PyTorch):

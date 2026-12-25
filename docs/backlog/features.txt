@@ -235,13 +235,13 @@ Key shown once | A new key is printed once or written to a private file | Keys d
 Key age warning | Warn about keys older than the limit | Old keys get replaced | services/security.py | S | | P2 | `asble security audit` warns about old keys | I
 Failed-key limit | Block a client after ten failed keys a minute | Slows guessing | | S | | P0 | The eleventh failure gets 429 | I
 Requests per key | Limit each key's requests per minute | One device cannot starve the others | | S | | P0 | The 31st request in a minute gets 429 | I
-Key rotation | Replace a key and revoke the old one in one step | Regular rotation is easy | | S | | P2 | `asble server keys rotate NAME` prints the new key once | N
-Key expiry | Give a key an end date | Temporary access | | S | | P2 | An expired key gets 401 | N
+Key rotation | Replace a key and revoke the old one in one step | Regular rotation is easy | | S | | P2 | `asble server keys rotate NAME` prints the new key once | I
+Key expiry | Give a key an end date | Temporary access | | S | | P2 | An expired key gets 401 | I
 Models per key | Limit a key to some models or profiles | Shared servers with different rights | PROFILES | M | | P3 | A key gets 403 for a model it may not use | N
 Monthly quota per key | Limit tokens per key per month | Fair use on a shared server | services/usage.py | M | | P3 | A key over quota gets 429 with the reason | N
 Client certificates | Mutual TLS as a second factor | Stolen keys alone are not enough | DEPLOY | L | Certificate handling must be documented | P3 | Requests without a valid certificate are refused | N
 Web sign-in | Sign-in for a future web app | People use the web app without pasting keys | WEB | L | Sessions, CSRF and logout needed | P3 | A browser session works and expires | N
-Key last used | Show when each key was last used | Spot unused or stolen keys | services/usage.py | S | | P2 | `asble server keys list` shows the last use | N
+Key last used | Show when each key was last used | Spot unused or stolen keys | services/usage.py | S | | P2 | `asble server keys list` shows the last use | I
 
 == SECURITY: Security hardening
 deps: services/api.py, services/security.py

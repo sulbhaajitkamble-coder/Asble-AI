@@ -16,6 +16,7 @@ from foundation_model.services.paths import Home, PlatformError
 __all__ = ["audit"]
 
 KEY_MAX_AGE_DAYS = 180
+KEY_END_WARNING_DAYS = 7
 
 
 def _check(name: str, status: str, detail: str, fix: str = "") -> dict[str, str]:
@@ -79,7 +80,14 @@ def audit(home: Home) -> list[dict[str, str]]:
                 old.append(record.name)
         if old:
             results.append(_check("key age", "warn", f"older than {KEY_MAX_AGE_DAYS} days: {', '.join(old)}",
-                                  "create new keys and revoke the old ones"))
+                                  "replace each with: asble server keys rotate NAME"))
+        soon = sorted((r.expires_at, r.name) for r in active
+                      if r.expires_at and r.expires_at <= (now + _dt.timedelta(days=KEY_END_WARNING_DAYS))
+                      .strftime("%Y-%m-%dT%H:%M:%SZ"))
+        if soon:
+            results.append(_check("key end dates", "warn", f"ending within {KEY_END_WARNING_DAYS} days: "
+                                  + ", ".join(f"{name} ({when})" for when, name in soon),
+                                  "renew with: asble server keys rotate NAME --expires 90d"))
     for label, path in (("key file", home.keys_path), ("credentials folder", home.credentials_dir)):
         if path.exists():
             ok = _private(path) and all(_private(p) for p in path.rglob("*")) if path.is_dir() else _private(path)

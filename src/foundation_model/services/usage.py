@@ -1,25 +1,38 @@
 """The usage ledger: one line per request, counts only, never prompt or answer text.
 
 ``server/usage/YYYY-MM.jsonl`` (0600).  Each line records when the request was made, its request ID,
-the key's name, the profile, the model, where it ran (``vps``, ``external``), the provider, token
-counts, the cost in US dollars (zero for models on the server), the HTTP status and the duration.
-The router reads the month's external spending from here before every external request.
+the key's name and id, the profile, the model, where it ran (``vps``, ``external``), the provider,
+token counts, the cost in US dollars (zero for models on the server), the HTTP status and the
+duration.  The router reads the month's external spending from here before every external request,
+and ``asble server keys list`` reads when each key was last used.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from foundation_model.services.paths import private_dir
 
 __all__ = ["UsageLedger", "UsageRecord", "month_of"]
+
+_MONTH_FILE = re.compile(r"\d{4}-\d{2}")
+
+
+class _KeyLike(Protocol):
+    id: str
+    name: str
+    created_at: str
+    revoked_at: str | None
 
 
 def month_of(timestamp: float | None = None) -> str:
@@ -41,6 +54,7 @@ class UsageRecord:
     endpoint: str = ""
     duration_ms: int = 0
     ts: float = field(default_factory=time.time)
+    key_id: str = ""
 
 
 class UsageLedger:
@@ -87,6 +101,32 @@ class UsageLedger:
             if month not in self._spent:
                 self._spent[month] = sum(float(r.get("cost_usd") or 0.0) for r in self.records(month))
             return self._spent[month]
+
+    def last_use(self, keys: Iterable[_KeyLike], seconds: Callable[[str], float]) -> dict[str, float]:
+        """When each key last made a request, by key id, read from the newest month back; a key without
+        a request in the ledger is left out.  Lines from before the ledger recorded key ids are matched by
+        name, within the key's lifetime (``seconds`` turns its stored times into Unix seconds)."""
+        lifetimes = {k.id: (k.name, seconds(k.created_at) - 1, seconds(k.revoked_at) + 1 if k.revoked_at else math.inf)
+                     for k in keys}
+        found: dict[str, float] = {}
+        if not lifetimes or not self.directory.is_dir():
+            return found
+        months = sorted((p.stem for p in self.directory.glob("*.jsonl") if _MONTH_FILE.fullmatch(p.stem)), reverse=True)
+        for month in months:
+            for row in self.records(month):
+                try:
+                    when = float(row.get("ts") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                key_id = row.get("key_id")
+                owners = [key_id] if key_id in lifetimes else [] if key_id else \
+                    [kid for kid, (name, start, end) in lifetimes.items() if name == row.get("key") and start <= when <= end]
+                for owner in owners:
+                    if when > found.get(owner, -math.inf):
+                        found[owner] = when
+            if len(found) == len(lifetimes):
+                break  # each key's newest month has been read; older months cannot be later
+        return found
 
     def summary(self, month: str | None = None, *, key: str | None = None) -> dict[str, Any]:
         month = month or month_of()

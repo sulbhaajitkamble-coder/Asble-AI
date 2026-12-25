@@ -46,6 +46,12 @@ back instead.
 start without a key. Run `sudo asble server keys create owner --scope admin`, then
 `sudo systemctl restart asble-server`.
 
+**`HTTP 401: this API key expired at ...`.** The key was made with an end date (`--expires`), and
+it has passed. On the server, make a new key with `sudo asble server keys create NAME`, then give it
+to the client with `asble remote add NAME URL`. `HTTP 401: missing or invalid API key` means the key
+is unknown or was revoked, perhaps replaced by `keys rotate`: `sudo asble server keys list` shows
+each key's state.
+
 **The service does not start.** Its log says why:
 
 ```bash

@@ -564,9 +564,17 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             if record is None:
                 ctx.auth_failures.take(address)
                 sent = token.strip()
-                ctx.audit.event("auth_failed", client=address, path=request.url.path,
-                                sent="nothing" if not sent else ("a revoked or unknown Asble key"
-                                                                 if sent.startswith("asb_") else "not an Asble key"))
+                known = ctx.keys.identify(sent) if scheme.lower() == "bearer" and sent.startswith("asb_") else None
+                if known is not None:  # a key that was real: still in use after it ended, perhaps by someone else
+                    ctx.audit.event("auth_failed", client=address, path=request.url.path, key_name=known.name,
+                                    key_id=known.id, sent=f"the {known.state} key {known.name}")
+                else:
+                    ctx.audit.event("auth_failed", client=address, path=request.url.path,
+                                    sent="nothing" if not sent else ("an unknown Asble key" if sent.startswith("asb_")
+                                                                     else "not an Asble key"))
+                if known is not None and known.state == "expired":
+                    raise APIError(401, f"this API key expired at {known.expires_at}; ask the server's owner for a new "
+                                   "one", "authentication_error", "expired_api_key")
                 raise APIError(401, "missing or invalid API key", "authentication_error", "invalid_api_key")
             if not record.allows(scope):
                 ctx.audit.event("scope_denied", client=address, path=request.url.path, key_name=record.name,
@@ -600,7 +608,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
 
     def record_usage(rid: str, key: KeyRecord, decision: RouteDecision, status: int, *, prompt: int = 0,
                      completion: int = 0, cost: float = 0.0, endpoint: str, started: float) -> None:
-        ctx.usage.record(UsageRecord(request_id=rid, key=key.name, model=decision.model or decision.ref or "?",
+        ctx.usage.record(UsageRecord(request_id=rid, key=key.name, key_id=key.id,
+                                     model=decision.model or decision.ref or "?",
                                      location="external" if decision.location == "external" else ctx.here(),
                                      status=status, prompt_tokens=prompt, completion_tokens=completion,
                                      cost_usd=round(cost, 6), provider=decision.provider or "",

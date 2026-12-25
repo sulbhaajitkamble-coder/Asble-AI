@@ -21,6 +21,10 @@ stores only its SHA-256. A key needs the `chat` or the `admin` scope; `admin` in
 required even on loopback, because requests through an SSH tunnel or a reverse proxy arrive from
 loopback too.
 
+A missing, unknown or revoked key gets 401 with the code `invalid_api_key`. A key whose end date has
+passed (`keys create --expires`) gets 401 with the code `expired_api_key` and its end date in the
+message. `sudo asble server keys rotate NAME` replaces a key in one step.
+
 ## Endpoints
 
 | Method | Path | Scope | What |
