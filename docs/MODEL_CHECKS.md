@@ -49,6 +49,53 @@ so the speeds are indicative, not exact.  A 2-vCPU VPS will be slower; it was no
 Qwen2.5-1.5B-Instruct (the `medium` model, and the base of Asble's Run 2 adapter) was measured
 separately, with and without the adapter: see `RUN_002_REPORT.md`.
 
+## On a CPU without native bf16 math
+
+After a container restart on 2026-12-25 this project ran on an Intel Xeon @ 2.80 GHz with
+AVX-512F and AVX-512 VNNI but neither AVX-512 BF16 nor AMX. The figures above were measured on
+the earlier CPU, which had AMX. These were measured with **one thread** while another job used
+the other three cores, so they compare paths with each other. They are not this CPU's full
+speed.
+
+One bf16 weight of qwen3-4b's up projection (9,728 × 2,560) against its int8 copy, in
+milliseconds per product:
+
+| Tokens per call | PyTorch bf16 | int8 kernel |
+|---:|---:|---:|
+| 1 | 9.4 | 6.3 |
+| 8 | 32.6 | 13.0 |
+| 16 | 46.8 | 19.4 |
+| 64 | 145.5 | 102.8 |
+
+qwen3-4b's fused gate and up projection (19,456 × 2,560), PyTorch's bf16 product against
+float32 blocks (a separate run), in milliseconds:
+
+| Tokens per call | PyTorch bf16 | float32 blocks |
+|---:|---:|---:|
+| 16 | 90.4 | 104.8 |
+| 32 | 153.6 | 119.7 |
+| 128 | 570.8 | 177.1 |
+| 512 | 2,226 | 581 |
+
+The gradient to the input (training) behaves the same way: at 512 tokens it took 2,321 ms in
+bf16 and 620 ms in float32 blocks. Each float32-block result is the exact product rounded once
+to bf16 (relative error 1.7·10⁻³, bf16's rounding).
+
+qwen3-0.6b, reading 256 tokens and then writing, one thread:
+
+| Copy | Reading, tokens/s | Writing, tokens/s |
+|---|---:|---:|
+| bf16, PyTorch's bf16 products (`asble bench`) | 24.8 | 3.9 |
+| bf16, float32 blocks (`asble bench`) | 65.3 | 3.1 |
+| bf16, float32 blocks (a script, two runs) | 62.3–69.6 | 3.2–3.4 |
+| int8 copy made in memory, float32 blocks (the same script) | 55.9–59.6 | 4.1–4.2 |
+
+Writing (one token per call) takes the same bf16 path in both bf16 rows, so the float32 blocks do
+not cause the gap between 3.9 and 3.1. The other job's load varied during these runs. On this CPU float32 blocks read 2.6 times faster than
+PyTorch's bf16 products. The int8 copy wrote about 25% faster than bf16 and read about 87% as
+fast. qwen3-0.6b's output layer shares the embedding weights and stays bf16, so it is not part
+of the int8 copy. Measuring at four threads on an idle CPU, and on qwen3-4b, is still to do.
+
 ## What this shows, and what it does not
 
 * **int8 is close to lossless here** for all four models (top-1 agreement 0.967–0.983, perplexity

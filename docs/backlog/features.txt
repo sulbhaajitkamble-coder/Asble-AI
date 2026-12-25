@@ -131,10 +131,11 @@ Chunked prompt reading | Read long prompts in chunks with progress | Long files 
 Benchmark history | Save benchmark results per machine | Compare machines and versions | app/benchmarks.py | S | Holds no prompt text | P1 | `asble bench --save` keeps a record | I
 Memory estimate check | Compare estimated with measured memory on every benchmark | Trustworthy fit decisions | app/system.py | S | | P2 | The benchmark prints estimate and measurement side by side | N
 Export to other runtimes | Export weights to GGUF or ONNX | Use the same models elsewhere | | XL | Licence terms travel with the weights | P3 | An exported model loads in another runtime | N
-CPU feature report | Show AVX2, AVX-512 and AMX support | Explains speed differences between machines | app/system.py | S | | P3 | `asble doctor` lists the CPU's vector features | N
+CPU feature report | Show AVX2, AVX-512 and AMX support | Explains speed differences between machines | app/system.py | S | | P3 | `asble doctor` lists the CPU's vector features | I
 One tensor at a time conversion | Convert weights tensor by tensor | Converting needs little memory | interop/ | M | | P0 | Conversion reads and writes one tensor at a time | I
 VPS speed figures | Measure LIGHT, PRO and MAX on the 2-vCPU VPS | Honest expectations for the owner | DEPLOY | S | | P0 | Figures from the VPS itself are in the docs | N
 Start-up time | Measure and shorten model load time | Faster restarts | | M | | P2 | Load time is printed and tracked | N
+bf16 math without AMX | Compute long bf16 products in float32 blocks on CPUs without native bf16 math | Prompts read 2-3 times faster on such CPUs | architecture/cpu_math.py | M | | P1 | Results within bf16 rounding (tested) and reading measured faster on a CPU without AMX | I
 
 == PROFILES: Product profiles
 deps: services/profiles.py

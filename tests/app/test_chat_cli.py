@@ -231,12 +231,19 @@ def test_pull_asks_first_and_never_downloads_without_a_yes(capsys: pytest.Captur
     assert "close other programs" in err and "--precision int8" in err and len(calls) == 1
 
 
-def test_installed_model_commands(tiny_store: Any, capsys: pytest.CaptureFixture[str], no_stdin: None) -> None:
+def test_installed_model_commands(tiny_store: Any, capsys: pytest.CaptureFixture[str], no_stdin: None,
+                                  monkeypatch: pytest.MonkeyPatch) -> None:
     home = str(tiny_store.home)
     assert main(["--home", home, "default", "think", "--plain"]) == 0 and tiny_store.default_model() == "qwen3-1.7b"
     assert main(["--home", home, "doctor", "--plain"]) == 0
     out = capsys.readouterr().out
-    assert "qwen3-1.7b" in out and "qwen2.5-1.5b" in out and "memory" in out
+    assert "qwen3-1.7b" in out and "qwen2.5-1.5b" in out and "memory" in out and "bf16 math" in out
+    for choice, shown in (("fp32", "float32 blocks"), ("native", "PyTorch's own bf16"), ("fp23", "FM_BF16_MATH must")):
+        monkeypatch.setenv("FM_BF16_MATH", choice)
+        assert main(["--home", home, "doctor", "--plain"]) == 0
+        out = capsys.readouterr().out
+        assert shown in out and ("asble bench shows" in out) is (choice == "fp32"), choice
+    monkeypatch.delenv("FM_BF16_MATH")
     assert main(["--home", home, "run", "-think", "--plain", "--greedy", "--max-new-tokens", "3", "--threads", "1",
                  "say", "hi"]) in (0, 1)
     captured = capsys.readouterr()

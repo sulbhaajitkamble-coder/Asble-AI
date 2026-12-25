@@ -348,8 +348,16 @@ def doctor(screen: Any, store: Store) -> int:
     host = machine()
     import torch
 
+    from foundation_model.architecture.cpu_math import describe_bf16_math, native_bf16_math
+
+    try:
+        bf16_math, blocks = describe_bf16_math(), not native_bf16_math()
+    except ValueError as exc:  # an FM_BF16_MATH value that means nothing
+        bf16_math, blocks = str(exc), False
+
     pairs = [("system", f"{host.system} · Python {platform.python_version()} · PyTorch {torch.__version__}"),
              ("processor", f"{host.cpu} · {host.cores} threads" + (f" · {', '.join(host.features)}" if host.features else "")),
+             ("bf16 math", bf16_math),
              ("memory", f"{host.memory_total / 1e9:.1f} GB, {host.memory_available / 1e9:.1f} GB free"),
              ("models folder", f"{store.home} · {disk_free(store.home) / 1e9:.1f} GB free on its disk")]
     extras = [(name, _version(name)) for name in ("rich", "prompt_toolkit", "tokenizers")]
@@ -370,6 +378,9 @@ def doctor(screen: Any, store: Store) -> int:
                      "(the plain interface works without it).")
     if _version("tokenizers") is None:
         notes.append("The tokenizers package is missing; imported models need it.")
+    if blocks:
+        notes.append("bf16 models read prompts here in float32 blocks, which is faster on this CPU. An int8 copy "
+                     "may also write faster than bf16 here: asble bench shows the speed of each copy.")
     screen.panel("asble doctor", pairs, notes=notes)
     return 0
 

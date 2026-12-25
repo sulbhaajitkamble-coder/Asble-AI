@@ -119,7 +119,19 @@ weight that is not aligned is read block by block instead. Checkpoint files with
 weights written by this version start every tensor whose size is a multiple of 64 bytes on a
 64-byte boundary (older ones aligned tensors to 8 bytes only). Other files keep the earlier layout
 byte for byte, because an adapter recognises the exact weights it was trained on by the file's
-SHA-256. The precision is chosen at pull
+SHA-256.
+
+**bf16 on CPUs without native bf16 math.** PyTorch multiplies bf16 natively on a CPU with AMX or
+AVX-512 BF16. On an x86 CPU with neither, it emulates those instructions, and a product over many
+tokens runs 2 to 4 times slower than in float32. There, a call with 32 or more tokens (reading a
+prompt, a training batch) converts one block of weight rows at a time to float32 in a reused
+buffer and multiplies in float32 (`architecture/cpu_math.py`). The result is rounded once to
+bf16, and the gradient to the input is computed the same way when the weight is frozen (LoRA
+training). The quantized layers' blocks are float32 there too. Shorter calls keep PyTorch's bf16
+path, which is as fast for them. `asble doctor` shows which path this CPU uses.
+`FM_BF16_MATH=native|fp32` overrides the choice.
+
+The precision is chosen at pull
 time from the machine's memory (`--precision auto|bf16|int8|int4`): the most exact precision
 whose estimated need (weights, an 8,192-token conversation and 700 MiB for the program) fits in
 85% of the free memory. Above 60% it is marked "tight", and the download plan warns before asking. The tests check the quantized layers against

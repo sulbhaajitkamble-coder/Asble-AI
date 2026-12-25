@@ -24,7 +24,8 @@ every token of a call, so for many tokens at once (reading a prompt) the weight 
 dequantized one block of output rows at a time, into a buffer that each thread reuses, and each
 block is multiplied with an ordinary matrix product, whose cost per token is far lower.  The
 dequantized values are exactly those of :meth:`QuantizedLinear.dequantized_weight`, and no copy
-of the whole weight is made.  ``_INT8_KERNEL_ROWS`` and ``_INT4_KERNEL_ROWS`` are the token counts
+of the whole weight is made.  On a CPU without native bf16 math the blocks are float32, which
+multiplies faster there (:func:`foundation_model.architecture.cpu_math.work_dtype`).  ``_INT8_KERNEL_ROWS`` and ``_INT4_KERNEL_ROWS`` are the token counts
 up to which the kernels are used; above them the block product is.  When gradients flow to the
 input (an adapter trained on a quantized copy), the whole weight is dequantized for the call
 instead, as neither the kernels nor the block product have gradients.
@@ -39,7 +40,6 @@ tokens (:meth:`QuantizedLinear._int8_kernel_fits`).  The AVX2 and plain code pat
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -48,6 +48,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from foundation_model.architecture.cpu_math import SCRATCH, work_dtype
 from foundation_model.core.errors import CheckpointError, ConfigError
 
 __all__ = [
@@ -209,24 +210,7 @@ def dequantize_int4(qweight: torch.Tensor, qparams: torch.Tensor, dtype: torch.d
 
 
 # ---------------------------------------------------------------------------------- block products
-class _Scratch(threading.local):
-    """Buffers that a thread reuses from call to call, so reading a prompt allocates no weight-sized memory."""
-
-    def __init__(self) -> None:
-        self.buffers: dict[str, torch.Tensor] = {}
-
-    def get(self, key: str, numel: int, dtype: torch.dtype) -> torch.Tensor:
-        buffer = self.buffers.get(key)
-        if buffer is None or buffer.numel() < numel or buffer.dtype != dtype:
-            # A tensor made in inference mode cannot be changed outside it; a normal one can be
-            # changed in both, so the buffer serves calls in and out of inference mode.
-            with torch.inference_mode(False):
-                buffer = torch.empty(numel, dtype=dtype)
-            self.buffers[key] = buffer
-        return buffer[:numel]
-
-
-_SCRATCH = _Scratch()
+_SCRATCH = SCRATCH  # the per-thread buffers, shared with the dense layers' block products
 
 
 def _block_rows(out_features: int, in_features: int) -> int:
@@ -300,9 +284,9 @@ class QuantizedLinear(nn.Module):
     def _dequantize_rows(self, start: int, end: int, out: torch.Tensor) -> None:
         """Write rows ``start:end`` of the dequantized weight into ``out`` (``[end - start, in]``).
 
-        The values are those of :func:`dequantize_int8` / :func:`dequantize_int4`: int8 codes are
-        exact in bf16 and their product with the scale is rounded once; int4 is computed in
-        float32 and rounded once, as the reference does."""
+        The values are those of :func:`dequantize_int8` / :func:`dequantize_int4` in ``out``'s
+        dtype: int8 codes are exact in bf16 and their product with the scale is rounded once to
+        that dtype; int4 is computed in float32 and rounded once, as the reference does."""
         if self.method == "int8":
             out.copy_(self.qweight[start:end])
             out.mul_(self.scales[start:end, None].to(out.dtype))
@@ -328,9 +312,10 @@ class QuantizedLinear(nn.Module):
     def _block_product(self, x2: torch.Tensor) -> torch.Tensor:
         """``x2 @ W.T`` for many rows of ``x2``, dequantizing ``W`` one block of output rows at a time."""
         rows = _block_rows(self.out_features, self.in_features)
-        block = _SCRATCH.get("block", rows * self.in_features, self.compute_dtype).view(rows, self.in_features)
-        x_t = x2.to(self.compute_dtype).t()
-        y_t = torch.empty(self.out_features, x2.shape[0], dtype=self.compute_dtype)
+        work = work_dtype(self.compute_dtype)  # float32 where bf16 products are slow
+        block = _SCRATCH.get("block", rows * self.in_features, work).view(rows, self.in_features)
+        x_t = x2.to(work).t()
+        y_t = torch.empty(self.out_features, x2.shape[0], dtype=work)
         for start in range(0, self.out_features, rows):
             end = min(self.out_features, start + rows)
             weight = block[: end - start]

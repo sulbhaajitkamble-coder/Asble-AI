@@ -22,6 +22,7 @@ from foundation_model.architecture.attention.attention_registry import get_backe
 from foundation_model.architecture.attention.causal_attention import AttentionMask
 from foundation_model.architecture.attention.kv_cache import KVCache
 from foundation_model.architecture.attention.qk_norm import QKNorm
+from foundation_model.architecture.cpu_math import Linear
 from foundation_model.architecture.positional.rope import apply_rotary_embedding
 from foundation_model.core.config import ModelConfig
 from foundation_model.core.errors import ConfigError, ShapeError
@@ -47,8 +48,8 @@ class GroupedQueryAttention(nn.Module):
         self.q_size = self.num_heads * self.head_dim
         self.kv_size = self.num_kv_heads * self.head_dim
 
-        self.qkv_proj = nn.Linear(self.hidden_size, self.q_size + 2 * self.kv_size, bias=att.bias)
-        self.o_proj = mark_residual_projection(nn.Linear(self.q_size, self.hidden_size, bias=att.bias))
+        self.qkv_proj = Linear(self.hidden_size, self.q_size + 2 * self.kv_size, bias=att.bias)
+        self.o_proj = mark_residual_projection(Linear(self.q_size, self.hidden_size, bias=att.bias))
         self.qk_norm = QKNorm(self.head_dim, eps=config.norm.eps) if att.qk_norm else None
 
         self.scale = att.scale if att.scale is not None else self.head_dim**-0.5

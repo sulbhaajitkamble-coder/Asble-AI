@@ -148,6 +148,15 @@ run the installer again). The fixed version reads such weights another way, so t
 can stay as they are; importing the model again (`asble rm NAME`, then `asble pull NAME`) writes
 aligned files, which read short messages a little faster.
 
+### Reading a prompt is slow, and `asble doctor` says the CPU has neither AMX nor AVX-512 BF16
+
+Such a CPU has no native bf16 math, and PyTorch emulates it. Since this version, bf16 models
+read prompts there by float32 blocks, which on one such CPU read 2.6 times faster. Nothing needs
+to be set: `asble doctor` shows "float32 blocks" on the bf16 math line. If it shows "PyTorch's
+own bf16 products" on such a CPU, `FM_BF16_MATH` is set to `native`; unset it. Writing (one token
+at a time) is not changed. An int8 copy can write faster than bf16 on these CPUs. Compare the
+copies with `asble bench`, then keep the faster one.
+
 ## External providers
 
 **`external routing is off (the default; asble router external on)`.** Nothing is sent outside your

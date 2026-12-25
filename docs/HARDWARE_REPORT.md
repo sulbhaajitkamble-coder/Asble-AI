@@ -4,6 +4,13 @@ Measured in this project's container on 2026-12-23. Every figure below comes fro
 here (`/proc/cpuinfo`, `free`, `df`, PyTorch, `scripts/benchmark_throughput.py`,
 `fm train preflight`); nothing is taken from a datasheet.
 
+**The CPU can change between container restarts.** After a restart on 2026-12-25 the container
+ran on an Intel Xeon @ 2.80 GHz (4 vCPUs) with AVX2, AVX-512F and AVX-512 VNNI but neither
+AVX-512 BF16 nor AMX. There, bf16 products over many tokens ran 2 to 4 times slower than in
+float32, and the 4B model's replay generation ran about 5 times slower than on the AMX CPU below.
+Long bf16 products now switch to float32 blocks on such CPUs: see `docs/MODEL_CHECKS.md`, "On a
+CPU without native bf16 math". `asble doctor` shows which kind of CPU a machine has.
+
 ## Machine
 
 | Item | Measured |
