@@ -226,6 +226,8 @@ Set on the server with `sudo asble server config --set NAME=VALUE`:
 |---|---|
 | `requests_per_minute` (per key) | 30 |
 | `auth_failures_per_minute` (per address) | 10 |
+| `auth_block_failures` (failed keys from one address within 10 minutes that block it; 0: never) | 30 |
+| `auth_block_minutes` (how long such an address is blocked; not for addresses of the server itself) | 60 |
 | `max_request_bytes` | 1,048,576 |
 | `max_prompt_chars` | 200,000 |
 | `max_messages` | 256 |

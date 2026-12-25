@@ -218,11 +218,16 @@ server log.
   prints it; clients store keys in `ASBLE_HOME/credentials/` (mode 600), never in `remotes.json`.
 * **Requests.** The `Host` header must be loopback or listed in `allowed_hosts` (against DNS
   rebinding). `X-Forwarded-For` is believed only with `trust_forwarded_for`. Limits: requests per
-  minute per key (30), failed keys per minute per client (10), body size (1 MiB, then 413), prompt
+  minute per key (30), failed keys per minute per client (10), and a longer block for a client that
+  keeps failing (30 failed keys within 10 minutes block its address for an hour, with one
+  `address_blocked` audit event; `auth_block_failures=0` turns it off). Requests from the server
+  itself (an SSH tunnel, or a proxy whose `X-Forwarded-For` is not trusted) are never blocked for
+  long, because all their clients share 127.0.0.1; they keep the per-minute limit. Blocks are kept in
+  memory, so restarting the service clears them. Also limited: body size (1 MiB, then 413), prompt
   length, number of messages, `max_tokens`, generation time, and a wait of at most 5 minutes for the
   model (then 429 with `Retry-After`). Interactive API docs and CORS are off by default.
 * **Logs.** The usage ledger records counts, tokens and costs, never prompt or answer text. The audit
-  log records security events (`server_started`, `server_stopped`, `auth_failed`, `scope_denied`,
+  log records security events (`server_started`, `server_stopped`, `auth_failed`, `address_blocked`, `scope_denied`,
   `admin_load`, `admin_unload`, `profile_selected`, `external_request`, `preload_failed`,
   `preload_skipped`, `model_loaded`, `model_unloaded` (with `reason: idle` after an idle unload),
   and `key_created` and `key_revoked` from `asble server keys`) and never a key, a

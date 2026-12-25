@@ -53,7 +53,7 @@ from foundation_model.services.manager import Busy, ModelManager, NotEnoughMemor
 from foundation_model.services.monitor import CpuSampler, headroom_report, snapshot, storage_report
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
 from foundation_model.services.providers import OpenAICompatibleClient, ProviderError, estimate_cost
-from foundation_model.services.ratelimit import RateLimiter
+from foundation_model.services.ratelimit import FailureBlocker, RateLimiter
 from foundation_model.services.registry import model_records, record_for
 from foundation_model.services.router import RouteDecision, Router, kill_switch_active
 from foundation_model.services.training_status import training_status
@@ -83,6 +83,21 @@ KEEPALIVE_SECONDS = 15.0
 
 
 # ---------------------------------------------------------------------------------- settings
+AUTH_BLOCK_WINDOW_SECONDS = 600  # auth_block_failures failed keys within this long block an address
+
+
+def long_blocks_apply(address: str) -> bool:
+    """Whether an address can be blocked for long: not the server itself.  Behind an SSH tunnel, or a
+    proxy whose X-Forwarded-For is not trusted, every client arrives from 127.0.0.1, and one client
+    with a wrong key would lock them all out; such requests keep the per-minute limit."""
+    if address == "unknown":
+        return False
+    try:
+        return not ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return True
+
+
 @dataclass
 class PlatformSettings:
     host: str = "127.0.0.1"
@@ -93,6 +108,8 @@ class PlatformSettings:
     location_label: str = "server"  # what answers from this machine are labelled: "vps" on a VPS
     requests_per_minute: int = 30
     auth_failures_per_minute: int = 10
+    auth_block_failures: int = 30  # failed keys from one address within 10 minutes that block it; 0: never
+    auth_block_minutes: float = 60.0  # how long such an address is blocked
     max_request_bytes: int = 1_048_576
     max_prompt_chars: int = 200_000
     max_messages: int = 256
@@ -124,6 +141,11 @@ class PlatformSettings:
                      "max_messages", "max_new_tokens_limit"):
             if getattr(self, name) < 1:
                 raise PlatformError(f"{name} must be at least 1")
+        failures, minutes = self.auth_block_failures, self.auth_block_minutes
+        if isinstance(failures, bool) or not isinstance(failures, int) or not 0 <= failures <= 100_000:
+            raise PlatformError("auth_block_failures must be a whole number from 0 (never block for long) to 100000")
+        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 1 <= minutes <= 10080:
+            raise PlatformError("auth_block_minutes must be a number of minutes from 1 to 10080 (a week)")
         idle = self.idle_unload_minutes
         if isinstance(idle, bool) or not isinstance(idle, (int, float)) or not 0 <= idle <= 10080:
             raise PlatformError("idle_unload_minutes must be a number of minutes from 0 (keep the model loaded) to "
@@ -269,6 +291,8 @@ class ServerContext:
         self.router = Router(home, memory_check=self.manager.memory_check, spent_usd=self.usage.spent_usd)
         self.limiter = RateLimiter(settings.requests_per_minute, burst=max(3, settings.requests_per_minute))
         self.auth_failures = RateLimiter(settings.auth_failures_per_minute, burst=settings.auth_failures_per_minute)
+        self.auth_blocks = FailureBlocker(settings.auth_block_failures, AUTH_BLOCK_WINDOW_SECONDS,
+                                          float(settings.auth_block_minutes) * 60)
         self.cpu = CpuSampler(interval=0.2)
         self.started = time.time()
         self.provider_transport = provider_transport
@@ -556,6 +580,12 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     def require(scope: str) -> Callable[[Request], KeyRecord]:
         def dependency(request: Request) -> KeyRecord:
             address = client_address(request)
+            left = ctx.auth_blocks.blocked(address)
+            if left > 0:
+                until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + left))
+                raise APIError(429, f"this address is blocked until {until} after repeated failed API keys; check the "
+                               "key of each client that uses this server from here", "rate_limit_error",
+                               f"retry:{int(left) + 1}")
             if ctx.auth_failures.blocked(address) > 0:
                 raise APIError(429, "too many failed attempts from this address; wait a minute", "rate_limit_error",
                                "retry:60")
@@ -563,6 +593,11 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             record = ctx.keys.verify(token.strip()) if scheme.lower() == "bearer" else None
             if record is None:
                 ctx.auth_failures.take(address)
+                block = ctx.auth_blocks.failed(address) if long_blocks_apply(address) else 0.0
+                if block:
+                    ctx.audit.event("address_blocked", client=address, failures=settings.auth_block_failures,
+                                    within_minutes=AUTH_BLOCK_WINDOW_SECONDS // 60, minutes=block / 60,
+                                    until=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + block)))
                 sent = token.strip()
                 known = ctx.keys.identify(sent) if scheme.lower() == "bearer" and sent.startswith("asb_") else None
                 rid = str(getattr(request.state, "request_id", ""))
@@ -1019,7 +1054,9 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         if key.allows("admin"):
             data["limits"] = {k: getattr(settings, k) for k in (
                 "requests_per_minute", "max_request_bytes", "max_prompt_chars", "max_messages", "max_new_tokens_limit",
-                "generation_time_limit_seconds", "wait_seconds", "idle_unload_minutes")}
+                "generation_time_limit_seconds", "wait_seconds", "idle_unload_minutes", "auth_failures_per_minute",
+                "auth_block_failures", "auth_block_minutes")}
+            data["blocked_addresses"] = ctx.auth_blocks.count()
             data["keys_active"] = len(ctx.keys.active())
             data["home"] = str(ctx.home.root)
         return data

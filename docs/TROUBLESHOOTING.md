@@ -117,6 +117,13 @@ asble remote add vps http://127.0.0.1:8000 --key-stdin
 **`HTTP 429: too many failed attempts from this address; wait a minute`.** Ten failed keys in a minute
 block the address for a minute. Fix the key first.
 
+**`HTTP 429: this address is blocked until ... after repeated failed API keys`.** Thirty failed keys
+from one address within 10 minutes block it for an hour, good keys included (otherwise a guess could
+still learn which keys work). Usually an old client keeps sending a revoked or expired key: find it
+with `sudo asble server logs --kind auth_failed --since 1h` on the server, then give it the new key
+(`asble remote add NAME URL` on that client). The block ends at the time shown. To end it sooner,
+restart the service (`sudo systemctl restart asble-server`): blocks are kept in memory only.
+
 **`HTTP 403: this key does not have the admin scope`.** Loading models and changing the server's
 profile need an `admin` key. Chat needs only `chat`.
 

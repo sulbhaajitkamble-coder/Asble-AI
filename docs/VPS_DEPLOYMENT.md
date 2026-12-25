@@ -359,5 +359,6 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md). The usual ones:
   8000 (`sudo asble server config --set port=8010`), or there is no API key.
 * **401**: wrong or revoked key.
 * **429**: too many requests for this key, or "the server is busy" (answers take turns on a CPU, and a
-  request that waits more than 5 minutes is refused). Try again shortly.
+  request that waits more than 5 minutes is refused). Try again shortly. "this address is blocked
+  until ..." follows 30 failed keys from one address in 10 minutes; see TROUBLESHOOTING.md.
 * **503 "out of memory"**: the model does not fit in free memory. Choose a smaller profile or model.
