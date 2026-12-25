@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 279 are IMPLEMENTED, 42 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 183 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 280 are IMPLEMENTED, 42 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 182 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -24,7 +24,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 9 | [External providers and budgets](#9-external-providers-and-budgets) | 17 | 6 | 5 | 0 | 6 | 0 |
 | 10 | [HTTP API](#10-http-api) | 18 | 13 | 0 | 0 | 5 | 0 |
 | 11 | [Authentication and API keys](#11-authentication-and-api-keys) | 17 | 10 | 0 | 0 | 7 | 0 |
-| 12 | [Security hardening](#12-security-hardening) | 17 | 9 | 2 | 0 | 6 | 0 |
+| 12 | [Security hardening](#12-security-hardening) | 17 | 10 | 2 | 0 | 5 | 0 |
 | 13 | [Privacy and data protection](#13-privacy-and-data-protection) | 17 | 10 | 0 | 0 | 7 | 0 |
 | 14 | [Monitoring and metrics](#14-monitoring-and-metrics) | 17 | 8 | 0 | 0 | 9 | 0 |
 | 15 | [Logging and audit](#15-logging-and-audit) | 18 | 10 | 0 | 0 | 8 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 12 | 1 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **279** | **42** | **1** | **183** | **9** |
+| | **All** | **514** | **280** | **42** | **1** | **182** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -1312,7 +1312,7 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: scripts/check_secrets.py
   - Security: protects the owner's server and data
   - Done when: A commit with a key is refused by a hook
-- **SECURITY-017 Security headers**: NOT IMPLEMENTED · P2 · complexity S
+- **SECURITY-017 Security headers**: IMPLEMENTED · P2 · complexity S
   - Purpose: Send no-sniff and frame-deny headers on every response
   - Benefit: Safer if a browser ever opens the API
   - Depends on: services/api.py, services/security.py

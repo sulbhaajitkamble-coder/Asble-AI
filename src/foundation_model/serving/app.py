@@ -160,13 +160,18 @@ class HostHeaderMiddleware:
         await send({"type": "http.response.body", "body": body})
 
 
+SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
+
+
 class SecurityHeadersMiddleware:
-    HEADERS = (
-        (b"x-content-type-options", b"nosniff"),
-        (b"x-frame-options", b"DENY"),
-        (b"referrer-policy", b"no-referrer"),
-        (b"cache-control", b"no-store"),
-    )
+    """Put :data:`SECURITY_HEADERS` on every HTTP response that passes through, once each (a header
+    of the same name that a route set is replaced).  Add it last, so it wraps the other middleware
+    and the refusals they write themselves (an unknown host, a body over the limit).  Starlette
+    answers unexpected errors outside all middleware, so that handler adds the headers itself."""
+
+    HEADERS = tuple((name.lower().encode("latin-1"), value.encode("latin-1")) for name, value in SECURITY_HEADERS.items())
+    NAMES = frozenset(name for name, _value in HEADERS)
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -175,7 +180,8 @@ class SecurityHeadersMiddleware:
         async def send_with_headers(message: ASGIMessage) -> None:
             if message["type"] == "http.response.start":
                 message = dict(message)
-                message["headers"] = [*message.get("headers", []), *self.HEADERS]
+                kept = [(k, v) for k, v in message.get("headers", []) if bytes(k).lower() not in self.NAMES]
+                message["headers"] = [*kept, *self.HEADERS]
             await send(message)
 
         await self.app(scope, receive, send_with_headers if scope["type"] == "http" else send)
@@ -306,9 +312,9 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
 
         app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=["GET", "POST"],
                            allow_headers=["authorization", "content-type"])
-    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
-    app.add_middleware(HostHeaderMiddleware, allowed_hosts=settings.effective_allowed_hosts())  # outermost
+    app.add_middleware(HostHeaderMiddleware, allowed_hosts=settings.effective_allowed_hosts())
+    app.add_middleware(SecurityHeadersMiddleware)  # outermost: its headers reach every refusal too
 
     # ---------------------------------------------------------------- errors
     @app.exception_handler(APIError)
@@ -328,7 +334,8 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
 
     @app.exception_handler(Exception)
     async def _unexpected(_request: Request, _exc: Exception) -> JSONResponse:
-        return JSONResponse(_error_body("internal server error", "server_error"), status_code=500)
+        return JSONResponse(_error_body("internal server error", "server_error"), status_code=500,
+                            headers=SECURITY_HEADERS)  # sent outside the middleware
 
     # ---------------------------------------------------------------- dependencies
     def require_auth(request: Request) -> None:

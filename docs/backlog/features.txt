@@ -261,7 +261,7 @@ Installer checksums | Publish checksums of the install scripts | Owners can chec
 Longer blocks for repeated failures | Block addresses that keep failing for longer | Slows persistent attackers | services/ratelimit.py | S | | P2 | Repeated failures over 10 minutes block for an hour | N
 Security contact | A published way to report vulnerabilities | Problems reach the owner | docs/SECURITY.md | S | | P1 | SECURITY.md names a contact | N
 Secret scanning | Check commits for secrets before they are pushed | Keys never reach the repository | scripts/check_secrets.py | S | | P1 | A commit with a key is refused by a hook | I
-Security headers | Send no-sniff and frame-deny headers on every response | Safer if a browser ever opens the API | | S | | P2 | Every response carries the headers (tested) | N
+Security headers | Send no-sniff and frame-deny headers on every response | Safer if a browser ever opens the API | | S | | P2 | Every response carries the headers (tested) | I
 
 == PRIVACY: Privacy and data protection
 deps: services/usage.py, services/audit.py, services/sessions.py

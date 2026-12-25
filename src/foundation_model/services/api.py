@@ -59,6 +59,7 @@ from foundation_model.services.router import RouteDecision, Router, kill_switch_
 from foundation_model.services.training_status import training_status
 from foundation_model.services.usage import UsageLedger, UsageRecord
 from foundation_model.serving.app import (
+    SECURITY_HEADERS,
     APIError,
     BodySizeLimitMiddleware,
     HostHeaderMiddleware,
@@ -517,10 +518,10 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["GET", "POST"],
                            allow_headers=["authorization", "content-type", "x-request-id"],
                            expose_headers=["x-request-id"])
-    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
     app.add_middleware(RequestIdMiddleware)
     app.add_middleware(HostHeaderMiddleware, allowed_hosts=[*LOOPBACK_HOSTS, *settings.allowed_hosts])
+    app.add_middleware(SecurityHeadersMiddleware)  # outermost: its headers reach every refusal too
 
     # ---------------------------------------------------------------- errors
     @app.exception_handler(APIError)
@@ -541,7 +542,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     @app.exception_handler(Exception)
     async def _unexpected(_request: Request, exc: Exception) -> JSONResponse:
         status, message, kind = _platform_error(exc)
-        return JSONResponse(_error_body(message, kind), status_code=status)
+        # Starlette sends this answer outside the middleware, so it carries the headers itself.
+        return JSONResponse(_error_body(message, kind), status_code=status, headers=SECURITY_HEADERS)
 
     # ---------------------------------------------------------------- auth
     def client_address(request: Request) -> str:

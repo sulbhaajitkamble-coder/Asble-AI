@@ -130,8 +130,11 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
 * **CORS** is off unless `allowed_origins` is set; a wildcard origin together with
   authentication is refused.
 * **Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: no-referrer`, `Cache-Control: no-store`; no `Server` header; forwarded-for
-  headers are not trusted (`proxy_headers=False`).
+  `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, once each on every response the
+  server writes: answers, streams, refusals (a wrong key, an unknown host, a body over the limit)
+  and errors (tested for each kind). Only a request too malformed to reach the server's code is
+  answered by the web server alone, without them. No `Server` header; forwarded-for headers are
+  not trusted (`proxy_headers=False`).
 * **Limits:** request body (1 MiB, enforced while streaming the body), prompt characters,
   `max_tokens`, prompts and messages per request, concurrent requests (429 beyond the limit),
   a time limit per generation, and a 5-second keep-alive. One generation runs at a time.
