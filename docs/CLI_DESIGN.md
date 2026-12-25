@@ -112,7 +112,11 @@ for quantized weights (`_weight_int8pack_mm`, `_weight_int4pack_mm_for_cpu`), up
 call for int8 and 48 for int4. Their cost grows with every token, so a longer call (reading a
 prompt) dequantizes the weight one block of rows at a time (about 4 million weights, 8 MB) into a
 buffer that is reused, and multiplies each block with an ordinary matrix product; no copy of the
-whole weight is made, and the values are exactly the dequantized weights. The int8 kernel's
+whole weight is made, and the values are exactly the dequantized weights. The int4 kernel reads
+its own packed copy of each weight, built when the model loads; the blocks are decoded from that
+copy too, once loading has checked that the decoding gives back every stored code, and the memory
+of the stored copy is given back, so int4 weights are held once (a layer whose packed layout is not
+recognised keeps both copies). The int8 kernel's
 AVX-512 code crashes the process on memory that is not aligned (its input off a 32-byte boundary,
 or, for 4 or more tokens, its weight off a 16-byte one), so the input is copied when needed and a
 weight that is not aligned is read block by block instead. Checkpoint files with int8 or int4

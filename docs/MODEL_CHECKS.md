@@ -96,6 +96,28 @@ PyTorch's bf16 products. The int8 copy wrote about 25% faster than bf16 and read
 fast. qwen3-0.6b's output layer shares the embedding weights and stays bf16, so it is not part
 of the int8 copy. Measuring at four threads on an idle CPU, and on qwen3-4b, is still to do.
 
+## int4 holds its weights once
+
+PyTorch's int4 kernel reads its own packed copy of each weight, built when the model loads.  Until
+25 December the copy stored in the file stayed in memory too, because reading a prompt (the block
+products) used it, so int4 held its weights twice.  Now the block products decode the packed copy,
+after loading checked that this decoding gives back every stored code, and the memory of the stored
+copy is given back.
+
+Measured on qwen3-0.6b on the CPU without AMX, the way `asble bench` measures (a 512-token prompt,
+then 64 tokens), with one thread while another job used the other three cores, twice each:
+
+| copy | peak memory (RSS) |
+|---|---:|
+| int8 | 1.31 GB, 1.31 GB |
+| int4, both copies (before) | 1.36 GB, 1.36 GB |
+| int4, one copy | 1.15 GB, 1.15 GB |
+
+The packed copy cost 0–5% more time in prompt-sized block products (128 tokens through layers of
+9,728 × 2,560, 2,560 × 9,728 and 6,144 × 2,560, CPU time), and the check made preparing a layer
+8–25% slower; loading qwen3-0.6b took 4.2 s against 4.3 s.  The qwen3-4b figures in the table
+above were measured with both copies, and have not been measured again yet.
+
 ## What this shows, and what it does not
 
 * **int8 is close to lossless here** for all four models (top-1 agreement 0.967–0.983, perplexity
@@ -105,7 +127,8 @@ of the int8 copy. Measuring at four threads on an idle CPU, and on qwen3-4b, is 
   been measured again yet.
 * **int4 costs more quality on the small models** (perplexity +13% to +30%) than on qwen3-4b
   (+3.5%).  It writes fastest of the three, but its peak memory was about the same as int8's
-  (within 5%), not lower.
+  (within 5%), not lower.  It held its weights twice then; it now holds them once, and on
+  qwen3-0.6b its peak fell below int8's (see "int4 holds its weights once" below).
 * **qwen3-4b is the strongest of the four on these questions** (about 73% against 49% for
   qwen3-0.6b in direct mode).  qwen3-0.6b gains a lot from thinking (11/15), but 15 questions are
   too few to put a number on that gain.
@@ -115,6 +138,7 @@ of the int8 copy. Measuring at four threads on an idle CPU, and on qwen3-4b, is 
 * **smollm2-135m is too small for these questions** (20/150 at every precision).
 * **For an 8 GB VPS**: qwen3-4b needs about 8.7 GB at bf16, which does not fit; at int8 or int4 it
   peaked at about 5 GB in this benchmark, so it fits under a 6 GB server limit with little room
-  for long conversations.  Measure on the VPS itself before relying on it (`asble -m big bench`).
+  for long conversations.  (int4 was measured while it still held its weights twice; it has not
+  been measured on qwen3-4b again yet.)  Measure on the VPS itself before relying on it (`asble -m big bench`).
 * These are this project's own synthetic questions, short and exact-answer.  They do not measure
   knowledge, writing, coding or safety, and they are not a comparison with any other system.

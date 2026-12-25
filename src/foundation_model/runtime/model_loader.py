@@ -257,7 +257,9 @@ def load_checkpoint(
     if dtype is not None:
         model = model.to(resolve_dtype(dtype))
     if quant is not None:
-        prepare_quantized(model)  # build the CPU kernel layouts of the int4 layers
+        # Build the CPU kernel layouts of the int4 layers.  The stored copies they were built from
+        # are mapped from the file and nothing has written them, so their memory can be given back.
+        prepare_quantized(model, release_stored=True)
     model.weights_status = metadata.status
     model.eval()
 

@@ -313,3 +313,96 @@ def test_block_buffers_serve_calls_in_and_out_of_inference_mode(first: str) -> N
         with mode():
             for layer in layers:
                 assert _rel(layer(x), F.linear(x.float(), layer.dequantized_weight())) < 0.01
+
+
+# ---------------------------------------------------------------------------------- one int4 copy in memory
+def _known_int4_layout() -> bool:
+    """x86 CPUs with AVX2 or AVX-512, whose packed layouts were found and are in ``_INT4_LAYOUTS``."""
+    return torch.backends.cpu.get_cpu_capability() in ("AVX2", "AVX512")
+
+
+@pytest.mark.parametrize("group", [32, 64])
+@pytest.mark.parametrize("sizes", [(64 * 256, 24 * 256), (256 * 256, 128 * 256)],
+                         ids=["blocks-of-64-rows", "two-steps-per-block"])
+def test_int4_block_products_read_only_the_packed_copy(group: int, sizes: tuple[int, int], monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(Q, "_BLOCK_WEIGHTS", sizes[0])
+    monkeypatch.setattr(Q, "_INT4_STEP_WEIGHTS", sizes[1])
+    layer = _quantized_linear(_weight(320, 256, seed=group), None, Q.QuantSpec("int4", group))
+    reference_weight = Q.dequantize_int4(layer.qweight, layer.qparams)
+    assert layer.prepare() == 0  # nothing given back unless asked: these weights are ordinary memory
+    if not _known_int4_layout():
+        pytest.skip("this CPU's int4 kernel layout is not one of the known ones")
+    assert layer.reads_packed_copy
+    x = torch.randn(70, 256, dtype=torch.bfloat16)
+    expected = layer._block_product(x)
+    assert _rel(expected, F.linear(x.float(), reference_weight)) < 0.01
+    layer.qweight = torch.zeros_like(layer.qweight)  # the stored copy is no longer read at all
+    assert torch.equal(layer.dequantized_weight(), reference_weight)
+    assert torch.equal(layer._block_product(x), expected)
+    assert torch.equal(layer(x[:5]), layer(x)[:5])  # the kernel for few tokens, blocks for many
+
+
+def test_int4_layers_with_an_unknown_layout_keep_reading_the_stored_copy(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(Q, "_INT4_LAYOUTS", ())
+    monkeypatch.setattr(Q, "_int4_layout_seen", [])
+    layer = _quantized_linear(_weight(128, 256, seed=4), None, Q.QuantSpec("int4", 64))
+    layer.prepare()
+    assert layer._kernel_weight is not None and not layer.reads_packed_copy
+    x = torch.randn(70, 256, dtype=torch.bfloat16)
+    assert _rel(layer(x), F.linear(x.float(), Q.dequantize_int4(layer.qweight, layer.qparams))) < 0.01
+
+
+def test_a_layer_reads_the_packed_copy_only_if_every_row_block_matched(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(Q, "_ROW_BLOCK", 64)  # three row blocks
+    real = Q._int4_kernel_layout
+    calls: list[tuple[tuple[int, str], ...]] = []
+
+    def second_block_differs(packed, codes, candidates):  # type: ignore[no-untyped-def]
+        calls.append(candidates)
+        return real(packed, codes, candidates) if len(calls) == 1 else None
+
+    monkeypatch.setattr(Q, "_int4_kernel_layout", second_block_differs)
+    layer = _quantized_linear(_weight(192, 256, seed=5), None, Q.QuantSpec("int4", 64))
+    layer.prepare()
+    assert not layer.reads_packed_copy
+    assert len(calls) == 2  # the third block is not checked once one failed
+    if _known_int4_layout():
+        assert len(calls[1]) == 1  # later blocks are checked against the first block's layout only
+
+
+def test_a_loaded_int4_checkpoint_holds_its_weights_once(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from foundation_model.core.file_pages import resident_bytes
+
+    config = load_model_config("debug", ["hidden_size=256", "attention.head_dim=64", "ffn.intermediate_size=1024"])
+    model = FoundationLM(config, seed=0).eval()
+    spec = Q.QuantSpec("int4", 64)
+    quantized, state = _quantized_copy(model, spec)
+    write_checkpoint(config, state, tmp_path / "ckpt", num_parameters=model.num_parameters(),
+                     weights_status=WeightsStatus.RANDOM_INIT, use_safetensors=True,
+                     extras={"quantization": spec.to_dict()})
+    loaded = load_checkpoint(tmp_path / "ckpt").model
+    layers = [m for m in loaded.modules() if isinstance(m, Q.QuantizedLinear)]
+    assert layers and all(m.uses_int4_kernel and m.qweight.numel() >= 8 * 4096 for m in layers)
+    if not _known_int4_layout() or resident_bytes(layers[0].qweight) is None:
+        pytest.skip("needs a known int4 kernel layout and a readable page map")
+    assert all(m.reads_packed_copy for m in layers)
+    for m in layers:  # at most the two pages the stored copy shares with its neighbours stay
+        assert resident_bytes(m.qweight) <= 2 * 4096
+    ids = torch.randint(0, 300, (1, 70), generator=torch.Generator().manual_seed(3))
+    with torch.inference_mode():
+        assert torch.equal(loaded(ids).logits, quantized(ids).logits)  # 70 tokens: block products
+        assert torch.equal(loaded(ids[:, :3]).logits, quantized(ids[:, :3]).logits)  # 3 tokens: the kernel
+    for m in layers:
+        assert resident_bytes(m.qweight) <= 2 * 4096  # reading prompts did not read the stored copy
+    saved = loaded.state_dict()
+    assert all(torch.equal(saved[name], tensor) for name, tensor in state.items())  # read back from the file
+
+
+def test_preparing_reports_the_layers_holding_one_copy() -> None:
+    layers = torch.nn.Sequential(
+        _quantized_linear(_weight(128, 256, seed=6), None, Q.QuantSpec("int4", 64)),
+        _quantized_linear(_weight(100, 256, seed=7), None, Q.QuantSpec("int4", 64)),  # no kernel: one copy anyway
+        _quantized_linear(_weight(128, 256, seed=8), None, Q.QuantSpec("int8")))
+    report = Q.prepare_quantized(layers, release_stored=True)
+    assert report.packed_layers == 1 and report.released_bytes == 0  # ordinary memory is never given back
+    assert report.single_copy_layers == (1 if _known_int4_layout() else 0)
