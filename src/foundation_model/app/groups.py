@@ -1472,30 +1472,74 @@ def _storage_verify(args: argparse.Namespace) -> int:
     return 0 if all(r.get("ok") for r in results) else 1
 
 
+def _backup_passphrase(args: argparse.Namespace, *, new: bool) -> bytes:
+    """The passphrase from --passphrase-file, from the systemd credential, or typed in a terminal
+    (twice for a new backup).  A new backup's passphrase must be long enough."""
+    from foundation_model.services.encryption import check_new_passphrase, credential_passphrase, read_passphrase_file
+
+    if getattr(args, "passphrase_file", None):
+        passphrase = read_passphrase_file(Path(args.passphrase_file).expanduser())
+    elif getattr(args, "passphrase_credential", None):
+        passphrase = credential_passphrase(args.passphrase_credential)
+    else:
+        if not sys.stdin.isatty():
+            raise PlatformError("no terminal to type the passphrase in; add --passphrase-file FILE")
+        passphrase = getpass.getpass("Backup passphrase: ").encode()
+        if new and getpass.getpass("The same passphrase again: ").encode() != passphrase:
+            raise PlatformError("the two passphrases differ; nothing was made")
+        if not passphrase:
+            raise PlatformError("nothing was entered")
+    if new:
+        check_new_passphrase(passphrase)
+    return passphrase
+
+
 def _backup_create(args: argparse.Namespace) -> int:
     from foundation_model.services.storage import backup_create, backup_prune
 
     if args.keep is not None and args.keep < 1:
         raise PlatformError("--keep must be at least 1")
+    if (args.passphrase_file or args.passphrase_credential) and not args.encrypt:
+        raise PlatformError("a passphrase goes with --encrypt; add it to make an encrypted backup")
+    passphrase = _backup_passphrase(args, new=True) if args.encrypt else None
     result = backup_create(_home(args), include_credentials=args.include_credentials,
-                           destination=Path(args.to).expanduser() if args.to else None)
+                           destination=Path(args.to).expanduser() if args.to else None, passphrase=passphrase)
     if args.keep is not None:
         result["removed"] = backup_prune(Path(result["path"]).parent, args.keep)
     if args.json:
         _json(result)
         return 0
-    print(f"backup {result['path']} ({_size(result['bytes'])}, {result['files']} files)\nsha256 {result['sha256']}")
+    print(f"backup {result['path']} ({_size(result['bytes'])}, {result['files']} files"
+          + (", encrypted)" if result["encrypted"] else ")") + f"\nsha256 {result['sha256']}")
     print(f"not included: {result['not_included']}")
+    if result["encrypted"]:
+        print("it opens only with its passphrase: keep the passphrase somewhere other than this machine")
+    elif result["credentials_included"]:
+        print("this backup holds tokens and keys: keep it as safely as the machine itself, or make it with --encrypt")
     if result.get("removed"):
         print(f"removed {len(result['removed'])} older file(s), keeping the newest {args.keep} backups")
+    return 0
+
+
+def _backup_new_passphrase(args: argparse.Namespace) -> int:
+    from foundation_model.services.encryption import new_passphrase_file
+
+    path = Path(args.file).expanduser()
+    value = new_passphrase_file(path)
+    print(f"wrote a new passphrase to {path}, readable by this user only:\n\n    {value}\n")
+    print("Save it now in a password manager, away from this machine. Without it nobody can restore the backups it "
+          "encrypts, and a copy kept only on this machine is lost with the machine.")
     return 0
 
 
 def _backup_timer(args: argparse.Namespace) -> int:
     from foundation_model.services.serverctl import BACKUP_UNIT, backup_timer_units
 
+    if args.passphrase_file and not args.encrypt:
+        raise PlatformError("--passphrase-file goes with --encrypt")
+    passphrase_file = (args.passphrase_file or "/etc/asble/backup-passphrase") if args.encrypt else None
     units = backup_timer_units(launcher=args.launcher, home=_home(args).root, user=args.user, at=args.at,
-                               keep=args.keep)
+                               keep=args.keep, passphrase_file=passphrase_file)
     if not args.write:
         for name, text in units.items():
             print(f"# ---- {name} ----\n{text}")
@@ -1516,6 +1560,9 @@ def _backup_timer(args: argparse.Namespace) -> int:
         target.write_text(text, encoding="utf-8")
         target.chmod(0o644)
         print(f"wrote {target}")
+    if passphrase_file and not Path(passphrase_file).exists():
+        print(f"the backups will be encrypted with the passphrase in {passphrase_file}, which does not exist yet: "
+              f"make it with sudo asble backup new-passphrase {passphrase_file}")
     print(f"next: sudo systemctl daemon-reload && sudo systemctl enable --now {BACKUP_UNIT}.timer\n"
           f"check: systemctl list-timers {BACKUP_UNIT}.timer; the last run: journalctl -u {BACKUP_UNIT}.service")
     return 0
@@ -1528,29 +1575,45 @@ def _backup_list(args: argparse.Namespace) -> int:
     if args.json:
         _json(rows)
     else:
-        print(_table([[r["path"], _size(r["bytes"]), "yes" if r["has_sha256"] else "no"] for r in rows],
-                     ["backup", "size", "sha256 file"]) if rows else "no backups yet: asble backup create")
+        print(_table([[r["path"], _size(r["bytes"]), "yes" if r["encrypted"] else "no",
+                       "yes" if r["has_sha256"] else "no"] for r in rows],
+                     ["backup", "size", "encrypted", "sha256 file"]) if rows else "no backups yet: asble backup create")
     return 0
 
 
-def _backup_verify(args: argparse.Namespace) -> int:
-    from foundation_model.services.storage import backup_verify
+def _backup_work_dir(home: Home) -> Path | None:
+    """Where an encrypted backup is decrypted for a check: inside ASBLE_HOME, next to the state it holds."""
+    return home.root if home.root.is_dir() else None
 
-    result = backup_verify(Path(args.file).expanduser())
+
+def _backup_verify(args: argparse.Namespace) -> int:
+    from foundation_model.services.storage import backup_verify, is_encrypted_backup
+
+    path = Path(args.file).expanduser()
+    passphrase = None
+    if path.is_file() and is_encrypted_backup(path) and (args.passphrase_file or sys.stdin.isatty()):
+        passphrase = _backup_passphrase(args, new=False)
+    result = backup_verify(path, passphrase=passphrase, work_dir=_backup_work_dir(_home(args)))
     if args.json:
         _json(result)
     else:
         match = {True: "matches", False: "DOES NOT MATCH", None: "no .sha256 file to compare"}[result["sha256_matches"]]
-        print(f"{result['path']}: {result['files']} files, sha256 {match}; made {result['info'].get('created_at')}")
+        if result["contents_checked"]:
+            print(f"{result['path']}: {result['files']} files" + (", encrypted" if result["encrypted"] else "")
+                  + f", sha256 {match}; made {result['info'].get('created_at')}")
+        else:
+            print(f"{result['path']}: encrypted, sha256 {match}; its contents were not checked "
+                  "(add --passphrase-file FILE, or run it in a terminal to type the passphrase)")
     return 0 if result["sha256_matches"] is not False else 1
 
 
 def _backup_restore(args: argparse.Namespace) -> int:
-    from foundation_model.services.storage import backup_restore, backup_verify
+    from foundation_model.services.storage import backup_restore, backup_verify, is_encrypted_backup
 
     home = _home(args)
     path = Path(args.file).expanduser()
-    check = backup_verify(path)
+    passphrase = _backup_passphrase(args, new=False) if path.is_file() and is_encrypted_backup(path) else None
+    check = backup_verify(path, passphrase=passphrase, work_dir=_backup_work_dir(home))
     if not args.yes:
         if not sys.stdin.isatty():
             raise PlatformError("restore replaces state files; add --yes to confirm")
@@ -1559,7 +1622,7 @@ def _backup_restore(args: argparse.Namespace) -> int:
         if answer.strip().lower() not in ("y", "yes"):
             print("nothing was changed")
             return 1
-    result = backup_restore(home, path)
+    result = backup_restore(home, path, passphrase=passphrase)
     print(f"restored {result['restored']} files" + (f"; the files they replaced are in {result['previous_files_moved_to']}"
                                                    if result["previous_files_moved_to"] else ""))
     print("restart the server to use them (sudo systemctl restart asble-server)")
@@ -1585,7 +1648,15 @@ def build_backup(parser: argparse.ArgumentParser, group: Group) -> None:
                         help="also provider tokens and remote keys (keep that backup safe)")
     create.add_argument("--to", help="folder for the backup (default ASBLE_HOME/backups)")
     create.add_argument("--keep", type=int, help="then remove all but the newest N backups in that folder")
+    create.add_argument("--encrypt", action="store_true",
+                        help="encrypt it with a passphrase (gpg, AES-256); typed twice, or from --passphrase-file")
+    create.add_argument("--passphrase-file", metavar="FILE",
+                        help="read the passphrase from the first line of FILE (it must be readable by you only)")
+    create.add_argument("--passphrase-credential", metavar="NAME", help=argparse.SUPPRESS)  # systemd LoadCredential=
     _cmd(sub, group, "list", "Backups in ASBLE_HOME/backups.", _backup_list, json_output=True)
+    new_passphrase = _cmd(sub, group, "new-passphrase", "Write a new random passphrase to a new file, readable by you "
+                          "only, for encrypted backups.", _backup_new_passphrase)
+    new_passphrase.add_argument("file")
     timer = _cmd(sub, group, "timer", "A systemd timer that backs up each night (prints the units, or writes them).",
                  _backup_timer)
     timer.add_argument("--launcher", default="/usr/local/bin/asble")
@@ -1594,12 +1665,18 @@ def build_backup(parser: argparse.ArgumentParser, group: Group) -> None:
     timer.add_argument("--keep", type=int, default=14, help="how many backups to keep (default 14)")
     timer.add_argument("--write", metavar="FOLDER", help="write the two files there, such as /etc/systemd/system")
     timer.add_argument("--force", action="store_true", help="replace a different unit of the same name")
+    timer.add_argument("--encrypt", action="store_true", help="encrypt each backup with the passphrase in "
+                       "--passphrase-file, which systemd hands to the backup as a credential")
+    timer.add_argument("--passphrase-file", metavar="FILE",
+                       help="the passphrase for --encrypt (default /etc/asble/backup-passphrase)")
     verify = _cmd(sub, group, "verify", "Check a backup's SHA-256 and contents.", _backup_verify, json_output=True)
     verify.add_argument("file")
+    verify.add_argument("--passphrase-file", metavar="FILE", help="the passphrase of an encrypted backup")
     restore = _cmd(sub, group, "restore", "Put a backup's files back (replaced files are moved aside).",
                    _backup_restore)
     restore.add_argument("file")
     restore.add_argument("--yes", action="store_true")
+    restore.add_argument("--passphrase-file", metavar="FILE", help="the passphrase of an encrypted backup")
 
 
 # ======================================================================================== I TRAINING

@@ -22,7 +22,7 @@ from typing import Any
 
 from foundation_model.services.paths import Home, PlatformError
 
-__all__ = ["BACKUP_UNIT", "SERVICE_NAME", "backup_timer_units", "health", "port_free", "preload_selected", "ready",
+__all__ = ["BACKUP_CREDENTIAL", "BACKUP_UNIT", "SERVICE_NAME", "backup_timer_units", "health", "port_free", "preload_selected", "ready",
            "run_server",
            "systemd_unit", "uvicorn_config"]
 
@@ -146,17 +146,30 @@ def _check_unit_values(user: str, paths: list[tuple[str, str]]) -> None:
             raise PlatformError(f"{label} {path!r} must be an absolute path without spaces or special characters")
 
 
+BACKUP_CREDENTIAL = "backup-passphrase"
+
+
 def backup_timer_units(*, launcher: str, home: Path, user: str = "asble", at: str = "03:30",
-                       keep: int = 14) -> dict[str, str]:
+                       keep: int = 14, passphrase_file: str | None = None) -> dict[str, str]:
     """``asble-backup.service`` and ``asble-backup.timer``: a state backup each night at ``at`` (the
     machine's local time, up to 15 minutes later), keeping the newest ``keep``.  A run missed while
     the machine was off happens when it starts again.  The backup has no network and writes only
-    inside ``home``.  Values are checked as for the server's unit."""
+    inside ``home``.  Values are checked as for the server's unit.
+
+    With ``passphrase_file`` each backup is encrypted.  systemd reads that file (it can stay readable
+    by root only) and hands it to the service as a credential, which the service user can read only
+    while the backup runs."""
     if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", at):
         raise PlatformError(f"time {at!r}: use 24-hour HH:MM, such as 03:30")
     if not 1 <= keep <= 365:
         raise PlatformError("--keep must be between 1 and 365")
-    _check_unit_values(user, [("launcher", launcher), ("home", str(home))])
+    _check_unit_values(user, [("launcher", launcher), ("home", str(home)),
+                              *([("passphrase file", passphrase_file)] if passphrase_file is not None else [])])
+    create = f"{launcher} backup create --keep {keep}"
+    credential = ""
+    if passphrase_file is not None:
+        create += f" --encrypt --passphrase-credential {BACKUP_CREDENTIAL}"
+        credential = f"LoadCredential={BACKUP_CREDENTIAL}:{passphrase_file}\n"
     service = f"""[Unit]
 Description=Asble AI state backup (settings, key hashes, usage, memory; not model weights)
 Documentation=https://github.com/sulbhaajitkamble-coder/Asble-AI/blob/main/docs/BACKUPS.md
@@ -168,7 +181,7 @@ Group={user}
 Environment=ASBLE_HOME={home}
 Environment=ASBLE_SHARED_HOME={home}
 Environment=PYTHONUNBUFFERED=1
-ExecStart={launcher} backup create --keep {keep}
+{credential}ExecStart={create}
 Nice=10
 IOSchedulingClass=idle
 TimeoutStartSec=30min

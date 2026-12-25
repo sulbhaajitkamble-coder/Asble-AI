@@ -292,7 +292,10 @@ sudo asble backup timer --write /etc/systemd/system
 sudo systemctl daemon-reload && sudo systemctl enable --now asble-backup.timer
 ```
 
-See [BACKUPS.md](BACKUPS.md#each-night).
+To encrypt them with a passphrase, so that copies can leave the server safely, run
+`sudo asble backup new-passphrase /etc/asble/backup-passphrase` first, save the passphrase it shows in
+your password manager, and add `--encrypt` to the `timer` command. See
+[BACKUPS.md](BACKUPS.md#each-night).
 
 ## Problems
 

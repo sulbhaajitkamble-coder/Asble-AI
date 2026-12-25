@@ -9,10 +9,16 @@ hashes, usage, audit log, favorites, memory and saved conversations, plus the st
 Model weights are not copied (they are large, and ``asble pull`` fetches the same verified files
 again); credentials (provider tokens, remote keys) are left out unless asked for.  Restore puts
 the files back and first moves whatever it replaces aside, so it can be undone.
+
+A backup made with a passphrase is the same archive encrypted by gpg (``encryption.py``):
+``asble-state-TIME.tar.gz.gpg``.  Its plain archive is written, and read back, only in a private
+folder inside ASBLE_HOME, where the state it holds already lives, never in the backup folder,
+which may be a disk that leaves the machine.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -20,11 +26,20 @@ import os
 import re
 import shutil
 import tarfile
+import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from foundation_model.app.store import Store
+from foundation_model.services.encryption import (
+    ENCRYPTED_SUFFIX,
+    decrypt_file,
+    encrypt_file,
+    gpg_command,
+    looks_encrypted,
+)
 from foundation_model.services.paths import Home, PlatformError, private_dir, write_json
 from foundation_model.services.registry import model_records, verify_weights
 
@@ -36,6 +51,7 @@ __all__ = [
     "backup_restore",
     "backup_verify",
     "file_sha256",
+    "is_encrypted_backup",
     "storage_manifest",
     "verify_models",
 ]
@@ -93,24 +109,56 @@ def _state_paths(home: Home, include_credentials: bool) -> list[Path]:
     return paths
 
 
-def backup_create(home: Home, *, include_credentials: bool = False, destination: Path | None = None) -> dict[str, Any]:
-    storage_manifest(home, write=True)
-    out_dir = private_dir(destination or home.backups_dir)
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
-    target = out_dir / f"asble-state-{stamp}.tar.gz"
-    files = _state_paths(home, include_credentials)
-    info = {"format": BACKUP_FORMAT, "created_at": stamp, "home": str(home.root), "files": len(files),
-            "credentials_included": include_credentials,
-            "not_included": "model weights (reinstall with asble pull; the storage manifest lists them)"
-                            + ("" if include_credentials else "; credentials (provider tokens, remote keys)")}
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as archive:
+def is_encrypted_backup(path: Path) -> bool:
+    """True for a backup encrypted with a passphrase: named ``.gpg``, or starting as OpenPGP data."""
+    return looks_encrypted(path)
+
+
+def _write_archive(raw: IO[bytes], home: Home, files: list[Path], info: dict[str, Any]) -> None:
+    with tarfile.open(fileobj=raw, mode="w:gz") as archive:
         payload = json.dumps(info, indent=2).encode()
         entry = tarfile.TarInfo("asble-backup.json")
         entry.size, entry.mtime, entry.mode = len(payload), int(time.time()), 0o600
         archive.addfile(entry, io.BytesIO(payload))
         for path in files:
             archive.add(path, arcname=str(path.relative_to(home.root)), recursive=False)
+
+
+def _new_private_file(path: Path) -> IO[bytes]:
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
+
+
+def backup_create(home: Home, *, include_credentials: bool = False, destination: Path | None = None,
+                  passphrase: bytes | None = None) -> dict[str, Any]:
+    """Write a state backup.  With ``passphrase`` it is encrypted (``.tar.gz.gpg``), and the plain
+    archive exists only for a moment in a private folder inside ASBLE_HOME."""
+    if passphrase is not None:
+        gpg_command()  # without gpg, stop before anything is written
+    storage_manifest(home, write=True)
+    out_dir = private_dir(destination or home.backups_dir)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    name = f"asble-state-{stamp}.tar.gz"
+    encrypted = passphrase is not None
+    target = out_dir / (name + ENCRYPTED_SUFFIX if encrypted else name)
+    files = _state_paths(home, include_credentials)
+    info = {"format": BACKUP_FORMAT, "created_at": stamp, "home": str(home.root), "files": len(files),
+            "credentials_included": include_credentials, "encrypted": encrypted,
+            "not_included": "model weights (reinstall with asble pull; the storage manifest lists them)"
+                            + ("" if include_credentials else "; credentials (provider tokens, remote keys)")}
+    if passphrase is None:
+        with _new_private_file(target) as raw:
+            _write_archive(raw, home, files, info)
+    else:
+        if target.exists():
+            raise PlatformError(f"{target} exists; nothing was written")
+        work = Path(tempfile.mkdtemp(prefix=".backup-", dir=home.root))
+        try:
+            plain = work / name
+            with _new_private_file(plain) as raw:
+                _write_archive(raw, home, files, info)
+            encrypt_file(plain, target, passphrase, work_dir=work)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
     digest = file_sha256(target)
     (target.parent / (target.name + ".sha256")).write_text(f"{digest}  {target.name}\n", encoding="utf-8")
     return {"path": str(target), "sha256": digest, "bytes": target.stat().st_size, **info}
@@ -129,56 +177,98 @@ def _safe_members(archive: tarfile.TarFile) -> list[tarfile.TarInfo]:
     return members
 
 
-def backup_verify(path: Path) -> dict[str, Any]:
+def _check_sha256(path: Path) -> tuple[str, str | None]:
+    """The file's SHA-256 and the one recorded next to it (None without a ``.sha256`` file); a mismatch
+    is refused before the file is opened at all."""
     if not path.is_file():
         raise PlatformError(f"{path} does not exist")
     sidecar = path.parent / (path.name + ".sha256")
     digest = file_sha256(path)
     expected = (sidecar.read_text(encoding="utf-8").split() or [""])[0] if sidecar.exists() else None
-    if expected is not None and expected != digest:  # checked before the archive is opened at all
+    if expected is not None and expected != digest:
         raise PlatformError(f"the SHA-256 of {path.name} does not match {sidecar.name}: the backup may be damaged, "
                             "so it was not opened")
+    return digest, expected
+
+
+@contextlib.contextmanager
+def _plain_archive(path: Path, passphrase: bytes | None, work_dir: Path | None) -> Iterator[Path]:
+    """The backup's tar.gz: the file itself, or for an encrypted backup a decrypted copy in a private
+    folder inside ``work_dir``, removed afterwards."""
+    if not is_encrypted_backup(path):
+        yield path
+        return
+    if passphrase is None:
+        raise PlatformError(f"{path.name} is encrypted; its passphrase is needed to open it")
+    work = Path(tempfile.mkdtemp(prefix=".backup-", dir=work_dir))
     try:
-        with tarfile.open(path, "r:gz") as archive:
+        plain = work / "backup.tar.gz"
+        decrypt_file(path, plain, passphrase, work_dir=work)
+        yield plain
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _archive_info(archive_path: Path, shown: Path) -> tuple[dict[str, Any], int]:
+    """The backup's own record and its number of state files; refuses a foreign or unsafe archive."""
+    try:
+        with tarfile.open(archive_path, "r:gz") as archive:
             members = _safe_members(archive)
             names = archive.getnames()
             info_member = archive.extractfile("asble-backup.json") if "asble-backup.json" in names else None
             info = json.loads(info_member.read()) if info_member else None
     except (tarfile.TarError, OSError, EOFError, ValueError) as exc:
-        raise PlatformError(f"{path} cannot be read as a backup ({exc})") from exc
+        raise PlatformError(f"{shown} cannot be read as a backup ({exc})") from exc
     if not isinstance(info, dict) or info.get("format") != BACKUP_FORMAT:
-        raise PlatformError(f"{path} is not an Asble state backup")
-    return {"path": str(path), "sha256": digest, "sha256_matches": None if expected is None else expected == digest,
-            "files": len(members) - 1, "info": info}
+        raise PlatformError(f"{shown} is not an Asble state backup")
+    return info, len(members) - 1
 
 
-def backup_restore(home: Home, path: Path) -> dict[str, Any]:
-    check = backup_verify(path)  # refuses a damaged, foreign or unsafe archive
+def backup_verify(path: Path, *, passphrase: bytes | None = None, work_dir: Path | None = None) -> dict[str, Any]:
+    """Check a backup's SHA-256, then its contents.  The contents of an encrypted backup are checked
+    only with its passphrase (decrypted inside ``work_dir``); without it ``contents_checked`` is False."""
+    digest, expected = _check_sha256(path)
+    encrypted = is_encrypted_backup(path)
+    result: dict[str, Any] = {"path": str(path), "sha256": digest, "encrypted": encrypted,
+                              "sha256_matches": None if expected is None else expected == digest}
+    if encrypted and passphrase is None:
+        return {**result, "contents_checked": False, "files": None, "info": None}
+    with _plain_archive(path, passphrase, work_dir) as plain:
+        info, count = _archive_info(plain, path)
+    return {**result, "contents_checked": True, "files": count, "info": info}
+
+
+def backup_restore(home: Home, path: Path, *, passphrase: bytes | None = None) -> dict[str, Any]:
+    _check_sha256(path)
     root = home.root
+    if not root.is_dir():
+        private_dir(root)  # a new home; an existing one keeps its permissions
     aside = root / f".restore-previous-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}"
     restored = []
-    with tarfile.open(path, "r:gz") as archive:
-        for member in _safe_members(archive):
-            if member.name == "asble-backup.json" or member.isdir():
-                continue
-            target = root / member.name
-            if target.exists():
-                keep = aside / member.name
-                keep.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(target), str(keep))
-            target.parent.mkdir(parents=True, exist_ok=True)
-            source = archive.extractfile(member)
-            if source is None:
-                continue
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                shutil.copyfileobj(source, handle)
-            restored.append(member.name)
+    with _plain_archive(path, passphrase, root) as plain:
+        info, _ = _archive_info(plain, path)  # refuses a foreign or unsafe archive before anything is moved
+        with tarfile.open(plain, "r:gz") as archive:
+            for member in _safe_members(archive):
+                if member.name == "asble-backup.json" or member.isdir():
+                    continue
+                target = root / member.name
+                if target.exists():
+                    keep = aside / member.name
+                    keep.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(target), str(keep))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source = archive.extractfile(member)
+                if source is None:
+                    continue
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as handle:
+                    shutil.copyfileobj(source, handle)
+                restored.append(member.name)
     return {"restored": len(restored), "previous_files_moved_to": str(aside) if aside.exists() else None,
-            "backup": check["info"]}
+            "backup": info}
 
 
-_BACKUP_NAME = re.compile(r"asble-state-\d{8}-\d{6}\.tar\.gz")
+_BACKUP_NAME = re.compile(r"asble-state-\d{8}-\d{6}\.tar\.gz(?:\.gpg)?")
 
 
 def backup_prune(directory: Path, keep: int) -> list[str]:
@@ -203,5 +293,7 @@ def backup_list(home: Home) -> list[dict[str, Any]]:
     directory = home.backups_dir
     if not directory.is_dir():
         return []
-    return [{"path": str(p), "bytes": p.stat().st_size, "has_sha256": (p.parent / (p.name + ".sha256")).exists()}
-            for p in sorted(directory.glob("asble-state-*.tar.gz"), reverse=True)]
+    backups = (p for p in directory.glob("asble-state-*") if p.name.endswith((".tar.gz", ".tar.gz" + ENCRYPTED_SUFFIX))
+               and p.is_file())
+    return [{"path": str(p), "bytes": p.stat().st_size, "has_sha256": (p.parent / (p.name + ".sha256")).exists(),
+             "encrypted": is_encrypted_backup(p)} for p in sorted(backups, key=lambda p: p.name, reverse=True)]

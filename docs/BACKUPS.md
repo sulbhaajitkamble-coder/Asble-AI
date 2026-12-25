@@ -11,6 +11,9 @@ which models were installed, with their revisions.
 
 **Credentials are not in a backup** (provider tokens, remote API keys) unless you ask for them.
 
+**A backup can be encrypted with a passphrase** ([below](#encrypt-it)). Do that for every copy that
+leaves the machine.
+
 ## Make one
 
 ```bash
@@ -34,11 +37,44 @@ service user.
 * `--include-credentials` adds tokens and keys. Such an archive holds secrets: keep it as safely as the
   machine itself, and never put it in a repository or a shared folder.
 
-Keep a copy away from the machine. From your computer, with the server's real address:
+Keep a copy away from the machine, encrypted as described next. From your computer, with the
+server's real address:
 
 ```bash
-scp root@YOUR-SERVER:/opt/asble/backups/asble-state-*.tar.gz .
+scp root@YOUR-SERVER:/opt/asble/backups/asble-state-*.tar.gz.gpg .
 ```
+
+## Encrypt it
+
+```bash
+asble backup create --encrypt
+```
+
+It asks for a passphrase twice (at least 12 characters) and writes `asble-state-TIME.tar.gz.gpg`
+instead. On a client home, it printed:
+
+```
+backup ASBLE_HOME/backups/asble-state-20261225-081405.tar.gz.gpg (621 B, 2 files, encrypted)
+sha256 244440edcf12facc5129840bd3511b4178214b2399728d21b20288cc17fd7d3e
+not included: model weights (reinstall with asble pull; the storage manifest lists them); credentials (provider tokens, remote keys)
+it opens only with its passphrase: keep the passphrase somewhere other than this machine
+```
+
+* **Keep the passphrase away from the machine**, in a password manager. Nobody can restore the
+  backup without it, Asble included, and a passphrase kept only on the server is lost with the server.
+* `asble backup new-passphrase FILE` writes a new random passphrase (32 characters) to a new file
+  that only you can read, and shows it once so you can save it.
+* `--passphrase-file FILE` reads the passphrase from the first line of a file instead of asking. A
+  file that other users can read is refused: `chmod 600 FILE` first.
+* GnuPG (`gpg`) does the encryption. Ubuntu servers usually have it; if not, `sudo apt install gnupg`.
+  The file is standard OpenPGP: AES-256, the key made from the passphrase with salted, iterated
+  SHA-512 (the highest count OpenPGP allows), and an integrity check. Any gpg opens it without Asble:
+  `gpg --decrypt FILE > backup.tar.gz`. Tested here with GnuPG 2.4.4, the version in Ubuntu 24.04;
+  not yet with 2.2, the version in Ubuntu 22.04.
+* The plain archive exists only for a moment, in a private folder inside ASBLE_HOME, where the state
+  it holds already lives. It is never written to the `--to` folder, which may be a disk that leaves
+  the machine.
+* `--include-credentials` with `--encrypt` is the safe way to keep tokens and keys in a backup.
 
 ## Each night
 
@@ -65,7 +101,23 @@ systemctl list-timers asble-backup.timer
   different unit of the same name unless you add `--force`.
 * `journalctl -u asble-backup.service` shows the last run.
 
-The two units pass `systemd-analyze verify`. The timer has not yet run on the VPS.
+To encrypt each nightly backup, make the passphrase file first. It shows the passphrase once: save it
+in your password manager.
+
+```bash
+sudo asble backup new-passphrase /etc/asble/backup-passphrase
+```
+
+```bash
+sudo asble backup timer --encrypt --write /etc/systemd/system
+```
+
+The file stays readable by root only. systemd reads it and hands it to the backup as a credential
+(`LoadCredential=`), which the `asble` user can read only while the backup runs.
+`--passphrase-file FILE` names another file.
+
+The units, with and without `--encrypt`, pass `systemd-analyze verify`. The timer has not yet run on
+the VPS.
 
 ## Check and list them
 
@@ -85,6 +137,13 @@ It answered:
 ASBLE_HOME/backups/asble-state-20261223-194346.tar.gz: 3 files, sha256 matches; made 20261223-194346
 ```
 
+An encrypted backup's contents are checked only with its passphrase: typed in a terminal, or
+`--passphrase-file FILE`. Without one, `verify` checks the SHA-256 alone and says so:
+
+```
+ASBLE_HOME/backups/asble-state-20261225-081405.tar.gz.gpg: encrypted, sha256 matches; its contents were not checked (add --passphrase-file FILE, or run it in a terminal to type the passphrase)
+```
+
 ## Restore
 
 ```bash
@@ -101,6 +160,13 @@ restart the server to use them (sudo systemctl restart asble-server)
 
 **Nothing is deleted.** Every file a restore replaces is first moved to `.restore-previous-TIME/`, so a
 restore can be undone by moving those files back. Files the backup does not hold are left as they are.
+
+An encrypted backup asks for its passphrase, or takes `--passphrase-file FILE`. A wrong passphrase, or
+a file changed since it was made, is refused before anything is moved:
+
+```
+asble backup: the passphrase is wrong for asble-state-20261225-081405.tar.gz.gpg; nothing was read from it
+```
 
 ## Move to a new server
 

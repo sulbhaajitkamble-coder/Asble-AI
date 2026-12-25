@@ -278,7 +278,7 @@ Documents are data, not instructions | Passages are marked as reference data whe
 Personal data flag in datasets | Dataset manifests flag personal data for review | Personal data is never used unnoticed | data/ | S | | P0 | A manifest with personal data needs the owner's review | I
 Retention for usage records | Delete usage records older than a set period | Less data kept | services/usage.py | S | | P2 | Records older than the period are removed | N
 Encrypted conversations | Encrypt saved conversations at rest | A stolen laptop reveals nothing | | M | Key management on the client | P2 | Saved conversations cannot be read without the key | N
-Encrypted backups | Encrypt backup archives | Backups can be stored off the machine safely | BACKUP | M | | P1 | A backup cannot be restored without its passphrase | N
+Encrypted backups | Encrypt backup archives | Backups can be stored off the machine safely | BACKUP | M | | P1 | A backup cannot be restored without its passphrase | I
 Do-not-store flag | A request flag that keeps even counts out of the ledger | Extra-private requests | | S | Still rate limited | P3 | A flagged request leaves no ledger line | N
 Export my data | Export all of one user's conversations and settings | Portability | SESSIONS | S | | P2 | One command writes everything to an archive | N
 Wipe command | Remove all state after confirmation | A clean exit | | S | Needs a separate confirmation | P2 | After wiping, the home holds nothing of the owner's | N
