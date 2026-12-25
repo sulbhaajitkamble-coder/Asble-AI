@@ -35,9 +35,9 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -47,7 +47,7 @@ from starlette.types import Message as ASGIMessage
 
 from foundation_model.core.errors import FoundationModelError, ToolValidationError
 from foundation_model.core.metadata import __version__
-from foundation_model.services.audit import AuditLog
+from foundation_model.services.audit import AuditLog, parse_since
 from foundation_model.services.keys import KeyRecord, KeyStore
 from foundation_model.services.manager import Busy, ModelManager, NotEnoughMemory
 from foundation_model.services.monitor import CpuSampler, headroom_report, snapshot, storage_report
@@ -565,11 +565,12 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 ctx.auth_failures.take(address)
                 sent = token.strip()
                 known = ctx.keys.identify(sent) if scheme.lower() == "bearer" and sent.startswith("asb_") else None
+                rid = str(getattr(request.state, "request_id", ""))
                 if known is not None:  # a key that was real: still in use after it ended, perhaps by someone else
-                    ctx.audit.event("auth_failed", client=address, path=request.url.path, key_name=known.name,
-                                    key_id=known.id, sent=f"the {known.state} key {known.name}")
+                    ctx.audit.event("auth_failed", client=address, path=request.url.path, request_id=rid,
+                                    key_name=known.name, key_id=known.id, sent=f"the {known.state} key {known.name}")
                 else:
-                    ctx.audit.event("auth_failed", client=address, path=request.url.path,
+                    ctx.audit.event("auth_failed", client=address, path=request.url.path, request_id=rid,
                                     sent="nothing" if not sent else ("an unknown Asble key" if sent.startswith("asb_")
                                                                      else "not an Asble key"))
                 if known is not None and known.state == "expired":
@@ -577,7 +578,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                    "one", "authentication_error", "expired_api_key")
                 raise APIError(401, "missing or invalid API key", "authentication_error", "invalid_api_key")
             if not record.allows(scope):
-                ctx.audit.event("scope_denied", client=address, path=request.url.path, key_name=record.name,
+                ctx.audit.event("scope_denied", client=address, path=request.url.path,
+                                request_id=str(getattr(request.state, "request_id", "")), key_name=record.name,
                                 scope=scope)
                 raise APIError(403, f"this key does not have the {scope} scope", "permission_error", "insufficient_scope")
             wait = ctx.limiter.take(record.id)
@@ -1093,7 +1095,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 "note": "a rule-based decision; nothing was generated or sent"}
 
     @app.post("/api/v1/server/models/load")
-    async def load_model(req: LoadRequest, key: KeyRecord = admin_key) -> dict[str, Any]:
+    async def load_model(req: LoadRequest, request: Request, key: KeyRecord = admin_key) -> dict[str, Any]:
         from foundation_model.conversation.messages import Message
 
         decision = decide(req.model, [Message("user", "")], _Options(key_id=key.id, context=req.context), False,
@@ -1107,30 +1109,36 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         except Exception as exc:
             code, message, kind = _platform_error(exc)
             raise APIError(code, message, kind) from exc
-        ctx.audit.event("admin_load", key_name=key.name, model=decision.model)
+        ctx.audit.event("admin_load", request_id=request_id(request), key_name=key.name, model=decision.model)
         return {"loaded": status, "route": decision.public(here=ctx.here())}
 
     @app.post("/api/v1/server/models/unload")
-    async def unload_model(key: KeyRecord = admin_key) -> dict[str, Any]:
+    async def unload_model(request: Request, key: KeyRecord = admin_key) -> dict[str, Any]:
         try:
             had = await run_in_threadpool(ctx.manager.unload)
         except Busy as exc:
             raise APIError(429, str(exc), "rate_limit_error") from exc
-        ctx.audit.event("admin_unload", key_name=key.name)
+        ctx.audit.event("admin_unload", request_id=request_id(request), key_name=key.name)
         return {"unloaded": had}
 
     @app.post("/api/v1/server/profile")
-    async def select_profile(req: ProfileRequest, key: KeyRecord = admin_key) -> dict[str, Any]:
+    async def select_profile(req: ProfileRequest, request: Request, key: KeyRecord = admin_key) -> dict[str, Any]:
         try:
             profile = ctx.router.profiles.use(req.profile)
         except PlatformError as exc:
             raise APIError(404, str(exc)) from exc
-        ctx.audit.event("profile_selected", key_name=key.name, profile=profile.name)
+        ctx.audit.event("profile_selected", request_id=request_id(request), key_name=key.name, profile=profile.name)
         return {"selected": profile.name, "title": profile.title}
 
     @app.get("/api/v1/server/audit")
-    async def audit_tail(count: int = 50, key: KeyRecord = admin_key) -> dict[str, Any]:
-        return {"events": ctx.audit.tail(max(1, min(count, 500)))}
+    async def audit_tail(count: int = 50, kind: Annotated[list[str] | None, Query()] = None, since: str | None = None,
+                         key_name: str | None = None, key: KeyRecord = admin_key) -> dict[str, Any]:
+        try:
+            start = parse_since(since) if since else None
+            events = ctx.audit.search(kinds=kind, since=start, key_name=key_name or None, limit=max(1, min(count, 500)))
+        except PlatformError as exc:
+            raise APIError(400, str(exc)) from exc
+        return {"events": events}
 
     return app
 

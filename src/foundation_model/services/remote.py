@@ -18,7 +18,7 @@ import os
 import re
 import time
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -255,9 +255,15 @@ class RemoteClient:
         """Free the loaded model's memory."""
         return as_dict(self._request("POST", "/api/v1/server/models/unload", timeout=300))
 
-    def audit(self, count: int = 50) -> list[dict[str, Any]]:
-        """The server's latest audit events (never keys or conversations)."""
-        data = as_dict(self._request("GET", f"/api/v1/server/audit?count={max(1, min(int(count), 500))}", timeout=30))
+    def audit(self, count: int = 50, *, kinds: Sequence[str] | None = None, since: str | None = None,
+              key_name: str | None = None) -> list[dict[str, Any]]:
+        """The server's latest audit events (never keys or conversations), optionally only those of some
+        kinds, since a time (``1d``, ``2026-12-24``) or naming one key."""
+        query: list[tuple[str, str]] = [("count", str(max(1, min(int(count), 500))))]
+        query += [("kind", kind) for kind in kinds or ()]
+        query += [("since", since)] if since else []
+        query += [("key_name", key_name)] if key_name else []
+        data = as_dict(self._request("GET", "/api/v1/server/audit?" + urllib.parse.urlencode(query), timeout=30))
         events = data.get("events")
         return [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
 

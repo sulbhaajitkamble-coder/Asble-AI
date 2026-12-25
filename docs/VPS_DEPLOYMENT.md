@@ -84,6 +84,25 @@ sudo journalctl -u asble-server -f
 sudo asble server status
 ```
 
+The audit log records refused keys, key changes, model loads and profile changes, never a key or a
+conversation. Search it by kind of event, time and key:
+
+```bash
+sudo asble server logs --kind auth_failed --since 1d
+```
+
+`--kind` can be repeated; `--since` takes `30m`, `12h`, `1d` or `2w` back from now, or a UTC date or
+time; `--key NAME` keeps the events naming that key; `-n 100` shows more (40 by default, the newest).
+The search reads the rotated files (`audit.1.jsonl` to `audit.5.jsonl`) too. Real output from a scratch
+home, after a key was rotated:
+
+```
+2026-12-25T08:30:37Z  key_revoked          key_id=c17bd964 key_name=laptop rotated_to=6133b851
+```
+
+An event written while the server answered a request carries that request's id, the same value as
+the response's `X-Request-ID` header, so a client's error can be matched to its log entry.
+
 The service starts again by itself after a crash or a reboot. `asble server status` shows whether the
 server answers, the selected profile, the installed models, how many keys are active, whether external
 routing is on, and this month's usage.
@@ -200,7 +219,7 @@ asble remote profile use max --server vps-admin
 
 `asble remote load asble-max --server vps-admin` loads the model before the first question,
 `asble remote unload --server vps-admin` frees its memory, and `asble remote logs --server vps-admin`
-shows the audit log. `asble remote profile list` works with either key. Keep the admin key on your
+shows the audit log (with the same `--kind`, `--since` and `--key` filters as `asble server logs`). `asble remote profile list` works with either key. Keep the admin key on your
 own computer only: with it, anyone can change what the server runs.
 
 ### Optional: HTTPS through a reverse proxy

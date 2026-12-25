@@ -47,7 +47,7 @@ message. `sudo asble server keys rotate NAME` replaces a key in one step.
 | POST | `/api/v1/server/models/load` | admin | load a model on the server (`{"model": "qwen3-4b"}`) |
 | POST | `/api/v1/server/models/unload` | admin | free the memory |
 | POST | `/api/v1/server/profile` | admin | select the default profile (`{"profile": "max"}`) |
-| GET | `/api/v1/server/audit` | admin | the latest audit-log events |
+| GET | `/api/v1/server/audit` | admin | the latest audit-log events (`?count=` up to 500; filters: `kind=` repeatable, `since=1d` or a UTC date or time, `key_name=`; a bad filter is 400) |
 
 ## Chat
 

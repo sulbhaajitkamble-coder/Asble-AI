@@ -313,17 +313,32 @@ def _server_usage(args: argparse.Namespace) -> int:
     return 0
 
 
-def _server_logs(args: argparse.Namespace) -> int:
-    from foundation_model.services.audit import AuditLog
-
-    events = AuditLog(_home(args).audit_dir).tail(args.lines)
+def _print_events(events: list[dict[str, Any]], args: argparse.Namespace) -> int:
     if args.json:
         _json(events)
         return 0
+    if not events and (args.kind or args.since or args.key):
+        print("no event matches")
     for event in events:
         rest = " ".join(f"{k}={v}" for k, v in event.items() if k not in ("ts", "event"))
         print(f"{event.get('ts')}  {event.get('event'):<20} {rest}")
     return 0
+
+
+def _server_logs(args: argparse.Namespace) -> int:
+    from foundation_model.services.audit import AuditLog, parse_since
+
+    since = parse_since(args.since) if args.since else None
+    events = AuditLog(_home(args).audit_dir).search(kinds=args.kind, since=since, key_name=args.key, limit=args.lines)
+    return _print_events(events, args)
+
+
+def _add_event_filters(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--kind", action="append", metavar="EVENT",
+                         help="only this kind of event, such as auth_failed (repeat for more)")
+    command.add_argument("--since", metavar="WHEN", help="only events from then on: 30m, 12h, 1d or 2w back, or a UTC "
+                         "date (2026-12-24) or time (2026-12-24T18:00:00Z)")
+    command.add_argument("--key", metavar="NAME", help="only events naming this API key")
 
 
 def _server_unit(args: argparse.Namespace) -> int:
@@ -386,7 +401,8 @@ def build_server(parser: argparse.ArgumentParser, group: Group) -> None:
     usage.add_argument("--month", help="YYYY-MM (default: this month)")
     logs = _cmd(sub, group, "logs", "The audit log: keys refused, models loaded, settings changed.", _server_logs,
                 json_output=True)
-    logs.add_argument("-n", "--lines", type=int, default=40)
+    logs.add_argument("-n", "--lines", type=int, default=40, help="at most this many events, the newest (default 40)")
+    _add_event_filters(logs)
     unit = _cmd(sub, group, "unit", "Print the systemd unit (the VPS installer writes it).", _server_unit)
     unit.add_argument("--launcher", default="/usr/local/bin/asble")
     unit.add_argument("--user", default="asble")
@@ -1033,14 +1049,14 @@ def _remote_unload(args: argparse.Namespace) -> int:
 
 
 def _remote_logs(args: argparse.Namespace) -> int:
-    events = _admin_call(args, lambda client: client.audit(args.lines))
-    if args.json:
-        _json(events)
-        return 0
-    for event in events:
-        rest = " ".join(f"{k}={v}" for k, v in event.items() if k not in ("ts", "event"))
-        print(f"{event.get('ts')}  {event.get('event'):<20} {rest}")
-    return 0
+    from foundation_model.services.audit import check_kinds, parse_since
+
+    check_kinds(args.kind)  # refused here, before anything is sent
+    if args.since:
+        parse_since(args.since)
+    events = _admin_call(args, lambda client: client.audit(args.lines, kinds=args.kind, since=args.since,
+                                                           key_name=args.key))
+    return _print_events(events, args)
 
 
 def _remote_usage(args: argparse.Namespace) -> int:
@@ -1362,7 +1378,8 @@ def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
     unload = _cmd(sub, group, "unload", "Free the server's model memory (admin key).", _remote_unload)
     logs = _cmd(sub, group, "logs", "The server's audit log: keys refused, models loaded, settings changed "
                                     "(admin key).", _remote_logs, json_output=True)
-    logs.add_argument("-n", "--lines", type=int, default=40)
+    logs.add_argument("-n", "--lines", type=int, default=40, help="at most this many events, the newest (default 40)")
+    _add_event_filters(logs)
     for command in (load, unload, logs):
         command.add_argument("--server", help="which server (default: the one selected with asble remote use)")
     chat = _cmd(sub, group, "chat", "Chat with the server's models (streamed; answers are labelled REMOTE).",
@@ -2068,8 +2085,7 @@ def _tools_run(args: argparse.Namespace) -> int:
 def _tools_log(args: argparse.Namespace) -> int:
     from foundation_model.services.audit import AuditLog
 
-    entries = [e for e in AuditLog(_home(args).audit_dir).tail(1_000_000) if e.get("event") == "tool_call"]
-    entries = entries[-args.lines:] if args.lines > 0 else []
+    entries = AuditLog(_home(args).audit_dir).search(kinds=["tool_call"], limit=args.lines) if args.lines > 0 else []
     if args.json:
         _json(entries)
         return 0

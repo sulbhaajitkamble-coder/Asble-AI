@@ -229,7 +229,9 @@ server log.
   token or prompt text. Entries name the API key involved by its name (`key_name`). A refused key
   that was once real, revoked or expired, is named in its `auth_failed` entry: a retired key still in
   use may have been copied. The usage ledger records each request's key id, from which
-  `asble server keys list` shows when each key was last used.
+  `asble server keys list` shows when each key was last used. Events written while answering a
+  request carry its `request_id` (the response's `X-Request-ID`). `asble server logs` searches the
+  current and rotated files by kind, time and key name; the admin API takes the same filters.
 * **The service.** systemd runs it as the system user `asble` (no login), with `NoNewPrivileges`,
   `ProtectSystem=strict` (it may write only `/opt/asble`), `ProtectHome`, `PrivateTmp`,
   `PrivateDevices`, no capabilities, restricted address families and namespaces, `UMask=0077`, and a

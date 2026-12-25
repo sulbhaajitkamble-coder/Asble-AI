@@ -132,7 +132,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | | Group | Commands | Status |
 |---|---|---|---|
 | A | MAIN (`dashboard`, alias `home`) | `chat`, `run`, `help`, `dashboard [--server NAME]` | IMPLEMENTED |
-| B | SERVER | `server start`, `status`, `health`, `config`, `keys create\|list\|rotate\|revoke` (with `--expires`), `usage`, `logs`, `unit` | IMPLEMENTED |
+| B | SERVER | `server start`, `status`, `health`, `config`, `keys create\|list\|rotate\|revoke` (with `--expires`), `usage`, `logs` (`--kind`, `--since`, `--key`), `unit` | IMPLEMENTED |
 | C | VPS | `vps audit` (read-only; run it on the server) | IMPLEMENTED |
 | C | UPDATE | `update` (`--check`, `--rollback`, `--reinstall`): the Linux installer's code, after showing what changes; run it with sudo | IMPLEMENTED |
 | D | MODELS (`model`, alias `registry`) | `models`, `pull`, `rm`, `info`, `default`, `doctor`, `bench`, `model registry`, `model verify` | IMPLEMENTED |
