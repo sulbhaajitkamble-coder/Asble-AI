@@ -26,14 +26,19 @@ full path. On Windows, the installer adds Asble to your user PATH: open a new te
 chat".** This is a client install (`ASBLE_MODE=client`), which has no local models. Use `asble remote ...`.
 For local models too, install with `ASBLE_MODE=full`.
 
-**An update broke something.** Go back to the previous version. Models, settings and keys are not
-touched:
+**An update broke something.** Go back to the previous version with `sudo asble update --rollback`, or
+with the install command below. Models, settings and keys are not touched:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash -s -- --rollback
 ```
 
 On Windows, run the installer again with `ASBLE_ACTION=rollback`.
+
+**`asble update` says the installer stopped.** The code was updated but not installed: the
+installer's last lines say why (often pypi.org or huggingface.co could not be reached). When that is
+fixed, `sudo asble update --reinstall` runs the installer again; `sudo asble update --rollback` goes
+back instead.
 
 ## The server
 

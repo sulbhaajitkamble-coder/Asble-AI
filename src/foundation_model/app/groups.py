@@ -2156,6 +2156,70 @@ def build_vps(parser: argparse.ArgumentParser, group: Group) -> None:
          _vps_audit, json_output=True)
 
 
+# ======================================================================================== C UPDATE
+def _update(args: argparse.Namespace) -> int:
+    from foundation_model.services import update as updates
+
+    if args.json and not args.check:
+        raise PlatformError("--json shows the plan only: add --check")
+    inst = updates.find_installation(args.prefix, args.bin_dir)
+    updates.require_write_access(inst)
+    if args.reinstall:
+        plan = updates.plan_reinstall(inst)
+    elif args.rollback:
+        plan = updates.plan_rollback(inst)
+    else:
+        plan = updates.plan_update(inst, timeout=args.timeout)
+    if args.json:
+        _json(plan.to_dict())
+        return 0
+    print(updates.describe(plan))
+    if args.check or plan.up_to_date:
+        return 0
+    updates.require_model(inst)
+    if not args.yes:
+        question = {"update": f"Update Asble from {plan.current[:12]} to {plan.target[:12]}?",
+                    "rollback": f"Go from {plan.current[:12]} to {plan.target[:12]}?",
+                    "reinstall": f"Run the installer again for {plan.current[:12]}?"}[plan.action]
+        if not sys.stdin.isatty():
+            raise PlatformError("add --yes to go ahead without the question; nothing was changed")
+        if input(f"{question} [y/N] ").strip().lower() not in ("y", "yes"):
+            print("nothing was changed")
+            return 1
+    code = updates.apply(plan, skip_test=args.skip_test)
+    if code != 0:
+        moved = "" if plan.action == "reinstall" else f"; the code in {inst.src} is now {plan.target[:12]}"
+        back = "" if plan.action == "reinstall" else "; to go back instead: sudo asble update --rollback"
+        print(f"asble update: the installer stopped (exit {code}){moved}.  When the cause is fixed (its last lines "
+              f"above say what it was), run: sudo asble update --reinstall{back}", file=sys.stderr)
+        return code
+    print({"update": f"updated from {plan.current[:12]} to {plan.target[:12]} (sudo asble update --rollback goes back)",
+           "rollback": f"now at {plan.target[:12]}; sudo asble update --rollback returns to {plan.current[:12]}, and "
+                       "sudo asble update goes to the newest version",
+           "reinstall": f"installed {plan.current[:12]} again"}[plan.action])
+    return 0
+
+
+def build_update(parser: argparse.ArgumentParser, group: Group) -> None:
+    parser.description = (f"{group.letter}  {group.title}: download the newest version of the code from where it was "
+                          "installed from, show what changes, and install it after you agree.  Models, adapters, "
+                          "settings, API keys and conversations are kept.  Run it as root: sudo asble update")
+    parser.set_defaults(func=_update)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--rollback", action="store_true",
+                        help="go back to the code from before the last update (doing it again goes forward)")
+    action.add_argument("--reinstall", action="store_true",
+                        help="run the installer again for the installed code (after an update whose installer stopped)")
+    parser.add_argument("--check", action="store_true", help="show what would change, and change nothing")
+    parser.add_argument("--yes", action="store_true", help="go ahead without the question")
+    parser.add_argument("--skip-test", action="store_true", help="no test question after installing")
+    parser.add_argument("--timeout", type=float, default=120.0,
+                        help="seconds to download the newest version (default 120)")
+    parser.add_argument("--prefix", help="where the installer put Asble (default: where this program runs from)")
+    parser.add_argument("--bin-dir", help="where its asble command is (default: found on PATH)")
+    parser.add_argument("--json", action="store_true", help="with --check: what would change, as JSON")
+
+
 def build_security(parser: argparse.ArgumentParser, group: Group) -> None:
     sub = _sub(parser, group)
     _cmd(sub, group, "audit", "Check settings, keys, file permissions, routing and plugins (changes nothing).",
@@ -2409,6 +2473,8 @@ GROUPS: list[Group] = [
     Group("B", "server", "SERVER", IMPLEMENTED, "run the Asble server; keys, usage, logs, systemd unit",
           build=build_server),
     Group("C", "vps", "VPS", IMPLEMENTED, "read-only audit of the server machine (run it there)", build=build_vps),
+    Group("C", "update", "UPDATE", IMPLEMENTED, "update the installed code after showing what changes, or go back "
+          "(Linux installer; sudo asble update)", build=build_update),
     Group("D", "model", "MODELS", IMPLEMENTED, "installed model registry and verification",
           aliases=("registry",), build=build_model, existing=("models", "pull", "rm", "info", "default", "doctor",
                                                               "bench")),

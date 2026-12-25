@@ -245,15 +245,29 @@ Details: [PRODUCT_PROFILES.md](PRODUCT_PROFILES.md), [MODEL_ROUTING.md](MODEL_RO
 
 | Do | Command |
 |---|---|
-| update the code (models, keys, settings and conversations are kept) | `curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh \| sudo bash` |
-| go back to the code from before the last update | the same with `bash -s -- --rollback` |
+| see what an update would change, changing nothing | `sudo asble update --check` |
+| update the code (models, keys, settings and conversations are kept) | `sudo asble update`: it shows what changes and asks first. Or run the install command again: `curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh \| sudo bash` |
+| go back to the code from before the last update | `sudo asble update --rollback`, or the install command with `bash -s -- --rollback` |
 | stop and remove the service only (data and user are kept) | the same with `bash -s -- --remove-server` |
 | remove the program, service and command (data is kept) | the same with `bash -s -- --uninstall` |
 | remove everything, models and keys included | after `--uninstall`: `sudo rm -rf /opt/asble`, and `sudo userdel asble` |
 
 An update that changes the code records the version it replaced, so `--rollback` can go back to it.
-Rolling back twice goes forward again. Updates never touch `/opt/asble/models`, the adapter, the
-settings, the API key hashes or the conversations.
+Rolling back twice goes forward again. `asble update` and the install command keep the same record,
+so either one can roll back the other's update. Updates never touch `/opt/asble/models`, the adapter,
+the settings, the API key hashes or the conversations.
+
+`sudo asble update` first downloads the newest version into `/opt/asble/src` and changes nothing
+else. It lists the new commits, newest first, with how many files and lines change, and says when the
+dependencies change: the installer then installs them from pypi.org. Only after your yes (or with
+`--yes`) does it move the code forward and run the new version's installer. The installer checks the
+installed model, installs the code, restarts the server if one is installed and asks one test
+question (`--skip-test` skips it). If the installer stops, say because pypi.org cannot be reached, the
+code stays at the new version: fix the cause and run `sudo asble update --reinstall`, or go back with
+`sudo asble update --rollback`. It refuses to update when files in `/opt/asble/src` were changed by
+hand, or when the published history no longer contains the installed version. It runs as root, as the
+installer does. On a server machine, the `asble` command runs root's other commands as the server's
+own user, but not `update`.
 
 Those are updates of Asble. The system's own security updates are a separate matter:
 `sudo asble vps audit` says whether the machine installs them by itself (on Ubuntu and Debian,

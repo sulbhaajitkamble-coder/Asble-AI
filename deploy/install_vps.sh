@@ -277,8 +277,9 @@ cat > "$LAUNCHER.new" <<EOF
 echo 1000 > /proc/self/oom_score_adj 2>/dev/null || true
 export ASBLE_SHARED_HOME="\${ASBLE_SHARED_HOME:-$PREFIX}"
 # On a machine that runs the Asble server, root's asble commands run as the server's own user, so
-# the files they write (keys, settings, models) stay readable by the server.
-if [ "\$(id -u)" = 0 ] && [ -f "$SERVER_MARKER" ] && command -v runuser >/dev/null 2>&1; then
+# the files they write (keys, settings, models) stay readable by the server.  "asble update" stays
+# root's: it updates the code, which belongs to root, and runs this installer, as install.sh does.
+if [ "\$(id -u)" = 0 ] && [ -f "$SERVER_MARKER" ] && [ "\${1:-}" != update ] && command -v runuser >/dev/null 2>&1; then
   umask 077
   exec runuser -u $SERVICE_USER -- env HOME="$PREFIX" ASBLE_HOME="\${ASBLE_HOME:-$PREFIX}" \\
     ASBLE_SHARED_HOME="\$ASBLE_SHARED_HOME" "$VENV/bin/asble" "\$@"

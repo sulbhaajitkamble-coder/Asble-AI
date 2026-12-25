@@ -209,14 +209,16 @@ medium model in bf16, and only to the exact weights it was trained on.
 
 ## Updating and removing
 
-To update, run the install command again (Linux or Windows). If you installed by hand on Linux:
+To update, run the install command again (Linux or Windows). On Linux, `sudo asble update` does the
+same, but first shows what changes and asks (`sudo asble update --check` only shows it). If you
+installed by hand on Linux:
 
 ```bash
 cd ~/asble && git pull && sudo bash deploy/install_vps.sh
 ```
 
 An update changes only the code: models, the adapter, settings, keys and conversations are kept. To
-go back to the code from before the last update:
+go back to the code from before the last update, `sudo asble update --rollback`, or:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash -s -- --rollback

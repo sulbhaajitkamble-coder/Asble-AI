@@ -16,8 +16,15 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   HTTPS, host allowlist, size limit) and no command calls it. There is no web scraping.
 * **The `asble` app reaches the network only when you ask it to**: `asble pull` (it shows the
   size, licence and source and asks first; every file is checked against a pinned SHA-256),
-  `asble hub` (read-only Hugging Face queries, no token sent), `asble remote` (your own server), and
-  external providers, which are off by default (section 8).
+  `asble hub` (read-only Hugging Face queries, no token sent), `asble remote` (your own server),
+  `asble update` (below), and external providers, which are off by default (section 8).
+* **`asble update`** downloads code only from the origin the installer cloned from, and runs nothing
+  it downloaded until you have seen the new commits, the size of the change and whether the
+  dependencies change, and said yes (or passed `--yes`). It only moves forward along the published
+  history, refuses when files in the installed code were changed by hand, and never asks git for a
+  password. It then runs the new version's installer as root, which is the trust the one-command
+  installer asks for in the first place. The launcher keeps `update` root's on a server machine,
+  where root's other `asble` commands run as the server's own user.
 * **The test suite blocks sockets.** A fixture refuses any non-loopback connection, so a test
   that tried to reach the network would fail. A second fixture makes every optimiser
   `step()` raise, so no test can update weights; backpropagation tests compute gradients only.
