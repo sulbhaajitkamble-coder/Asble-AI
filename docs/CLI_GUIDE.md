@@ -24,7 +24,7 @@ shows one group, and `asble help LETTER` shows the groups filed under that lette
 | `asble pull MODEL` / `asble rm MODEL` | download, verify and convert a model (asks first) / delete one (asks first) |
 | `asble info MODEL` | where a model comes from: publisher, licence, revision, files and hashes |
 | `asble default MODEL` | the model plain `asble` starts |
-| `asble doctor` | this computer's processor, memory and disk, and which models fit |
+| `asble doctor` | this computer's processor, memory, swap and disk; each installed model against the free memory (fits, tight, only with swap, too big now); a warning when less than 10% of the disk is free; which catalog models fit |
 | `asble bench [MODEL]` | measure reading and writing speed here (`--save` keeps the result, `--history` lists the saved ones) |
 
 Useful options for `asble` and `asble run`:

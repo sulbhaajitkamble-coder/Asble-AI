@@ -163,6 +163,24 @@ own bf16 products" on such a CPU, `FM_BF16_MATH` is set to `native`; unset it. W
 at a time) is not changed. An int8 copy can write faster than bf16 on these CPUs. Compare the
 copies with `asble bench`, then keep the faster one.
 
+### `asble doctor` says a model fits "only with swap"
+
+The model needs more than the memory that is free, but less than the free memory and the free swap
+together. It would run, but the system would move parts of it to the disk and back while it writes,
+so answers would crawl. The server does not load it (it loads a model only if it needs at most 90%
+of the free memory). Close other programs, use a smaller copy (`asble pull NAME --precision int4`),
+or use a smaller model. "too big now" means it does not fit even with swap. Where there is no swap
+and a model fits only tightly, the doctor says so: if memory runs out then, the system ends a
+program instead of slowing down. The server's service has its own memory limit and no swap
+(`MemoryMax`, `MemorySwapMax=0`): if it goes over that limit, only the Asble service is stopped,
+and systemd starts it again.
+
+### `asble doctor` or `asble storage status` warns that the disk is nearly full
+
+Less than 10% of the disk that holds `ASBLE_HOME` is free. Downloads, updates, backups and logs can
+then fail part way. `asble storage status` lists what Asble keeps there. `asble rm NAME` removes a
+model you no longer use, and old backups can be removed from the `backups` folder it lists.
+
 ## External providers
 
 **`external routing is off (the default; asble router external on)`.** Nothing is sent outside your

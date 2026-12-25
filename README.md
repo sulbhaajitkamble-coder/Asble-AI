@@ -72,7 +72,7 @@ problems: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 | `asble default big` | make plain `asble` start that model |
 | `asble rm big` | delete a downloaded model |
 | `asble code FOLDER` | coding mode: the chat reads and writes only inside that folder, asks before replacing a file, and never runs the code it writes |
-| `asble doctor` | this computer: processor, memory, disk, and which models fit |
+| `asble doctor` | this computer: processor, memory, swap, disk, and which models fit |
 | `asble bench` | measure how fast the model reads and writes on this computer |
 | `asble help` | every command, in groups A to T; `asble help server` shows one group |
 

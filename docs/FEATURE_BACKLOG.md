@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **515 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 292 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 172 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 294 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 170 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -14,7 +14,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | # | Category | Features | IMPLEMENTED | PARTIALLY IMPLEMENTED | INTERFACE ONLY | NOT IMPLEMENTED | EXPERIMENTAL |
 |---:|---|---:|---:|---:|---:|---:|---:|
 | 1 | [Server core](#1-server-core) | 17 | 13 | 1 | 0 | 3 | 0 |
-| 2 | [VPS deployment and operations](#2-vps-deployment-and-operations) | 17 | 4 | 9 | 0 | 4 | 0 |
+| 2 | [VPS deployment and operations](#2-vps-deployment-and-operations) | 17 | 6 | 9 | 0 | 2 | 0 |
 | 3 | [Model registry and storage](#3-model-registry-and-storage) | 17 | 11 | 2 | 0 | 4 | 0 |
 | 4 | [Hugging Face Hub discovery](#4-hugging-face-hub-discovery) | 17 | 10 | 1 | 0 | 6 | 0 |
 | 5 | [Inference engine](#5-inference-engine) | 18 | 11 | 1 | 0 | 6 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 12 | 1 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **515** | **292** | **41** | **1** | **172** | **9** |
+| | **All** | **515** | **294** | **41** | **1** | **170** | **9** |
 
 By priority: P0 136, P1 117, P2 160, P3 102.
 
@@ -226,7 +226,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: install.sh, deploy/install_vps.sh, systemd
   - Security: Needs local access to the server's home
   - Done when: The output matches the server's state
-- **DEPLOY-013 Swap warning**: NOT IMPLEMENTED · P2 · complexity S
+- **DEPLOY-013 Swap warning**: IMPLEMENTED · P2 · complexity S
   - Purpose: Warn when a model would only fit with swap
   - Benefit: Avoids answers that crawl
   - Depends on: app/system.py
@@ -238,7 +238,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: services/vps.py
   - Security: Read-only
   - Done when: `asble vps audit` shows the setting
-- **DEPLOY-015 Disk space warning**: NOT IMPLEMENTED · P2 · complexity S
+- **DEPLOY-015 Disk space warning**: IMPLEMENTED · P2 · complexity S
   - Purpose: Warn when the model store's disk is nearly full
   - Benefit: Downloads and logs do not fail without warning
   - Depends on: MONITOR

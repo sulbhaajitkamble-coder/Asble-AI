@@ -4,6 +4,11 @@ Read from the operating system only (``/proc`` on Linux, ``sysctl`` on macOS, th
 Windows); nothing is sent anywhere.  Memory estimates are estimates: the converted weights
 (exact, from the catalog), the key/value cache for the context length, and a fixed allowance
 for the program itself.
+
+Swap is read too (``SwapTotal`` and ``SwapFree``; in a container, the cgroup's ``memory.swap.max``
+when it is lower): a model that needs more than the free memory but less than the free memory and
+swap together would run, with answers that crawl, and ``asble doctor`` says so.  It also warns when
+less than 10% of the disk that holds the models is free (:func:`low_disk`).
 """
 
 from __future__ import annotations
@@ -11,14 +16,17 @@ from __future__ import annotations
 import ctypes
 import os
 import platform
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from foundation_model.app.catalog import PRECISIONS, CatalogModel
 
-__all__ = ["RUNTIME_OVERHEAD_BYTES", "Machine", "choose_precision", "disk_free", "fit", "machine", "memory_needed"]
+__all__ = ["LOW_DISK_SHARE", "RUNTIME_OVERHEAD_BYTES", "Machine", "choose_precision", "disk_free", "disk_space", "fit",
+           "low_disk", "machine", "memory_needed", "needs_swap"]
 
 RUNTIME_OVERHEAD_BYTES = 700 * 1024**2  # Python, PyTorch, the tokenizer and working buffers
 MEMORY_HEADROOM = 0.85  # use at most this share of the memory that is available now
@@ -26,6 +34,8 @@ DEFAULT_CONTEXT = 8192
 # Which precision `--precision auto` tries first.  bf16 keeps the publisher's values exactly; the
 # compressed forms are used when bf16 does not fit (their measured cost: docs/IMPLEMENTATION_STATUS.md).
 PRECISION_PREFERENCE = ("bf16", "int8", "int4")
+LOW_DISK_SHARE = 0.10  # below this share of its disk free, downloads, updates, backups and logs can fail
+_SWAPUSAGE = re.compile(r"(total|free) = ([\d.]+)([KMGT])")  # macOS: sysctl vm.swapusage
 
 
 @dataclass
@@ -36,6 +46,8 @@ class Machine:
     memory_total: int
     memory_available: int
     features: list[str] = field(default_factory=list)
+    swap_total: int = 0  # bytes; 0 where there is none or it cannot be read
+    swap_free: int = 0
 
     @property
     def summary(self) -> str:
@@ -44,7 +56,7 @@ class Machine:
                 f"({self.memory_available / gib:.1f} GiB free)")
 
 
-def _linux_memory() -> tuple[int, int]:
+def _meminfo() -> dict[str, int]:
     values: dict[str, int] = {}
     with open("/proc/meminfo", encoding="ascii") as handle:
         for line in handle:
@@ -52,6 +64,11 @@ def _linux_memory() -> tuple[int, int]:
             parts = rest.split()
             if parts and parts[0].isdigit():
                 values[key] = int(parts[0]) * 1024
+    return values
+
+
+def _linux_memory() -> tuple[int, int]:
+    values = _meminfo()
     total = values.get("MemTotal", 0)
     available = values.get("MemAvailable", values.get("MemFree", 0) + values.get("Cached", 0))
     limit = _cgroup_limit()  # containers: the cgroup limit is the real ceiling
@@ -83,7 +100,29 @@ def _cgroup_usage() -> int | None:
     return None
 
 
-def _windows_memory() -> tuple[int, int]:
+def _linux_swap() -> tuple[int, int]:
+    values = _meminfo()
+    total, free = values.get("SwapTotal", 0), values.get("SwapFree", 0)
+    try:  # cgroup v2: a container may be allowed less swap than the machine has ("max": no limit)
+        limit = Path("/sys/fs/cgroup/memory.swap.max").read_text().strip()
+    except OSError:
+        return total, free
+    if limit.isdigit() and int(limit) < total:
+        try:
+            used = int(Path("/sys/fs/cgroup/memory.swap.current").read_text().strip())
+        except (OSError, ValueError):
+            used = 0
+        return int(limit), max(0, min(free, int(limit) - used))
+    return total, free
+
+
+def _darwin_swap() -> tuple[int, int]:
+    found = {name: float(number) * 1024 ** ("KMGT".index(unit) + 1)
+             for name, number, unit in _SWAPUSAGE.findall(_sysctl("vm.swapusage"))}
+    return int(found.get("total", 0)), int(found.get("free", 0))
+
+
+def _windows_status() -> ctypes.Structure:
     class MemoryStatus(ctypes.Structure):
         _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
                     ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
@@ -94,7 +133,18 @@ def _windows_memory() -> tuple[int, int]:
     status = MemoryStatus()
     status.dwLength = ctypes.sizeof(MemoryStatus)
     ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))  # type: ignore[attr-defined]
+    return status
+
+
+def _windows_memory() -> tuple[int, int]:
+    status: Any = _windows_status()
     return int(status.ullTotalPhys), int(status.ullAvailPhys)
+
+
+def _windows_swap() -> tuple[int, int]:
+    status: Any = _windows_status()  # the commit limit is the memory plus the page file
+    return (max(0, int(status.ullTotalPageFile) - int(status.ullTotalPhys)),
+            max(0, int(status.ullAvailPageFile) - int(status.ullAvailPhys)))
 
 
 def _sysctl(name: str) -> str:
@@ -121,6 +171,15 @@ def _memory() -> tuple[int, int]:
     return 0, 0
 
 
+def _swap() -> tuple[int, int]:
+    """``(total, free)`` bytes of swap, or ``(0, 0)`` where there is none or it cannot be read."""
+    reader = {"Linux": _linux_swap, "Windows": _windows_swap, "Darwin": _darwin_swap}.get(platform.system())
+    try:
+        return reader() if reader else (0, 0)
+    except (OSError, ValueError, AttributeError):
+        return 0, 0
+
+
 def _cpu() -> tuple[str, list[str]]:
     name, flags = platform.processor() or platform.machine(), list[str]()
     if platform.system() == "Linux":
@@ -144,17 +203,37 @@ def _cpu() -> tuple[str, list[str]]:
 
 def machine() -> Machine:
     total, available = _memory()
+    swap_total, swap_free = _swap()
     cpu, flags = _cpu()
     cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
     return Machine(system=f"{platform.system()} {platform.release()}", cpu=cpu or "unknown CPU", cores=cores,
-                   memory_total=total, memory_available=available, features=flags)
+                   memory_total=total, memory_available=available, features=flags, swap_total=swap_total,
+                   swap_free=swap_free)
 
 
-def disk_free(path: str | Path) -> int:
+def disk_space(path: str | Path) -> tuple[int, int]:
+    """``(total, free)`` bytes of the disk that holds ``path`` (or its nearest existing parent)."""
     probe = Path(path).expanduser().resolve()
     while not probe.exists():
         probe = probe.parent
-    return shutil.disk_usage(probe).free
+    usage = shutil.disk_usage(probe)
+    return usage.total, usage.free
+
+
+def disk_free(path: str | Path) -> int:
+    return disk_space(path)[1]
+
+
+def low_disk(total: int | None, free: int | None) -> bool:
+    """True when less than ``LOW_DISK_SHARE`` (10%) of a disk is free."""
+    return bool(total) and free is not None and free < (total or 0) * LOW_DISK_SHARE
+
+
+def needs_swap(needed: int, host: Machine, limit: float = MEMORY_HEADROOM) -> bool:
+    """True when ``needed`` bytes are more than ``limit`` of the memory free now, but no more than that
+    memory and the free swap together: the model would run, with answers that crawl."""
+    free = host.memory_available
+    return free > 0 and host.swap_free > 0 and free * limit < needed <= free + host.swap_free
 
 
 def memory_needed(model: CatalogModel, precision: str, context: int = DEFAULT_CONTEXT) -> int:

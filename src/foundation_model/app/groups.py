@@ -1435,13 +1435,22 @@ def _monitor(args: argparse.Namespace) -> int:
         return 0
 
 
+def _swap_text(swap: dict[str, Any]) -> str:
+    if not swap:
+        return ""  # a server from before swap was reported
+    if not swap.get("total_bytes"):
+        return " · swap none"
+    return f" · swap {_size(swap.get('free_bytes'))} free of {_size(swap.get('total_bytes'))}"
+
+
 def _monitor_text(data: dict[str, Any]) -> str:
     cpu, memory, process = as_dict(data.get("cpu")), as_dict(data.get("memory")), as_dict(data.get("process"))
     server = as_dict(data.get("server"))
     model = as_dict(server.get("model"))
     lines = [f"Asble monitor — {data.get('source')} — {data.get('time')}",
              f"CPU      {cpu.get('percent', '?')}% of {cpu.get('cores')} cores · load {cpu.get('load_average')}",
-             f"memory   {_size(memory.get('available_bytes'))} free of {_size(memory.get('total_bytes'))}",
+             f"memory   {_size(memory.get('available_bytes'))} free of {_size(memory.get('total_bytes'))}"
+             + _swap_text(as_dict(data.get("swap"))),
              f"process  {_size(process.get('rss_bytes'))} in use (peak {_size(process.get('peak_rss_bytes'))})"]
     if server:
         requests, errors = server.get("requests"), server.get("errors")
@@ -1490,6 +1499,9 @@ def _storage_status(args: argparse.Namespace) -> int:
     disk = report["disk"]
     print(f"ASBLE_HOME {report['home']}: {_size(report['asble_bytes'])} used; disk {_size(disk['free_bytes'])} free "
           f"of {_size(disk['total_bytes'])}")
+    if disk.get("low_space"):
+        print("Warning: less than 10% of this disk is free. Downloads, updates, backups and logs can fail; "
+              "asble rm NAME removes a model you no longer use.")
     print(_table([[k, _size(v)] for k, v in report["parts"].items()], ["part", "size"]))
     if report["models"]:
         print("\n" + _table([[m["name"], m["precision"], _size(m["bytes"]), m["path"]] for m in report["models"]],
@@ -2573,7 +2585,8 @@ def _dashboard(args: argparse.Namespace) -> int:
     report = storage_report(home.root)
     installed = [m.name for m in home.store.installed()]
     lines += [f"LOCAL     models here: {', '.join(installed) or 'none'}",
-              f"STORAGE   {_size(report['asble_bytes'])} in {report['home']} · {_size(report['disk']['free_bytes'])} free"]
+              f"STORAGE   {_size(report['asble_bytes'])} in {report['home']} · {_size(report['disk']['free_bytes'])} free"
+              + (" (low: under 10% of the disk)" if report["disk"].get("low_space") else "")]
     if args.json:
         _json({"lines": lines, "footer": footer})
         return 0

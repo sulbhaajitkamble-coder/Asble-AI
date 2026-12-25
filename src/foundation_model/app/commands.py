@@ -8,6 +8,8 @@ import platform
 import sys
 import time
 import urllib.parse
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +27,15 @@ from foundation_model.app.pull import PullPlan, plan_pull, pull
 from foundation_model.app.store import InstalledModel, Store
 from foundation_model.app.system import (
     DEFAULT_CONTEXT,
+    LOW_DISK_SHARE,
     Machine,
     choose_precision,
-    disk_free,
+    disk_space,
     fit,
+    low_disk,
     machine,
     memory_needed,
+    needs_swap,
 )
 
 __all__ = ["bench", "bench_history", "doctor", "download_adapter", "info", "measure", "model_pairs", "offer_adapter",
@@ -359,13 +364,22 @@ def doctor(screen: Any, store: Store) -> int:
              ("processor", f"{host.cpu} · {host.cores} threads" + (f" · {', '.join(host.features)}" if host.features else "")),
              ("bf16 math", bf16_math),
              ("memory", f"{host.memory_total / 1e9:.1f} GB, {host.memory_available / 1e9:.1f} GB free"),
-             ("models folder", f"{store.home} · {disk_free(store.home) / 1e9:.1f} GB free on its disk")]
+             ("swap", f"{gb(host.swap_total)}, {gb(host.swap_free)} free" if host.swap_total else "none")]
+    try:
+        disk_total, disk_left = disk_space(store.home)
+    except OSError:
+        disk_total = disk_left = 0
+    low_space = low_disk(disk_total, disk_left)
+    pairs.append(("models folder", f"{store.home} · {gb(disk_left)} free of {gb(disk_total)} on its disk"
+                                   + (" (low)" if low_space else "")))
     extras = [(name, _version(name)) for name in ("rich", "prompt_toolkit", "tokenizers")]
     pairs.append(("interface", ", ".join(f"{n} {v}" if v else f"{n} missing" for n, v in extras)))
     installed = store.installed()
+    memory_notes = _memory_notes(installed, host)
     if installed:
-        lines = [f"{m.name}: {m.precision}, {gb(m.weights_bytes)}" + (" (installer's folder)" if m.legacy else "")
-                 for m in installed]
+        lines = [f"{m.name}: {m.precision}, {gb(m.weights_bytes)} · {verdict}" + (" (installer's folder)" if m.legacy
+                                                                               else "")
+                 for m, verdict in zip(installed, memory_notes.verdicts, strict=True)]
         pairs.append(("installed", "\n".join(lines)))
     else:
         pairs.append(("installed", "none yet · asble pull medium"))
@@ -381,8 +395,56 @@ def doctor(screen: Any, store: Store) -> int:
     if blocks:
         notes.append("bf16 models read prompts here in float32 blocks, which is faster on this CPU. An int8 copy "
                      "may also write faster than bf16 here: asble bench shows the speed of each copy.")
+    notes += memory_notes.notes
+    if low_space:
+        notes.append(f"Only {disk_left / disk_total:.0%} of the disk with the models folder is free ({gb(disk_left)} "
+                     f"of {gb(disk_total)}): below {LOW_DISK_SHARE:.0%}, downloads, updates, backups and logs can "
+                     "fail. asble storage status shows what asble keeps there; asble rm NAME removes a model.")
     screen.panel("asble doctor", pairs, notes=notes)
     return 0
+
+
+@dataclass
+class MemoryNotes:
+    verdicts: list[str]  # one per installed model: what it needs, and whether it fits the memory free now
+    notes: list[str]
+
+
+def _memory_notes(installed: Sequence[InstalledModel], host: Machine) -> MemoryNotes:
+    """Each installed model against the memory free now, by the estimate (and the share of the free
+    memory) the server loads models by; a model that would fit only by using swap is named."""
+    from foundation_model.services.manager import LOAD_LIMIT, model_memory_needed
+    from foundation_model.services.monitor import ROOMY
+
+    free, verdicts, notes = host.memory_available, list[str](), list[str]()
+    tight = False
+    for model in installed:
+        needed = model_memory_needed(model, DEFAULT_CONTEXT)
+        smaller = {"bf16": "int8", "int8": "int4"}.get(model.precision)
+        hint = (f"use a smaller copy: asble pull {model.name} --precision {smaller}" if smaller
+                else "use a smaller model")
+        if free <= 0:
+            verdicts.append(f"needs about {gb(needed)}")
+        elif needed <= free * ROOMY:
+            verdicts.append(f"needs about {gb(needed)}: fits")
+        elif needed <= free * LOAD_LIMIT:
+            verdicts.append(f"needs about {gb(needed)}: tight")
+            tight = True
+        elif needs_swap(needed, host, LOAD_LIMIT):
+            verdicts.append(f"needs about {gb(needed)}: only with swap")
+            notes.append(f"{model.name} ({model.precision}) needs about {gb(needed)} and {gb(free)} of memory is free: "
+                         f"it would run only by using swap ({gb(host.swap_free)} free), and its answers would crawl. "
+                         f"The server does not load it. Close other programs first, or {hint}.")
+        else:
+            verdicts.append(f"needs about {gb(needed)}: too big now")
+            notes.append(f"{model.name} ({model.precision}) needs about {gb(needed)} and {gb(free)} of memory is free "
+                         f"now: close other programs before chatting with it, or {hint}.")
+            tight = True
+    if tight and host.swap_total == 0 and free > 0:
+        notes.append("There is no swap here: if memory runs out while a model answers, the system ends a program (the "
+                     "out-of-memory killer) instead of slowing down. While a model fits only tightly, keep other "
+                     "programs small.")
+    return MemoryNotes(verdicts, notes)
 
 
 # ---------------------------------------------------------------------------------- bench

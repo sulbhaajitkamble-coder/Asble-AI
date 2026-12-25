@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from foundation_model.app.system import Machine, machine
+from foundation_model.app.system import Machine, low_disk, machine
 
 if TYPE_CHECKING:
     from foundation_model.app.store import InstalledModel
@@ -102,17 +102,18 @@ def directory_bytes(path: Path, *, limit_files: int = 200_000) -> int:
 
 
 def storage_report(home: Path) -> dict[str, Any]:
-    """Disk use of ``ASBLE_HOME`` by part, and the free space on its file system."""
+    """Disk use of ``ASBLE_HOME`` by part, and the free space on its file system (``low_space``: less
+    than 10% of it is free)."""
     parts = {name: directory_bytes(home / name) for name in ("models", "adapter", "adapters", "model", "downloads",
                                                              "server", "cache", "backups", "venv", "sessions",
                                                              "plugins")}
     parts = {k: v for k, v in parts.items() if v}
     try:
         usage = shutil.disk_usage(home if home.exists() else home.parent)
-        disk: dict[str, int | None] = {"total_bytes": usage.total, "used_bytes": usage.used,
-                                       "free_bytes": usage.free}
+        disk: dict[str, int | bool | None] = {"total_bytes": usage.total, "used_bytes": usage.used,
+                                              "free_bytes": usage.free, "low_space": low_disk(usage.total, usage.free)}
     except OSError:
-        disk = {"total_bytes": None, "used_bytes": None, "free_bytes": None}
+        disk = {"total_bytes": None, "used_bytes": None, "free_bytes": None, "low_space": None}
     return {"home": str(home), "parts": parts, "asble_bytes": sum(parts.values()), "disk": disk}
 
 
@@ -127,6 +128,7 @@ def snapshot(sampler: CpuSampler | None = None) -> dict[str, Any]:
     return {"cpu": {"model": host.cpu, "cores": host.cores, "percent": sampler.percent() if sampler else None,
                     "load_average": [round(v, 2) for v in load] if load else None, "features": host.features},
             "memory": {"total_bytes": host.memory_total or None, "available_bytes": host.memory_available or None},
+            "swap": {"total_bytes": host.swap_total, "free_bytes": host.swap_free},
             "process": process_memory(), "system": {"name": host.system, "uptime_seconds": uptime},
             "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
