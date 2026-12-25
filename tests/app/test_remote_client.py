@@ -114,23 +114,28 @@ def test_cli_ask_json_object_prints_only_the_json(server_home: Home, laptop: Hom
 
     asked: dict[str, Any] = {}
 
-    def stream(self: Any, prompt_ids: Any, chat_config: Any, **options: Any) -> Iterator[StreamChunk]:
-        asked["json_object"] = chat_config.json_object
-        yield StreamChunk('{"colors": ["red", "blue"]}', token_ids=[1], completion_tokens=1, finish_reason="stop")
+    def answer(text: str, finish: str) -> Any:  # the model's answer, scripted (the test model is random)
+        def stream(self: Any, prompt_ids: Any, chat_config: Any, **options: Any) -> Iterator[StreamChunk]:
+            asked["json_object"] = chat_config.json_object
+            yield StreamChunk(text, token_ids=[1], completion_tokens=1, finish_reason=finish)
+
+        return stream
 
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     with running_server(server_home) as url:
         RemoteStore(laptop).add("vps", url, key=token)
         command = ["remote", "ask", "Two", "colors", "as", "JSON.", "--json-object", "--model", "qwen2.5-1.5b",
                    "--max-tokens", "8", "--home", str(laptop.root)]
-        cut_off = dispatch(command)  # the tiny random model runs out of tokens inside its object
+        monkeypatch.setattr(InferenceRuntime, "stream_prepared", answer('{"colors": ["red", ', "length"))
+        cut_off = dispatch(command)  # out of tokens inside its object
         cut_out, cut_err = capsys.readouterr()
-        monkeypatch.setattr(InferenceRuntime, "stream_prepared", stream)
+        monkeypatch.setattr(InferenceRuntime, "stream_prepared", answer('{"colors": ["red", "blue"]}', "stop"))
         code = dispatch(command)
         out, err = capsys.readouterr()
         refused = dispatch([*command[:2], "Two colors.", *command[6:]])  # the question does not ask for JSON
         refused_err = capsys.readouterr().err
-    assert cut_off != 0 and "cut off before its JSON object closed" in cut_err and cut_out.lstrip().startswith("{")
+    assert cut_off != 0 and "cut off before its JSON object closed" in cut_err
+    assert cut_out == '{"colors": ["red",\n'  # what there was (the server trims an answer's ends), still printed
     assert code == 0 and asked["json_object"] is True
     assert out == '{"colors": ["red", "blue"]}\n' and json.loads(out) == {"colors": ["red", "blue"]}
     assert "REMOTE" not in out + err  # nothing but the JSON on stdout, and no route footer
