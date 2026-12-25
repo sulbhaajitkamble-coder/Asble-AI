@@ -297,12 +297,12 @@ Uptime | Seconds since the server started | Detect restarts | | S | | P2 | Statu
 Prometheus format | Expose metrics in Prometheus format | Use standard dashboards | | S | Needs a key or loopback-only access | P2 | A Prometheus scrape works | N
 Alerts | Send an alert when the server is down or full | The owner learns about problems | | M | Alert targets hold no secrets in logs | P2 | A stopped server triggers an alert | N
 History charts | Keep figures over time | Trends are visible | | M | | P3 | A week of figures can be shown | N
-Latency per profile | Time to first token and total time per profile | Choose profiles from data | PROFILES | S | | P2 | Monitor shows latency per profile | N
-Load time metric | Record how long each model load took | Spot slow disks | services/manager.py | S | | P2 | Status shows the last load time | N
-Queue length | How many requests are waiting | See when the server is overloaded | | S | | P2 | Monitor shows waiting requests | N
+Latency per profile | Time to first token and total time per profile | Choose profiles from data | PROFILES | S | | P2 | Monitor shows latency per profile | I
+Load time metric | Record how long each model load took | Spot slow disks | services/manager.py | S | | P2 | Status shows the last load time | I
+Queue length | How many requests are waiting | See when the server is overloaded | | S | | P2 | Monitor shows waiting requests | I
 systemd watchdog | The service reports liveness to systemd | systemd restarts a hung server | DEPLOY | M | | P2 | A hung server is restarted | N
 Memory headroom | Show free memory against the loaded model's needs | Know whether MAX can load | services/manager.py | S | | P1 | Monitor shows headroom | I
-Error breakdown | Count errors by type | Find the most common failure | | S | | P2 | Monitor shows 401, 429 and 503 counts | N
+Error breakdown | Count errors by type | Find the most common failure | | S | | P2 | Monitor shows 401, 429 and 503 counts | I
 Usage chart | Tokens per day per key | See usage patterns | services/usage.py | S | | P3 | A chart of the last 30 days | N
 Client-side health | `asble remote test` checks the connection and key | Fast diagnosis from the client | REMOTE | S | | P0 | Reports unreachable, bad key or OK | I
 

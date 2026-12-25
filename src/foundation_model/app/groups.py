@@ -965,7 +965,8 @@ def _remote_test(args: argparse.Namespace) -> int:
     print(f"key            {as_dict(data['key']).get('name')} ({', '.join(as_dict(data['key']).get('scopes') or [])})")
     print(f"location       {data['location']} (answers are written there, not on this computer)")
     print(f"profile        {data['profile']}")
-    print(f"loaded model   {model.get('model', 'none yet')}" + (f" ({model.get('precision')})" if model.get("model") else ""))
+    print(f"loaded model   {model.get('model', 'none')}" + (f" ({model.get('precision')})" if model.get("model") else "")
+          + _load_text(model))
     print(f"external       {'on' if as_dict(data['external_routing']).get('enabled') else 'off'}")
     return 0
 
@@ -1443,6 +1444,55 @@ def _swap_text(swap: dict[str, Any]) -> str:
     return f" · swap {_size(swap.get('free_bytes'))} free of {_size(swap.get('total_bytes'))}"
 
 
+def _errors_text(errors: Any) -> str | None:
+    """``401 Unauthorized ×3 · 503 Service Unavailable ×1``; None for a server from before they were counted."""
+    from http import HTTPStatus
+
+    if not isinstance(errors, dict):
+        return None
+    if not errors:
+        return "none since the server started"
+    parts = []
+    for code, count in errors.items():
+        try:
+            phrase = HTTPStatus(int(code)).phrase
+        except ValueError:
+            phrase = ""
+        parts.append(f"{code}{' ' + phrase if phrase else ''} ×{count}")
+    return " · ".join(parts)
+
+
+def _load_text(model: dict[str, Any]) -> str:
+    """How long loading took: the loaded model's, or the last one's after an unload."""
+    if model.get("model"):
+        return f" · loaded in {model['load_seconds']} s" if model.get("load_seconds") is not None else ""
+    last = as_dict(model.get("last_load"))
+    return f" (the last load: {last.get('model')}, {last.get('seconds')} s)" if last.get("model") else ""
+
+
+def _queue_text(model: dict[str, Any]) -> str | None:
+    if "peak_waiting" not in model:
+        return None  # a server from before the queue was shown
+    state = "loading a model" if model.get("loading") else ("answering" if model.get("busy") else "idle")
+    waiting = int(model.get("waiting") or 0)
+    return (f"{state} · {waiting} waiting (most at once {model.get('peak_waiting')}; more than "
+            f"{model.get('max_waiting')} waiting are refused as busy)")
+
+
+def _latency_lines(rows: Any) -> list[str]:
+    lines = []
+    for row in rows if isinstance(rows, list) else []:
+        row = as_dict(row)
+        total, first = as_dict(row.get("total_seconds")), as_dict(row.get("first_token_seconds"))
+        text = f"  {row.get('profile', ''):<8} {row.get('model', '')}: "
+        if first:
+            text += f"first token {first.get('median')} s, "
+        text += f"whole answer {total.get('median')} s (median of {row.get('answers')}); 90% within "
+        text += (f"{first.get('p90')} s and {total.get('p90')} s" if first else f"{total.get('p90')} s")
+        lines.append(text)
+    return lines
+
+
 def _monitor_text(data: dict[str, Any]) -> str:
     cpu, memory, process = as_dict(data.get("cpu")), as_dict(data.get("memory")), as_dict(data.get("process"))
     server = as_dict(data.get("server"))
@@ -1454,12 +1504,23 @@ def _monitor_text(data: dict[str, Any]) -> str:
              f"process  {_size(process.get('rss_bytes'))} in use (peak {_size(process.get('peak_rss_bytes'))})"]
     if server:
         requests, errors = server.get("requests"), server.get("errors")
-        lines += [f"server   up {server.get('uptime_seconds')} s · {requests} request{'' if requests == 1 else 's'} "
-                  f"({errors} error{'' if errors == 1 else 's'}, {server.get('external_requests')} external)",
-                  f"model    {model.get('model', 'none loaded')}" + (f" · {model.get('precision')} · context "
-                                                                    f"{model.get('context')}" if model.get("model") else ""),
-                  f"speed    reading {server.get('reading_tokens_per_second') or '-'} tok/s · writing "
-                  f"{server.get('writing_tokens_per_second') or '-'} tok/s (averages of the answers so far)"]
+        lines.append(f"server   up {server.get('uptime_seconds')} s · {requests} request{'' if requests == 1 else 's'} "
+                     f"({errors} error{'' if errors == 1 else 's'}, {server.get('external_requests')} external)")
+        refused = _errors_text(server.get("error_responses"))
+        if refused is not None:
+            lines.append(f"errors   {refused}")
+        lines.append(f"model    {model.get('model', 'none loaded')}" + (
+            f" · {model.get('precision')} · context {model.get('context')}" if model.get("model") else "")
+            + _load_text(model))
+        queue = _queue_text(model)
+        if queue is not None:
+            lines.append(f"queue    {queue}")
+        lines.append(f"speed    reading {server.get('reading_tokens_per_second') or '-'} tok/s · writing "
+                     f"{server.get('writing_tokens_per_second') or '-'} tok/s (averages of the answers so far)")
+        latency = _latency_lines(server.get("latency"))
+        if latency:
+            lines.append("latency  from each request's arrival, over the latest answers on this server:")
+            lines += latency
     headroom = as_dict(data.get("headroom"))
     if headroom.get("profiles"):
         lines.append(f"profiles {headroom.get('note')}")

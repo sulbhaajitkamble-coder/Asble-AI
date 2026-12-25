@@ -36,12 +36,12 @@ message. `sudo asble server keys rotate NAME` replaces a key in one step.
 | POST | `/v1/completions` | chat | raw text completion, with a model on the server (no streaming) |
 | POST | `/v1/tokenize` | chat | token ids for a text, with a model on the server |
 | GET | `/v1/usage` | chat | this key's usage this month (`?month=YYYY-MM`; `all_keys` needs admin) |
-| GET | `/api/v1/server/status` | chat | the server, the selected profile, the model in memory |
+| GET | `/api/v1/server/status` | chat | the server, the selected profile, the model in memory, error answers by status code since the start (`error_responses`) |
 | GET | `/api/v1/server/models` | chat | installed models and their records (origin, licence, training) |
 | GET | `/api/v1/server/profiles` | chat | the profiles and what each really uses |
 | GET | `/api/v1/server/storage` | chat | what ASBLE_HOME holds |
 | GET | `/api/v1/server/training` | chat | read-only training status (the lock, runs, results) |
-| GET | `/api/v1/server/metrics` | chat | CPU, memory, requests, speed |
+| GET | `/api/v1/server/metrics` | chat | CPU, memory, requests, speed; error answers by status code since the start (`server.error_responses`; probes of `/health` and `/ready` are not counted); the queue (`server.model.waiting` now, `peak_waiting` since the start, `max_waiting`) and the last load (`server.model.last_load`: model, seconds, when; kept after an unload); `server.latency`: for each profile and model, the median and 90th percentile of the seconds to the first token and to the whole answer over its latest 200 answers on this server, from each request's arrival (raw completions have no first-token time) |
 | POST | `/api/v1/router/explain` | chat | where a request would go, and why (generates nothing) |
 | GET | `/api/v1/server/providers` | admin | external providers (tokens only as "set" or "not set") |
 | POST | `/api/v1/server/models/load` | admin | load a model on the server (`{"model": "qwen3-4b"}`) |

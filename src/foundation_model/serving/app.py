@@ -166,8 +166,9 @@ SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DEN
 
 class SecurityHeadersMiddleware:
     """Put :data:`SECURITY_HEADERS` on every HTTP response that passes through, once each (a header
-    of the same name that a route set is replaced).  Add it last, so it wraps the other middleware
-    and the refusals they write themselves (an unknown host, a body over the limit).  Starlette
+    of the same name that a route set is replaced).  Add it after every middleware that writes
+    refusals itself (an unknown host, a body over the limit), so it wraps them; one that only
+    watches answers, such as the Asble server's status counter, may wrap it.  Starlette
     answers unexpected errors outside all middleware, so that handler adds the headers itself."""
 
     HEADERS = tuple((name.lower().encode("latin-1"), value.encode("latin-1")) for name, value in SECURITY_HEADERS.items())

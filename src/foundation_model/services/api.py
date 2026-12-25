@@ -50,7 +50,7 @@ from foundation_model.core.metadata import __version__
 from foundation_model.services.audit import AuditLog, parse_since
 from foundation_model.services.keys import KeyRecord, KeyStore
 from foundation_model.services.manager import Busy, ModelManager, NotEnoughMemory
-from foundation_model.services.monitor import CpuSampler, headroom_report, snapshot, storage_report
+from foundation_model.services.monitor import CpuSampler, LatencyStats, headroom_report, snapshot, storage_report
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
 from foundation_model.services.providers import OpenAICompatibleClient, ProviderError, estimate_cost
 from foundation_model.services.ratelimit import FailureBlocker, RateLimiter
@@ -273,6 +273,39 @@ class RequestIdMiddleware:
         await self.app(scope, receive, send_with_id)
 
 
+class StatusCountMiddleware:
+    """Pass the status code of every answer to ``record``: outermost, so refusals by the other
+    middleware count too, and an error that escapes as a 500 is counted as one.  Probes of
+    ``skip_paths`` are not counted: ``/ready`` answers 503 until a model is loaded, by design."""
+
+    def __init__(self, app: ASGIApp, *, record: Callable[[int], None],
+                 skip_paths: frozenset[str] = frozenset({"/health", "/ready"})) -> None:
+        self.app = app
+        self.record = record
+        self.skip_paths = skip_paths
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path") in self.skip_paths:
+            await self.app(scope, receive, send)
+            return
+        status: int | None = None
+
+        async def send_counted(message: ASGIMessage) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start" and status is None:
+                status = int(message["status"])
+                self.record(status)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_counted)
+        except Exception:
+            if status is None:  # Starlette answers it with a 500 outside this middleware
+                status = 500
+                self.record(status)
+            raise
+
+
 # ---------------------------------------------------------------------------------- context
 class ServerContext:
     """Everything the API needs, built once when the server starts."""
@@ -302,6 +335,17 @@ class ServerContext:
         self._counter_lock = threading.Lock()
         self.counters: dict[str, float] = {"requests": 0, "errors": 0, "completion_tokens": 0, "writing_seconds": 0.0,
                                            "prompt_tokens": 0, "reading_seconds": 0.0, "external_requests": 0}
+        self.error_responses: dict[int, int] = {}  # answers with a 4xx or 5xx status since the start, by status
+        self.latency = LatencyStats()
+
+    def count_response(self, status: int) -> None:
+        if status >= 400:
+            with self._counter_lock:
+                self.error_responses[status] = self.error_responses.get(status, 0) + 1
+
+    def error_counts(self) -> dict[str, int]:
+        with self._counter_lock:
+            return {str(status): count for status, count in sorted(self.error_responses.items())}
 
     def count(self, **values: float) -> None:
         with self._counter_lock:
@@ -499,7 +543,8 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
         yield "done", {"prompt_tokens": len(ids), "completion_tokens": completion, "finish_reason": _finish(finish),
                        "reused_prompt_tokens": min(cache.reused_tokens, len(ids)),
                        "reading_seconds": round((first or ended) - started, 3),
-                       "writing_seconds": round(ended - (first or ended), 3)}
+                       "writing_seconds": round(ended - (first or ended), 3),
+                       "first_token_at": first or ended}  # time.monotonic(), for the latency per profile
 
 
 def _provider_payload(decision: RouteDecision, messages: list[Any], options: _Options,
@@ -545,7 +590,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
     app.add_middleware(RequestIdMiddleware)
     app.add_middleware(HostHeaderMiddleware, allowed_hosts=[*LOOPBACK_HOSTS, *settings.allowed_hosts])
-    app.add_middleware(SecurityHeadersMiddleware)  # outermost: its headers reach every refusal too
+    app.add_middleware(SecurityHeadersMiddleware)  # its headers reach every refusal too
+    app.add_middleware(StatusCountMiddleware, record=ctx.count_response)  # outermost: it counts every answer
 
     # ---------------------------------------------------------------- errors
     @app.exception_handler(APIError)
@@ -773,6 +819,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                      endpoint="chat", started=started)
         ctx.count(prompt_tokens=done["prompt_tokens"], completion_tokens=done["completion_tokens"],
                   reading_seconds=done["reading_seconds"], writing_seconds=done["writing_seconds"])
+        ctx.latency.record(decision.profile, decision.model, time.monotonic() - started,
+                           done["first_token_at"] - started)
         return {"id": f"chatcmpl-{rid}", "object": "chat.completion", "created": int(time.time()),
                 "model": decision.model, "choices": [{"index": 0, "message": message, "finish_reason": finish}],
                 "usage": {"prompt_tokens": done["prompt_tokens"], "completion_tokens": done["completion_tokens"],
@@ -846,6 +894,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             if done:
                 ctx.count(prompt_tokens=done["prompt_tokens"], completion_tokens=done["completion_tokens"],
                           reading_seconds=done["reading_seconds"], writing_seconds=done["writing_seconds"])
+                ctx.latency.record(decision.profile, decision.model, time.monotonic() - started,
+                                   done["first_token_at"] - started)
 
         return StreamingResponse(_relay(lambda stop: _local_chat_events(ctx, decision, messages, options, stop=stop),
                                         render, on_close),
@@ -993,6 +1043,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             raise APIError(status, message, kind) from exc
         record_usage(rid, key, decision, 200, prompt=prompt_tokens, completion=completion_tokens, endpoint="completions",
                      started=started)
+        ctx.latency.record(decision.profile, decision.model, time.monotonic() - started)  # no first-token time here
         return {"id": f"cmpl-{rid}", "object": "text_completion", "created": int(time.time()), "model": decision.model,
                 "choices": [{"index": 0, "text": text, "logprobs": None, "finish_reason": _finish(finish) or "stop"}],
                 "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
@@ -1050,7 +1101,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             "external_routing": {"enabled": policy.external_enabled, "kill_switch": kill_switch_active(ctx.home),
                                  "confirm_each_request": policy.confirm_each_request},
             "key": {"name": key.name, "scopes": key.scopes},
-            "counters": {k: (round(v, 3) if isinstance(v, float) else v) for k, v in ctx.counters.items()}}
+            "counters": {k: (round(v, 3) if isinstance(v, float) else v) for k, v in ctx.counters.items()},
+            "error_responses": ctx.error_counts()}
         if key.allows("admin"):
             data["limits"] = {k: getattr(settings, k) for k in (
                 "requests_per_minute", "max_request_bytes", "max_prompt_chars", "max_messages", "max_new_tokens_limit",
@@ -1115,7 +1167,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                           "requests": int(counters["requests"]), "errors": int(counters["errors"]),
                           "external_requests": int(counters["external_requests"]),
                           "writing_tokens_per_second": round(counters["completion_tokens"] / writing, 2) if writing else None,
-                          "reading_tokens_per_second": round(counters["prompt_tokens"] / reading, 2) if reading else None}
+                          "reading_tokens_per_second": round(counters["prompt_tokens"] / reading, 2) if reading else None,
+                          "error_responses": ctx.error_counts(), "latency": ctx.latency.report()}
         loaded = snap["server"]["model"].get("model")
         snap["headroom"] = await run_in_threadpool(lambda: headroom_report(
             ctx.home, memory_check=ctx.manager.memory_check, loaded=loaded, limit=ctx.manager.headroom))

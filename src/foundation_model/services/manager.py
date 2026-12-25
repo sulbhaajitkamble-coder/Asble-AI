@@ -90,8 +90,10 @@ class ModelManager:
         self._loading: str | None = None  # the model being loaded now
         self._last_used = clock()  # when the last request finished, or the model was loaded
         self.waiting = 0
+        self.peak_waiting = 0  # the most requests that waited at once since the start
         self.max_waiting = 16
         self.requests_served = 0
+        self.last_load: dict[str, Any] | None = None  # kept after an unload: how long the last load took
 
     # ------------------------------------------------------------------ state
     @property
@@ -102,9 +104,11 @@ class ModelManager:
         with self._state:
             current = self._current
             data: dict[str, Any] = {"loaded": current is not None, "loading": self._loading is not None,
-                                    "waiting": self.waiting, "busy": self._lock.locked(),
+                                    "waiting": self.waiting, "peak_waiting": self.peak_waiting,
+                                    "max_waiting": self.max_waiting, "busy": self._lock.locked(),
                                     "requests_served": self.requests_served,
-                                    "idle_unload_seconds": self.idle_unload_seconds}
+                                    "idle_unload_seconds": self.idle_unload_seconds,
+                                    "last_load": dict(self.last_load) if self.last_load else None}
             if current is not None:
                 data["idle_seconds"] = round(max(0.0, self._clock() - self._last_used), 1)
         if current is not None:
@@ -159,6 +163,9 @@ class ModelManager:
             with self._state:
                 self._current = loaded
                 self._last_used = self._clock()
+                self.last_load = {"model": installed.name, "precision": installed.precision, "adapter": adapter,
+                                  "seconds": round(loaded.load_seconds, 1),
+                                  "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(loaded.loaded_at))}
         finally:
             with self._state:
                 self._loading = None
@@ -176,18 +183,21 @@ class ModelManager:
 
     @contextlib.contextmanager
     def use(self, installed: InstalledModel, *, adapter: bool, context: int) -> Iterator[Any]:
-        """Hold the model (loading it first if needed) for one request."""
-        with self._state:
-            if self.waiting >= self.max_waiting:
-                raise Busy("the server is busy: too many requests are waiting; try again shortly")
-            self.waiting += 1
-        try:
-            acquired = self._lock.acquire(timeout=self.wait_seconds)
-        finally:
+        """Hold the model (loading it first if needed) for one request.  A request that finds it in
+        use waits, and is counted in ``waiting``, for up to ``wait_seconds``."""
+        if not self._lock.acquire(blocking=False):
             with self._state:
-                self.waiting -= 1
-        if not acquired:
-            raise Busy(f"the model was busy for {self.wait_seconds:.0f} s; try again shortly")
+                if self.waiting >= self.max_waiting:
+                    raise Busy("the server is busy: too many requests are waiting; try again shortly")
+                self.waiting += 1
+                self.peak_waiting = max(self.peak_waiting, self.waiting)
+            try:
+                acquired = self._lock.acquire(timeout=self.wait_seconds)
+            finally:
+                with self._state:
+                    self.waiting -= 1
+            if not acquired:
+                raise Busy(f"the model was busy for {self.wait_seconds:.0f} s; try again shortly")
         try:
             current = self._current
             if current is None or current.path != str(installed.path) or current.adapter != adapter:

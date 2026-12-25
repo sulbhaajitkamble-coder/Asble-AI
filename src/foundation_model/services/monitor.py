@@ -6,14 +6,19 @@ Linux reads ``/proc``; elsewhere the figures the standard library offers are use
 
 :func:`headroom_report` sets each profile's model against the memory that is free now, by the
 estimate and the limit the server loads models by (:mod:`foundation_model.services.manager`).
+
+:class:`LatencyStats` keeps, for each profile and model, the time to the first token and to the
+whole answer of the server's latest answers, as measured (median and 90th percentile).
 """
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,9 +29,56 @@ if TYPE_CHECKING:
     from foundation_model.app.store import InstalledModel
     from foundation_model.services.paths import Home
 
-__all__ = ["CpuSampler", "directory_bytes", "headroom_report", "process_memory", "snapshot", "storage_report"]
+__all__ = ["CpuSampler", "LatencyStats", "directory_bytes", "headroom_report", "percentile", "process_memory",
+           "snapshot", "storage_report"]
 
 ROOMY = 0.6  # a model that needs at most this share of the free memory "fits"; up to the load limit it is "tight"
+
+
+def percentile(values: list[float], share: float) -> float:
+    """The nearest-rank percentile: the smallest value that at least ``share`` of ``values`` do not
+    exceed (``share`` 0.5 is the median of an odd count)."""
+    if not values:
+        raise ValueError("no values")
+    ordered = sorted(values)
+    return ordered[min(len(ordered), max(1, math.ceil(share * len(ordered)))) - 1]
+
+
+class LatencyStats:
+    """The latest ``keep`` answers of each (profile, model): seconds from the request's arrival to
+    its first generated token (``None`` where it is not known, as for raw completions) and to the
+    end of the answer.  At most ``max_groups`` pairs are kept; the one answered longest ago goes."""
+
+    def __init__(self, keep: int = 200, max_groups: int = 50) -> None:
+        self.keep = keep
+        self.max_groups = max_groups
+        self._lock = threading.Lock()
+        self._samples: dict[tuple[str, str], deque[tuple[float, float | None]]] = {}
+
+    def record(self, profile: str, model: str, total: float, first_token: float | None = None) -> None:
+        sample = (max(0.0, float(total)), None if first_token is None else max(0.0, float(first_token)))
+        key = (str(profile), str(model))
+        with self._lock:
+            samples = self._samples.pop(key, None) or deque(maxlen=self.keep)
+            samples.append(sample)
+            self._samples[key] = samples  # now the most recently answered
+            while len(self._samples) > self.max_groups:
+                del self._samples[next(iter(self._samples))]
+
+    def report(self) -> list[dict[str, Any]]:
+        with self._lock:
+            groups = {key: list(samples) for key, samples in self._samples.items()}
+        rows = []
+        for (profile, model), samples in sorted(groups.items()):
+            totals = [total for total, _ in samples]
+            firsts = [first for _, first in samples if first is not None]
+            rows.append({"profile": profile, "model": model, "answers": len(samples),
+                         "total_seconds": {"median": round(percentile(totals, 0.5), 2),
+                                           "p90": round(percentile(totals, 0.9), 2)},
+                         "first_token_seconds": {"median": round(percentile(firsts, 0.5), 2),
+                                                 "p90": round(percentile(firsts, 0.9), 2),
+                                                 "answers": len(firsts)} if firsts else None})
+        return rows
 
 
 def _cpu_times() -> tuple[int, int] | None:

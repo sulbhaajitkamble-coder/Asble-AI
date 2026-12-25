@@ -94,11 +94,22 @@ Choose a smaller profile (`asble-light`), a smaller precision, or a shorter cont
 needs int8 or int4 ([PRODUCT_PROFILES.md](PRODUCT_PROFILES.md)).
 
 **`429 ... the server is busy`.** Answers take turns on a CPU. A request waits up to `wait_seconds`
-(300 by default) and is then refused. Try again, or keep answers short (`--max-tokens`).
+(300 by default) and is then refused; so is a request that finds 16 already waiting. Try again, or
+keep answers short (`--max-tokens`). The `queue` line of `asble monitor` shows how many wait now and
+the most that waited at once.
 
 **Answers are slow.** That is the hardware: on CPUs, a 1.5B model writes a few tokens per second, a
 4B model fewer. LIGHT is the fastest profile. `asble bench` measures this computer, and `asble monitor`
-shows the server's speed.
+shows the server's speed, how long its last model load took, and, for each profile, how long the
+latest answers took to their first token and to the end (measured from each request's arrival, so a
+wait in the queue counts).
+
+**`asble monitor` shows many errors of one kind.** Its `errors` line counts the server's error answers
+by status code since it started (probes of `/health` and `/ready` are not counted). Many
+`401 Unauthorized`: a client sends a wrong, revoked or expired key; `sudo asble server logs --kind
+auth_failed --since 1h` shows which address and key name. Many `429 Too Many Requests`: a client
+sends more than its per-minute limit, or the queue is full. Many `503 Service Unavailable`: the model
+does not fit in free memory (see above), or no model could take the request (the answer says why).
 
 ## Connecting from another computer
 
