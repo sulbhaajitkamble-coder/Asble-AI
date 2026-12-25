@@ -225,6 +225,14 @@ server log.
 * **Audits.** `asble security audit` checks this installation (file modes, keys, bind address,
   routing, plugins); `asble vps audit` reads the machine's ports, firewall, services, containers
   and whether the system installs security updates by itself, without changing anything.
+* **Known vulnerabilities in packages.** `asble security deps` (`services/depaudit.py`) asks
+  PyPI's JSON API which advisories it knows (from the OSV database) for each Python package
+  installed in the environment it runs in, and lists them with the versions that fix them. It
+  sends only package names and versions, only to pypi.org, only when run. Packages installed
+  from a folder, a file or a URL are not looked up, since PyPI could hold an unrelated project of
+  the same name. It exits 1 when it finds advisories and 2 when some packages could not be
+  checked; `--ignore ID` leaves out an advisory the owner has judged not to apply. Run it on the
+  server after installing or upgrading. There is no CI here, so nothing runs it on its own.
 
 ## 9. Coding mode (`app/workspace.py`)
 

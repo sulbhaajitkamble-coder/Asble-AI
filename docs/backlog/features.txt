@@ -255,7 +255,7 @@ No public bind by default | Refuse a non-loopback address unless allowed | The s
 Service hardening | systemd options that confine the service | A compromised process can do little | DEPLOY | M | | P0 | `systemd-analyze security asble-server` rates the unit well on a real VPS | P
 Installation audit | `asble security audit` checks settings, files, keys and routing | Mistakes are found early | | M | | P0 | The audit flags a world-readable key file | I
 Dynamic scan of the API | Run a DAST scanner against the running server | Finds web vulnerabilities | | M | Run only against the owner's own server | P1 | A scan report with findings fixed or explained | N
-Dependency audit | Check Python dependencies for known vulnerabilities | Known holes are fixed | pyproject.toml | S | | P1 | A dependency audit runs in CI and passes | N
+Dependency audit | Check Python dependencies for known vulnerabilities | Known holes are fixed | pyproject.toml | S | `asble security deps` runs on demand; there is no CI yet | P1 | A dependency audit runs in CI and passes | P
 Locked dependencies | Pin exact versions with hashes for the server | Reproducible, tamper-resistant installs | INSTALL | M | | P1 | The server installs from a hash-pinned lock file | N
 Installer checksums | Publish checksums of the install scripts | Owners can check what they run | INSTALL | S | | P2 | A published checksum matches the script | N
 Longer blocks for repeated failures | Block addresses that keep failing for longer | Slows persistent attackers | services/ratelimit.py | S | | P2 | Repeated failures over 10 minutes block for an hour | N

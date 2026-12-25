@@ -138,7 +138,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | O | STORAGE | `storage status`, `manifest`, `verify` | IMPLEMENTED |
 | O | BACKUPS (`backup`) | `backup create` (`--keep N`), `list`, `verify`, `restore`, `timer` (each night, systemd) | IMPLEMENTED |
 | P | API | `api endpoints`, `openapi`, `example` | IMPLEMENTED |
-| Q | SECURITY | `security audit` | IMPLEMENTED |
+| Q | SECURITY | `security audit`, `deps` (known vulnerabilities of the installed Python packages, from PyPI) | IMPLEMENTED |
 | R | MONITORING (`monitor`) | `monitor [--once] [--local] [--server NAME]` | IMPLEMENTED |
 | S | REMOTE CLIENT | `remote add`, `list`, `use`, `remove`, `test`, `status`, `models`, `usage`, `chat`, `ask`; with an admin key `remote profile use`, `load`, `unload`, `logs` | IMPLEMENTED |
 | T | DEVELOPER (`dev`) | `dev completion`, `paths`, `version` | IMPLEMENTED |

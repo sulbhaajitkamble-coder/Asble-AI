@@ -2094,6 +2094,49 @@ def _security_audit(args: argparse.Namespace) -> int:
     return 1 if any(r["status"] == "fail" for r in results) else 0
 
 
+def _security_deps(args: argparse.Namespace) -> int:
+    from foundation_model.services.depaudit import audit_packages, installed_packages, parse_package
+
+    if not 0 < args.timeout <= 120:
+        raise PlatformError("--timeout must be above 0 and at most 120 seconds")
+    local: list[tuple[str, str]] = []
+    if args.package:
+        packages = [parse_package(spec) for spec in args.package]
+    else:
+        packages, local = installed_packages()
+    if not args.json:
+        print(f"Asking PyPI about {len(packages)} package(s); only their names and versions are sent.",
+              file=sys.stderr)
+    report = audit_packages(packages, local=local, ignore=args.ignore or (), timeout=args.timeout)
+    if args.json:
+        _json(report.to_dict())
+        return report.exit_code()
+    for package in report.vulnerable:
+        print(f"VULNERABLE   {package['name']} {package['version']}")
+        for advisory in package["vulnerabilities"]:
+            fixed = ", ".join(advisory["fixed_in"]) or "no fixed version listed"
+            print(f"    {', '.join([advisory['id'], *advisory['aliases'][:3]])}: fixed in {fixed}")
+            if advisory["summary"]:
+                print(f"      {advisory['summary']}")
+            if advisory["link"]:
+                print(f"      {advisory['link']}")
+    for error in report.errors:
+        print(f"NOT CHECKED  {error['name']} {error['version']}: {error['error']}")
+    found = (f"{report.advisories} known advisory(ies) in {len(report.vulnerable)} package(s)" if report.vulnerable
+             else "no known vulnerabilities")
+    notes = [text for count, text in (
+        (len(report.not_on_pypi), f"{len(report.not_on_pypi)} not on PyPI"),
+        (len(report.local), f"{len(report.local)} installed from a folder, file or URL, not from PyPI, and not "
+                            "looked up (" + ", ".join(p["name"] for p in report.local) + ")"),
+        (len(report.ignored), f"{len(report.ignored)} advisory(ies) left out with --ignore"),
+        (len(report.errors), f"{len(report.errors)} could not be checked")) if count]
+    print(f"{report.checked} package(s) checked against PyPI: {found}" + ("; " + "; ".join(notes) if notes else ""))
+    if report.vulnerable:
+        print("Upgrade each one to a fixed version (pip install --upgrade 'NAME>=VERSION'), or, if an advisory "
+              "does not apply here, leave it out with --ignore ID.")
+    return report.exit_code()
+
+
 def build_vps(parser: argparse.ArgumentParser, group: Group) -> None:
     sub = _sub(parser, group)
     _cmd(sub, group, "audit", "Read-only: listening ports, firewall, services, containers, memory, disk.",
@@ -2104,6 +2147,13 @@ def build_security(parser: argparse.ArgumentParser, group: Group) -> None:
     sub = _sub(parser, group)
     _cmd(sub, group, "audit", "Check settings, keys, file permissions, routing and plugins (changes nothing).",
          _security_audit, json_output=True)
+    deps = _cmd(sub, group, "deps", "Look up the installed Python packages in PyPI's list of known vulnerabilities "
+                "(sends only package names and versions to pypi.org).", _security_deps, json_output=True)
+    deps.add_argument("--package", action="append", metavar="NAME==VERSION",
+                      help="check this release instead of the installed packages (repeatable)")
+    deps.add_argument("--ignore", action="append", metavar="ID",
+                      help="leave out an advisory (its id or an alias, such as a CVE) that does not apply (repeatable)")
+    deps.add_argument("--timeout", type=float, default=15.0, help="seconds per request (default 15)")
 
 
 # ======================================================================================== P API
