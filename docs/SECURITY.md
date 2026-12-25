@@ -54,8 +54,9 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   thread, so tool handlers must be bounded themselves. The built-in ones are.
 * **Built-in tools** are local and read-only: a calculator (an AST whitelist evaluator, never
   `eval`, with limits on expression length, integer size and exponents), `current_time`,
-  `text_statistics`, and `search_documents` over a local retriever. There is **no shell, code
-  execution, file-write or network tool**, and model-generated commands are never executed.
+  `text_statistics`, and `search_documents` over a local retriever; in coding mode also read-only
+  file tools bounded by the workspace (section 9). There is **no shell, code execution, file-write or
+  network tool**, and model-generated commands are never executed.
 * Tool results enter the conversation as **untrusted** messages.
 * **In the terminal chat** (`/tools on`, `asble --tools`), a model's call runs only after the owner
   says yes to that exact call, shown with its arguments; control characters in what the model wrote
@@ -245,6 +246,13 @@ server log.
   asking only in a folder the owner trusted (`asble workspace trust`).
 * `/undo-write` asks before it puts back or removes anything, and it checks the path again first: a
   file that became a link leading out of the folder is refused.
+* With tools on, the model can ask to list, read and search the folder (`app/workspace_tools.py`), each
+  call after the owner's yes, within the same limits, which are checked before the owner is asked and
+  again when the tool runs: no path outside the folder or through a link that leads out, no secret file
+  or secret folder, and nothing in `.git`, `.hg` or `.svn` (a remote's address can hold a token). Reads
+  are bounded (2 MB files, 400 lines and 16,000 characters a call); a search is plain text, never a
+  regular expression, and stops after 5,000 files, 64 MB or 8 seconds. The audit entry records the
+  tool and the decision, never the path or the text, and the result reaches the model as untrusted text.
 * Nothing is run: no shell command, no test, no generated code.
 
 ## 10. Plugins (`services/plugins.py`), experimental

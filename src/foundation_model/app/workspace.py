@@ -11,6 +11,9 @@
 * **Nothing is run.**  The chat has no shell command, and code the model writes is only shown,
   compared (``/diff``) or saved after you say yes: generated code is never executed.
 * **The model has no access to this computer.**  It sees only what you attach and answers in text.
+  With tools on, it can also ask to list, read and search the files inside the workspace
+  (:mod:`foundation_model.app.workspace_tools`), within the same limits; each call runs only after
+  you say yes.
 
 A workspace must be a project folder: the root of the file system and your home folder are refused,
 because they would put everything you own in reach of one attachment.

@@ -84,6 +84,13 @@ asble code ~/projects/myapp
 
 * The model sees only the files you attach (`/file src/app.py`). `/ls` lists the folder; files that
   usually hold secrets (`.env`, keys, credentials) are marked, and never attached.
+* With `/tools on` the model can also ask to **list, read and search** the folder's files
+  (`list_files`, `read_file`, `search_files`). Each call is shown and runs only after you say yes, and
+  the same limits apply: nothing outside the folder, no link leading out of it, never a secret file or
+  `.git` (its config can hold a token in a remote's address). A call those limits refuse is refused
+  before you are asked. A read returns at most 400 lines at a time of a text file up to 2 MB; a search
+  is for plain text (not a regular expression), skips dependency and build folders, and stops after
+  5,000 files or 8 seconds.
 * Paths outside the folder, links leading out of it, and `.git` are refused.
 * Saving a code block (`/code 1 src/app.py`) shows the diff and **asks before replacing** a file. A new
   file is written without asking only in a folder you trusted with `asble workspace trust FOLDER`.
@@ -92,18 +99,21 @@ asble code ~/projects/myapp
   the write (undoing also loses those changes). Only the last write is kept, for as long as the chat
   runs.
 * **The code is never run**: no shell commands, no tests, no generated code. Read the code before you
-  run it. With `--tools`, only the built-in tools can run, each after you say yes.
+  run it. With `--tools`, only the built-in tools and the read-only file tools can run, each after you
+  say yes.
 * `asble code` uses Qwen2.5-Coder-1.5B when it is installed and you named no model.
 
 ## Tools in the chat
 
 `/tools on` (or `asble --tools`) tells the model about three built-in tools: a calculator, the current
-UTC time and text statistics. They are local and read-only. When the model asks for one:
+UTC time and text statistics, and in coding mode the file tools above. They are local and read-only.
+When the model asks for one:
 
 * the chat shows the exact call, such as `calculator(expression="17*23")`, and asks **Run it? [y/N]**;
 * only a yes runs it. The result is shown, then given to the model as data, marked untrusted, and the
   model goes on with its answer;
-* a no, a tool that does not exist, or arguments that do not fit: nothing runs, and the model is told why;
+* a no, a tool that does not exist, arguments that do not fit, or a file the limits refuse: nothing runs,
+  and the model is told why;
 * Ctrl-C at the question stops the answer, and nothing more runs;
 * a chat that cannot ask (piped input) answers no, so nothing runs. `asble run` never offers tools;
 * at most 8 calls in one reply are offered, and 4 replies with calls in one answer. After that the chat

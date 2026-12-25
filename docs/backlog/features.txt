@@ -535,7 +535,7 @@ Web search tool | Search the web on explicit request | Current information | PRO
 Tool audit | Record tool calls without their data (`tool_call` entries; `asble tools log`) | Review what ran | AUDIT | S | Never the arguments, the result or a made-up tool name | P2 | Each tool call writes an audit event | I
 Per-tool rate limits | Limit how often each tool runs | No runaway loops | | S | | P2 | The eleventh call in a minute is refused | N
 MCP client | Use tools from MCP servers | Many existing tools | | L | Each server must be trusted explicitly | P3 | A trusted MCP server's tool can be called | N
-File tools inside the workspace | Read and search files through tools, inside coding mode's folder | Models can look at code they need | CODING | M | Same boundary as coding mode | P2 | A file tool refuses paths outside the folder | N
+File tools inside the workspace | Read and search files through tools, inside coding mode's folder | Models can look at code they need | CODING | M | Same boundary as coding mode; secret files and .git refused before asking; each call after a yes | P2 | A file tool refuses paths outside the folder | I
 
 == PLUGINS: Plugins
 deps: services/plugins.py

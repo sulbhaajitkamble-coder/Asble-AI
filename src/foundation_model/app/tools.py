@@ -4,8 +4,9 @@
 markers.  When the model asks for one, the chat shows the exact call and asks; only a yes runs it,
 through the :class:`~foundation_model.tools.dispatcher.ToolDispatcher` (allowlist, argument check,
 time limit).  The result goes back to the model as untrusted data, and the model answers.  The tools
-are local and read-only: a calculator, the clock and text statistics.  Nothing runs without a yes,
-and a chat that cannot ask (piped input) answers no.
+are local and read-only: a calculator, the clock and text statistics, and in coding mode the file
+tools of :mod:`foundation_model.app.workspace_tools` (list, read and search the workspace).  Nothing
+runs without a yes, and a chat that cannot ask (piped input) answers no.
 
 Each call the chat decides on, and each ``asble tools run``, writes a ``tool_call`` entry to the
 audit log (:func:`audit_fields`): the tool, what was decided, whether it worked and how long it took.
@@ -110,15 +111,25 @@ class ChatTools:
             self.audit("tool_call", **audit_fields(tool, decision, source="chat", result=result, reason=reason,
                                                    model=model))
 
-    def problem(self, call: ToolCall) -> str | None:
-        """Why ``call`` cannot run (no such tool, arguments that do not fit), or ``None``."""
+    def refusal(self, call: ToolCall) -> tuple[str, str] | None:
+        """Why ``call`` cannot run, as ``(reason, message)``, or ``None``: no such tool, arguments that
+        do not fit, or a tool's own check (a file tool refuses a path outside the workspace).  The
+        reason is one of the audit's fixed words; the message may repeat what the model wrote."""
         if call.name not in self.registry:
-            return f"there is no tool named {call.name!r}"
+            return "unknown tool", f"there is no tool named {call.name!r}"
+        spec = self.registry.get(call.name)
         try:
-            self.registry.get(call.name).validate_arguments(call.arguments)
+            arguments = spec.validate_arguments(call.arguments)
+            if spec.check is not None:
+                spec.check(**arguments)
         except ToolError as exc:
-            return str(exc)
+            return _REFUSED_BEFORE_RUNNING.get(type(exc).__name__, "invalid arguments"), str(exc)
         return None
+
+    def problem(self, call: ToolCall) -> str | None:
+        """Why ``call`` cannot run (see :meth:`refusal`), or ``None``."""
+        found = self.refusal(call)
+        return found[1] if found else None
 
     @staticmethod
     def not_run(call: ToolCall, reason: str) -> ToolResult:

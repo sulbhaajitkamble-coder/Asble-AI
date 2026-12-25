@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **514 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 276 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 187 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 277 are IMPLEMENTED, 41 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 186 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -37,13 +37,13 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 22 | [Conversations](#22-conversations) | 17 | 10 | 0 | 0 | 7 | 0 |
 | 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 7 | 1 | 1 | 8 | 0 |
 | 24 | [Coding mode](#24-coding-mode) | 17 | 11 | 0 | 0 | 6 | 0 |
-| 25 | [Tools](#25-tools) | 17 | 12 | 0 | 0 | 5 | 0 |
+| 25 | [Tools](#25-tools) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 26 | [Plugins](#26-plugins) | 17 | 1 | 0 | 0 | 7 | 9 |
 | 27 | [Training (owner approval)](#27-training-owner-approval) | 18 | 14 | 2 | 0 | 2 | 0 |
 | 28 | [Datasets](#28-datasets) | 17 | 12 | 1 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 7 | 2 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **514** | **276** | **41** | **1** | **187** | **9** |
+| | **All** | **514** | **277** | **41** | **1** | **186** | **9** |
 
 By priority: P0 136, P1 116, P2 160, P3 102.
 
@@ -2683,11 +2683,11 @@ By priority: P0 136, P1 116, P2 160, P3 102.
   - Depends on: tools/
   - Security: Each server must be trusted explicitly
   - Done when: A trusted MCP server's tool can be called
-- **TOOLS-017 File tools inside the workspace**: NOT IMPLEMENTED · P2 · complexity M
+- **TOOLS-017 File tools inside the workspace**: IMPLEMENTED · P2 · complexity M
   - Purpose: Read and search files through tools, inside coding mode's folder
   - Benefit: Models can look at code they need
   - Depends on: CODING
-  - Security: Same boundary as coding mode
+  - Security: Same boundary as coding mode; secret files and .git refused before asking; each call after a yes
   - Done when: A file tool refuses paths outside the folder
 
 ## 26. Plugins

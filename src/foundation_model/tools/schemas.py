@@ -26,6 +26,10 @@ class ToolSpec:
     timeout_seconds: float = 5.0
     max_result_chars: int = 20_000
     tags: tuple[str, ...] = field(default_factory=tuple)
+    # Optional quick check of valid arguments before anyone is asked to approve the call (a path
+    # outside the allowed folder, say): raises a ToolError saying why it cannot run.  The handler
+    # must still enforce the same rules: this only saves asking about a call that would be refused.
+    check: Callable[..., Any] | None = None
 
     def __post_init__(self) -> None:
         if not TOOL_NAME.match(self.name):

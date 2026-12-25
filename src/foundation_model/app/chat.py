@@ -188,9 +188,10 @@ def generation_config(model: LoadedModel, options: ChatOptions, *, thinking: boo
 
 
 CODING_PROMPT = ("You are working as a coding assistant on the project folder \"{folder}\". You see only the files "
-                 "the user attaches; you cannot open files, run commands or execute code, and nothing you write is "
-                 "run. When you change a file, give its complete new text in one fenced code block and name the "
-                 "file just before it. Point out what the user should check before running your code.")
+                 "the user attaches or lets you read; you cannot run commands, change files yourself or execute "
+                 "code, and nothing you write is run. When you change a file, give its complete new text in one "
+                 "fenced code block and name the file just before it. Point out what the user should check before "
+                 "running your code.")
 
 
 def default_system_prompt(model: LoadedModel) -> str | None:
@@ -312,8 +313,15 @@ class ChatApp:
     def _make_tools(self) -> ChatTools:
         from foundation_model.services.audit import AuditLog
         from foundation_model.services.paths import Home
+        from foundation_model.tools.builtin import default_registry
 
-        return ChatTools(audit=AuditLog(Home.of(self.store).audit_dir).event)
+        registry = default_registry()
+        if self.workspace is not None:  # coding mode: the model may also ask to list, read and search its files
+            from foundation_model.app.workspace_tools import workspace_tools
+
+            for spec in workspace_tools(self.workspace):
+                registry.register(spec)
+        return ChatTools(registry, audit=AuditLog(Home.of(self.store).audit_dir).event)
 
     def _record(self, calls: list[Any], decision: str, **fields: Any) -> None:
         """Audit entries for ``calls``: the tool and what was decided, never the arguments or the result."""
@@ -382,13 +390,16 @@ class ChatApp:
         if not status.weights_trained:
             notes.insert(0, f"WARNING: {status.warning}")
         if self.tools_on:
-            notes.insert(0, "Tools are on: the model may ask for the calculator, the clock or text statistics. "
-                            "Each call is shown and runs only after you say yes (/tools off).")
+            notes.insert(0, "Tools are on: the model may ask for the calculator, the clock or text statistics"
+                            + (", and to list, read and search this folder's files (never the secret ones)"
+                               if self.workspace is not None else "")
+                            + ". Each call is shown and runs only after you say yes (/tools off).")
         if self.workspace is not None:
             notes.insert(0, f"Coding mode in {self.workspace.root}: the model sees only the files you attach "
-                            "(/ls lists them), " + ("new files are saved without asking (a trusted folder), replacing "
-                                                    "a file always asks" if self.workspace.trusted else
-                                                    "every save asks first") + ". The code it writes is never run.")
+                            "(/ls lists them) or, with /tools on, the ones it asks to read and you allow; "
+                            + ("new files are saved without asking (a trusted folder), replacing "
+                               "a file always asks" if self.workspace.trusted else
+                               "every save asks first") + ". The code it writes is never run.")
         tips = "/help commands · /model switch · /file attach · Alt+Enter new line · Ctrl+C stop"
         if self.screen.rich:
             from foundation_model.app.render import welcome_panel
@@ -508,11 +519,11 @@ class ChatApp:
                 self._record([call], "not_offered", reason="call limit")
                 results.append(ChatTools.not_run(call, f"at most {MAX_CALLS_PER_REPLY} calls in one reply"))
                 continue
-            problem = self.tools.problem(call)
-            if problem is not None:
+            refusal = self.tools.refusal(call)
+            if refusal is not None:  # asked about nothing: it could not run anyway
+                reason, problem = refusal
                 self.screen.warn(f"The model asked for {call_text(call)}, which cannot run: {_one_line(problem, 200)}")
-                self._record([call], "refused",
-                             reason="unknown tool" if call.name not in self.tools.registry else "invalid arguments")
+                self._record([call], "refused", reason=reason)
                 results.append(ChatTools.not_run(call, problem))
                 continue
             try:
@@ -561,7 +572,9 @@ class ChatApp:
         if self.workspace is not None:
             self.screen.note(f"Coding mode in {self.workspace.root}: /file reads only files inside it (never .env, "
                              "keys or credentials), /code asks before it writes, and nothing is ever run: Asble has "
-                             "no shell command, and code from the model is only shown or saved.")
+                             "no shell command, and code from the model is only shown or saved. With /tools on, the "
+                             "model can also ask to list, read and search the files inside it, never the secret "
+                             "ones, each call after your yes.")
 
     def cmd_models(self, arg: str) -> None:
         from foundation_model.app.commands import show_models

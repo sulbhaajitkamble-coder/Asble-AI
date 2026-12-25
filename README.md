@@ -132,7 +132,7 @@ weights.
 | `/think on`, `/think off` | thinking on or off (Qwen3 models); `/think show` shows the last reasoning |
 | `/file app.py` | attach a text file to your next message (it stays on this computer) |
 | `/code app.py` | save a code block from the last answer to a file; it is never run |
-| `/tools on` | let a Qwen model ask for the calculator, the clock or text statistics; each call is shown and runs only after you say yes |
+| `/tools on` | let a Qwen model ask for the calculator, the clock or text statistics, and in `asble code` to list, read and search the folder's files (never secret ones); each call is shown and runs only after you say yes |
 | `/copy` | copy the last answer (in terminals that allow it) |
 | `/retry`, `/undo` | answer the last message again; forget the last exchange |
 | `/new` | start a new conversation |
