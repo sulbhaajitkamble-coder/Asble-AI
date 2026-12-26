@@ -9,8 +9,8 @@ asble help
 ```
 
 `asble help` prints the command groups, each with its status. `asble help GROUP` (or `asble GROUP --help`)
-shows one group, and `asble help LETTER` shows the groups filed under that letter. Every command takes
-`--help`.
+shows one group, with a few example commands to start from and what each does, and `asble help LETTER`
+shows the groups filed under that letter. Every command takes `--help`.
 
 ## Chat on this computer
 

@@ -346,7 +346,7 @@ Manual page | A man page generated from the registry | Offline help | | S | | P3
 Translated messages | Messages in more languages | More users | | L | Translations must keep warnings exact | P3 | Messages switch with the locale | N
 Self-update command | `asble update` runs the installer's update | One command to update | INSTALL | S | Downloads code; shows what changes | P2 | `asble update` updates and can roll back | I
 High-contrast theme | A theme for low vision and colour blindness | Accessible output | app/render.py | S | | P3 | A theme option passes contrast checks | N
-Command examples | `asble api example` style examples for every group | Learn by example | | S | | P3 | Each group has an example command | P
+Command examples | `asble api example` style examples for every group | Learn by example | | S | | P3 | Each group has an example command | I
 Debug output | ASBLE_DEBUG shows tracebacks | Easier bug reports | | S | Tracebacks may show paths | P2 | With ASBLE_DEBUG=1 a failing plugin shows its traceback | I
 
 == TUI: Terminal interface

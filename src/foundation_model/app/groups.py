@@ -2832,6 +2832,81 @@ GROUPS: list[Group] = [
 ]
 
 
+# A few commands to start from, for each group: shown by `asble help GROUP` and `asble GROUP --help`.
+# Each is (command, what it does); a test parses every one with its group's parser, so none goes stale.
+EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
+    "dashboard": (("asble dashboard", "the main screen: server, model, runtime, provider and storage"),
+                  ("asble dashboard --server vps", "the same for your server vps")),
+    "server": (("sudo asble server status", "whether the server answers, its profile and models, this month's usage"),
+               ("sudo asble server keys create laptop --scope chat", "a key for one client computer, shown once"),
+               ("sudo asble server usage", "this month's requests and spending, by provider, model and key"),
+               ("sudo asble server logs --kind auth_failed --since 1d", "refused keys in the last day")),
+    "vps": (("sudo asble vps audit", "a read-only check of the server machine (run it on the server)"),),
+    "update": (("sudo asble update --check", "what an update would change, changing nothing"),
+               ("sudo asble update", "update the installed code after showing what changes"),
+               ("sudo asble update --rollback", "go back to the code from before the last update")),
+    "model": (("asble model registry", "each installed model: where it came from, its licence, who trained it"),
+              ("asble model verify qwen2.5-1.5b", "check a model's files against the hashes recorded at download")),
+    "hub": (("asble hub search coding", "search Hugging Face for models"),
+            ("asble hub inspect Qwen/Qwen3-4B-Instruct-2507", "a model's licence, size and whether it can run here")),
+    "profile": (("asble profile list", "the profiles: ASBLE AI LIGHT, PRO, MAX and your own"),
+                ("asble profile use light", "make LIGHT the default profile")),
+    "router": (("asble router show", "the routing rules, the external budget and the kill switch"),
+               ('asble router explain "write a short poem"', "which model would answer and why, generating nothing"),
+               ("asble router set monthly_budget_usd=5", "allow up to $5 a month on external providers")),
+    "providers": (("asble providers list", "the external providers, and whether each is enabled"),
+                  ("asble providers add myendpoint --url https://my-endpoint.example/v1 --price-in 0.5 --price-out 1.5",
+                   "add an endpoint with its prices in dollars per million tokens")),
+    "train": (("asble train status", "whether training is locked, and the runs so far"),
+              ("asble train compare", "each run's measured results side by side")),
+    "checkpoints": (("asble checkpoints list", "training checkpoints and their steps"),),
+    "conversations": (("asble conversations list", "conversations saved by asble remote chat"),
+                      ("asble conversations export ID -o chat.md", "write one as a Markdown file")),
+    "tools": (("asble tools list", "the built-in tools and their permission"),
+              ("asble tools run calculator --args '{\"expression\": \"17*23\"}'", "run a tool yourself"),
+              ("asble tools log", "which tools ran, and when")),
+    "workspace": (("asble workspace list", "the folders coding mode may save new files in without asking"),
+                  ("asble workspace trust ~/projects/site", "let coding mode save new files there without asking")),
+    "memory": (("asble memory add notes.md", "add a document to your memory"),
+               ("asble memory search backup passphrase", "find passages in your documents")),
+    "storage": (("asble storage status", "what is stored where, and how much space it takes"),
+                ("asble storage verify", "check every model's files against their recorded hashes"),
+                ("asble storage clean", "remove what interrupted downloads left, after a yes")),
+    "backup": (("sudo asble backup create", "back up settings, keys, usage and memory (not the models)"),
+               ("sudo asble backup restore asble-state-20261226-120000.tar.gz --dry-run",
+                "what a restore would write or replace, changing nothing")),
+    "api": (("asble api endpoints", "the server's endpoints and the key scope each needs"),
+            ("asble api example", "how to call the server with curl or the OpenAI Python client")),
+    "security": (("sudo asble security audit", "check the settings, keys, permissions and routing"),
+                 ("asble security deps", "check the installed Python packages for known vulnerabilities")),
+    "monitor": (("asble monitor", "live CPU, memory, model and speed"),
+                ("asble monitor --once --local", "one reading of this computer")),
+    "remote": (("asble remote add vps http://127.0.0.1:8000", "add your server (through an SSH tunnel); asks for "
+                "the key"),
+               ("asble remote chat", "chat with the model on your server"),
+               ('asble remote ask "What can you do?"', "one question, one answer"),
+               ("asble remote usage", "your key's usage and spending this month")),
+    "dev": (("asble dev completion bash", "tab completion for bash"),
+            ("asble dev paths", "where Asble keeps its files")),
+    "plugins": (("asble plugins list", "the plugins found, and whether you trust them"),),
+}
+
+
+def examples_text(group: Group) -> str:
+    """The group's examples as help text, each command on its own line so it can be copied."""
+    rows = EXAMPLES.get(group.name, ())
+    return ("Examples:\n" + "".join(f"  {command}\n      {what}\n" for command, what in rows)) if rows else ""
+
+
+class _HelpFormatter(argparse.HelpFormatter):
+    """argparse's help, except that the examples keep their lines."""
+
+    def _fill_text(self, text: str, width: int, indent: str) -> str:
+        if text.startswith("Examples:\n"):
+            return "".join(indent + line for line in text.splitlines(keepends=True))
+        return super()._fill_text(text, width, indent)
+
+
 def group_names() -> dict[str, Group]:
     names: dict[str, Group] = {}
     for group in GROUPS:
@@ -2846,7 +2921,8 @@ def group_names() -> dict[str, Group]:
 
 def _parser(group: Group) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=f"asble {group.name}", description=f"{group.letter}  {group.title}: "
-                                     f"{group.summary}  [{group.status}]")
+                                     f"{group.summary}  [{group.status}]", epilog=examples_text(group) or None,
+                                     formatter_class=_HelpFormatter)
     group.commands.clear()
     if group.build is not None:
         group.build(parser, group)
@@ -2857,11 +2933,13 @@ def group_help(name: str) -> str:
     """The help text of one group (``asble help server``)."""
     group = group_names()[name]
     parser = _parser(group)
+    parser.epilog = None  # the examples come last, after the commands
     text = parser.format_help()
     if group.commands:
         text += "\nCommands:\n" + "\n".join(f"  asble {group.name} {c}" for c in group.commands if not c.startswith("-"))
         text += f"\n\nasble {group.name} COMMAND --help shows a command's options.\n"
-    return text
+    examples = examples_text(group)
+    return text + ("\n" + examples if examples else "")
 
 
 def letter_help(letter: str) -> str | None:
