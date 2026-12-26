@@ -2734,7 +2734,8 @@ def _model_registry(args: argparse.Namespace) -> int:
         return 0
     for r in records:
         print(f"{r['name']}: {r['title']} · {r['publisher']} · {r['license']} · {r['precision']} · "
-              f"{_size(r['weights_bytes'])}\n    {r['training_status']}\n    {r['weight_origin']}\n")
+              f"{_size(r['weights_bytes'])}\n    {r['training_status']}\n    {r['weight_origin']}")
+        print(f"    converter: {r['converter']}" + (f"\n    {r['convert_again']}" if r["convert_again"] else "") + "\n")
     if not records:
         print("no models installed (asble models lists the catalog)")
     return 0

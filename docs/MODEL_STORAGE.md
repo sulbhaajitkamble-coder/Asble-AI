@@ -64,6 +64,10 @@ asble model registry
 `model registry` gives every installed model's record: the repository and revision it came from, the
 publisher, the licence, who trained the weights, the precision, the size, and the adapter. A third-party
 model is always shown as the publisher's. The only weights this project trained are the Run 2 adapter.
+It also names the converter that wrote each checkpoint and its version (`converter: hf-import version
+1`). When this code converts with a later version, because the stored layout, rounding or quantized
+format changed, the record says so and how to convert the model again; a checkpoint converted before
+versions were recorded says that none was recorded, since which version wrote it cannot be known.
 
 ```bash
 asble storage manifest --write

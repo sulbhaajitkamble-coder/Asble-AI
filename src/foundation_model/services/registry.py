@@ -19,6 +19,7 @@ from typing import Any
 from foundation_model.app.catalog import CatalogModel, find
 from foundation_model.app.store import InstalledModel, Store
 from foundation_model.app.system import Machine, fit, memory_needed
+from foundation_model.interop.converters import converter_status
 from foundation_model.services.paths import as_dict
 
 __all__ = ["ModelRecord", "model_records", "record_for", "verify_weights"]
@@ -55,6 +56,8 @@ class ModelRecord:
     fits_memory: str = "unknown"
     shared: bool = False
     legacy: bool = False
+    converter: str = ""  # which converter wrote the checkpoint, and its version
+    convert_again: str = ""  # why it should be converted again; "" when nothing is known against it
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -133,6 +136,7 @@ def record_for(installed: InstalledModel, store: Store, host: Machine | None = N
         status = f"trained by {trained_by or 'unknown'} ({provenance or 'provenance not recorded'})"
     if adapter is not None:
         status += f"; with the LoRA adapter {adapter['name']}, trained by {adapter['trained_by']}"
+    converter, convert_again = converter_status(training) if meta else ("", "")
     needed = memory_needed(entry, installed.precision, context) if entry and installed.precision in entry.weights_bytes else None
     fits = fit(entry, installed.precision, host, context) if entry and host and needed else "unknown"
     return ModelRecord(
@@ -145,7 +149,8 @@ def record_for(installed: InstalledModel, store: Store, host: Machine | None = N
         weights_bytes=installed.weights_bytes, weights_sha256=installed.weights_sha256, path=str(installed.path),
         installed_at=training.get("imported_at") or meta.get("created_at"), source_url=training.get("source_url"),
         source_files=files, adapter=adapter, weight_origin=origin, training_status=status,
-        memory_needed_bytes=needed, fits_memory=fits, shared=installed.shared, legacy=installed.legacy)
+        memory_needed_bytes=needed, fits_memory=fits, shared=installed.shared, legacy=installed.legacy,
+        converter=converter, convert_again=convert_again)
 
 
 def model_records(store: Store, host: Machine | None = None, *, context: int = 8192) -> list[ModelRecord]:

@@ -53,6 +53,7 @@ from foundation_model.core.config import (
 )
 from foundation_model.core.errors import CheckpointError
 from foundation_model.core.metadata import CheckpointMetadata, WeightsStatus, utc_now_iso
+from foundation_model.interop.converters import converter_record
 from foundation_model.interop.safetensors_format import SafetensorsHeader, load_file, read_header
 from foundation_model.runtime.model_loader import write_checkpoint
 from foundation_model.tokenizer.pretrained import PRETRAINED_TOKENIZER_FILE, PretrainedBPETokenizer, TokenizerProfile
@@ -270,6 +271,7 @@ def import_qwen2(
         "source_sha256": verified,
         "source_config": {k: hf[k] for k in sorted(hf) if isinstance(hf[k], (str, int, float, bool))},
         "imported_at": utc_now_iso(),
+        "converter": converter_record("qwen2-import"),
         "changes": ["renamed tensors", "concatenated q/k/v projections into qkv_proj",
                     "concatenated gate/up projections into gate_up_proj", "added a zero attention output bias"],
     }

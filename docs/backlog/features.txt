@@ -68,7 +68,7 @@ Moving the store | Document moving ASBLE_HOME to another disk | Use a larger dis
 Shared identical files | Store identical tokenizer files once | Saves disk | | M | | P3 | Two models share one file by hash | N
 Clean-up of partial downloads | Remove unfinished downloads | Recovers disk | | S | Must never touch a complete model | P2 | `asble storage clean` removes only unfinished files | I
 Registry as JSON | Print the registry as JSON | Audit installed models with other tools | | S | | P2 | `asble model registry --json` prints valid JSON | I
-Engine compatibility record | Record the runtime, whether the model fits, and the converter's version | Detect models that need converting again | | S | | P1 | The registry shows the converter version for each model (runtime and fit are shown today) | P
+Engine compatibility record | Record the runtime, whether the model fits, and the converter's version | Detect models that need converting again | | S | | P1 | The registry shows the converter version for each model, with runtime and fit | I
 Signed metadata | Sign each model's metadata | Weight labels cannot be forged by editing a file | | M | Needs key management | P2 | Editing metadata.json makes verification fail | N
 Model notes | Let the owner attach a note to a model | Remember why it was installed | | S | | P3 | `asble model note NAME TEXT` is stored in the registry | N
 

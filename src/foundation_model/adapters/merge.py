@@ -23,6 +23,7 @@ from foundation_model.adapters.lora import apply_adapter, base_identity, base_ma
 from foundation_model.architecture.quantization import QuantSpec, quantize_weight, quantized_module_names
 from foundation_model.core.errors import CheckpointError
 from foundation_model.core.metadata import CheckpointMetadata, utc_now_iso
+from foundation_model.interop.converters import converter_record
 from foundation_model.runtime.model_loader import load_checkpoint, read_checkpoint_metadata, write_checkpoint
 
 MERGED_PROVENANCE = "merged"
@@ -117,6 +118,8 @@ def merge_adapter(base: str | Path, adapter: str | Path, out: str | Path, *, qua
                     "weights_sha256": file.config.get("weights_sha256"), "lora": dict(file.config.get("lora") or {}),
                     "training": dict(file.config.get("training") or {})},
         "merged_at": utc_now_iso(),
+        "converter": converter_record("adapter-merge"),
+        "base_converter": base_training.get("converter"),
         "changes": changes,
     }
     if base_training.get("provenance") == MERGED_PROVENANCE:  # a second adapter: keep the first one's record

@@ -74,6 +74,7 @@ from foundation_model.core.config import (
 )
 from foundation_model.core.errors import CheckpointError, ConfigError
 from foundation_model.core.metadata import CheckpointMetadata, WeightsStatus, utc_now_iso
+from foundation_model.interop.converters import converter_record
 from foundation_model.interop.qwen2 import QWEN2_TOKENIZER_PROFILE, ImportSource, qwen2_model_config
 from foundation_model.interop.safetensors_format import (
     _DTYPES,
@@ -609,6 +610,7 @@ def import_hf_model(
         "source_sha256": verified,
         "source_config": {k: hf[k] for k in sorted(hf) if isinstance(hf[k], (str, int, float, bool))},
         "imported_at": utc_now_iso(),
+        "converter": converter_record("hf-import"),
         "changes": _changes(model_type, config, quantization) + tied_notes,
     }
     extras: dict[str, Any] = {"base_model": source.repo_id, "license": source.license}
