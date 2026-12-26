@@ -319,7 +319,7 @@ Monthly usage files | One usage file per month | Easy to archive | | S | | P1 | 
 Usage report | `asble server usage` | Who used what | | S | | P1 | Shows usage per key | I
 Audit for key changes | Record key creation and revocation | A complete record of access changes | services/keys.py | S | Records the key name, never the key | P1 | Creating a key writes key_created | I
 Tamper evidence | Chain audit lines with hashes | Edits to the log are detectable | | M | | P2 | Changing one line breaks the chain check | N
-Audit to the system journal | Copy audit events to journald or syslog | Central logging | DEPLOY | S | | P3 | Events appear in journalctl | N
+Audit to the system journal | Copy audit events to journald or syslog | Central logging | DEPLOY | S | | P3 | Events appear in journalctl | P
 Audit tail endpoint | GET /api/v1/server/audit returns the latest audit events | Review events from a client | API | S | Admin key only | P2 | An admin key reads the last events and a chat key gets 403 | I
 Audit search | `asble server audit --kind auth_failed --since 1d` | Find events quickly | | S | Admin only | P2 | The filter returns matching events | I
 Audit retention | Keep the audit log for a set period | Bounded disk use | | S | | P2 | Older files are removed after the period | I

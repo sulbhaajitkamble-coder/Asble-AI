@@ -316,6 +316,32 @@ not used within the kept months show no last use in `asble server keys list`. Ba
 still hold what was deleted. Without these settings, the audit log takes at most about 30 MB anyway:
 the current file and five rotated ones of 5 MB each.
 
+To have the audit events in the system journal as well, for example because the machine sends its
+journal to a central log server, turn on `audit_journal`:
+
+```bash
+sudo asble server config --set audit_journal=true
+```
+
+Then `sudo systemctl restart asble-server`. Each event then also goes to journald, with the same
+fields and never a key or prompt text, from the server and from `sudo asble server keys`:
+
+```bash
+sudo journalctl -t asble -n 20
+```
+
+```bash
+sudo journalctl -t asble ASBLE_EVENT=auth_failed --since today
+```
+
+A refused key, a blocked address, a refused scope and a failed model load have the priority
+`warning`, the rest `notice`. The journal keeps them for as long as its own settings say
+(`journald.conf`), not `audit_retention_days`, and everyone who may read the journal (root and the
+`systemd-journal` and `adm` groups) can read them, unlike the audit files (0600). The audit file stays
+the record: a copy that journald does not take at once is skipped rather than slowing the server.
+This has not yet been tried on a machine with journald (the development machine has none); the tests
+receive the events on a socket of their own and read them as journald does.
+
 ## Update, roll back, remove
 
 | Do | Command |

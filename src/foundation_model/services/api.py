@@ -133,6 +133,7 @@ class PlatformSettings:
     idle_unload_minutes: float = 0.0  # unload the model after this long without requests; 0 keeps it loaded
     usage_retention_months: int = 0  # months of usage records kept, this one counted; 0 keeps them all
     audit_retention_days: int = 0  # days of audit events kept; 0 keeps them (rotation still caps the files)
+    audit_journal: bool = False  # also send each audit event to the system journal (journalctl -t asble)
     enable_docs: bool = False
     cors_origins: list[str] = field(default_factory=list)
 
@@ -168,6 +169,8 @@ class PlatformSettings:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= top:
                 raise PlatformError(f"{name} must be a whole number of {unit} from 0 (keep everything) to {top}")
+        if not isinstance(self.audit_journal, bool):
+            raise PlatformError("audit_journal is true or false")
         if self.location_label not in ("server", "vps", "local"):
             raise PlatformError("location_label is server, vps or local")
         if "*" in self.cors_origins:
@@ -335,7 +338,7 @@ class ServerContext:
         self.store = home.store
         self.keys = KeyStore(home.keys_path)
         self.usage = UsageLedger(home.usage_dir)
-        self.audit = AuditLog(home.audit_dir)
+        self.audit = AuditLog(home.audit_dir, journal=self.settings.audit_journal)
         self.manager = manager or ModelManager(self.store, threads=settings.threads, wait_seconds=settings.wait_seconds,
                                                on_event=self.audit.event,
                                                idle_unload_seconds=float(settings.idle_unload_minutes) * 60)

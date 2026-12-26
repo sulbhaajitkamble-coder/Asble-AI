@@ -17,6 +17,14 @@ event kind, time (``since``) and key name; ``asble server logs`` and the admin A
 ``audit_retention_days``; 0, the default, keeps them).  Writing, rotating and pruning hold a lock on
 ``audit.lock`` as well as the in-process one, because the ``asble server keys`` commands write here
 from another process while the server runs.
+
+With the server setting ``audit_journal`` (off by default) each event is also sent to the system
+journal (journald), with the same fields: ``journalctl -t asble`` lists them, ``journalctl
+ASBLE_EVENT=key_created`` one kind.  The copy goes through journald's own socket with its native
+protocol, without waiting: the file stays the record, and a copy that journald does not take at once
+(or a machine without journald) is skipped.  An :class:`AuditLog` made without ``journal=`` reads the
+setting from the server settings beside its folder (``server/server.json``), so the ``asble server
+keys`` commands copy their events too.
 """
 
 from __future__ import annotations
@@ -26,6 +34,8 @@ import contextlib
 import json
 import os
 import re
+import socket
+import struct
 import threading
 import time
 from collections.abc import Iterable
@@ -40,7 +50,7 @@ from foundation_model.services.paths import (
     write_private_text,
 )
 
-__all__ = ["AuditLog", "check_kinds", "parse_since", "redact"]
+__all__ = ["JOURNAL_SOCKET", "AuditLog", "check_kinds", "journal_datagram", "parse_since", "redact"]
 
 _SECRET_FIELDS = {"token", "key", "api_key", "authorization", "password", "secret", "hf_token", "content", "prompt",
                   "messages"}
@@ -49,6 +59,11 @@ KEEP = 5
 _TS = "%Y-%m-%dT%H:%M:%SZ"
 _AGO = re.compile(r"(\d{1,6})([mhdw])")
 _KIND = re.compile(r"[a-z][a-z0-9_]{0,39}")
+JOURNAL_SOCKET = "/run/systemd/journal/socket"
+JOURNAL_IDENTIFIER = "asble"
+# journald priorities: 4 warning for what may be an attack or a failure, 5 notice for the rest
+_WARNING_EVENTS = {"auth_failed", "address_blocked", "scope_denied", "preload_failed"}
+_FIELD = re.compile(r"[^A-Z0-9_]")
 
 
 def _seconds(text: Any) -> float | None:
@@ -113,11 +128,61 @@ def redact(fields: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in fields.items() if k.lower() not in _SECRET_FIELDS}
 
 
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
+
+
+def journal_datagram(entry: dict[str, Any]) -> bytes:
+    """An audit entry in journald's native protocol: ``MESSAGE`` (one readable line), ``PRIORITY``,
+    ``SYSLOG_IDENTIFIER=asble``, ``ASBLE_EVENT`` and one ``ASBLE_<NAME>`` field per entry field.  A value
+    with a line break is written with its length first, as the protocol asks."""
+    kind = str(entry.get("event", ""))
+    details = {k: v for k, v in sorted(entry.items()) if k not in ("event", "ts")}
+    summary = " ".join(f"{k}={' '.join(_text(v).split())[:200]}" for k, v in details.items())
+    fields = [("MESSAGE", f"asble audit: {kind}" + (f" {summary}" if summary else "")),
+              ("PRIORITY", "4" if kind in _WARNING_EVENTS else "5"), ("SYSLOG_IDENTIFIER", JOURNAL_IDENTIFIER),
+              ("ASBLE_EVENT", kind), ("ASBLE_TS", str(entry.get("ts", "")))]
+    for name, value in details.items():
+        fields.append((("ASBLE_" + _FIELD.sub("_", name.upper()))[:64], _text(value)))
+    out = bytearray()
+    for name, value in fields:
+        data = value.encode("utf-8", "replace")
+        if b"\n" in data:
+            out += name.encode("ascii") + b"\n" + struct.pack("<Q", len(data)) + data + b"\n"
+        else:
+            out += name.encode("ascii") + b"=" + data + b"\n"
+    return bytes(out)
+
+
+def _send_to_journal(entry: dict[str, Any], address: str) -> bool:
+    """Send one entry to journald without waiting; False when it was not taken (no journald, a full queue)."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.setblocking(False)
+            sock.sendto(journal_datagram(entry), address)
+        return True
+    except OSError:
+        return False
+
+
+def _journal_setting(directory: Path) -> bool:
+    """The server's ``audit_journal`` setting, read from ``server.json`` beside the audit folder."""
+    try:
+        data = json.loads((directory.parent / "server.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("audit_journal") is True
+
+
 class AuditLog:
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, *, journal: bool | None = None, journal_socket: str = JOURNAL_SOCKET) -> None:
+        """``journal``: also send each event to the system journal; None reads the server's ``audit_journal``."""
         self.directory = directory
         self.path = directory / "audit.jsonl"
         self._lock = threading.Lock()
+        self.journal = _journal_setting(directory) if journal is None else journal
+        self.journal_socket = journal_socket
+        self.journal_skipped = 0  # copies journald did not take
 
     def event(self, kind: str, **fields: Any) -> None:
         entry = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": kind, **redact(fields)}
@@ -127,6 +192,8 @@ class AuditLog:
             with file_lock(self.path):
                 self._rotate()
                 append_private_line(self.path, line)
+        if self.journal and not _send_to_journal(json.loads(line), self.journal_socket):
+            self.journal_skipped += 1
 
     def _rotate(self) -> None:
         try:

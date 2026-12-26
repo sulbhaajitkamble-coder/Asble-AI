@@ -242,7 +242,9 @@ server log.
   current and rotated files by kind, time and key name; the admin API takes the same filters.
   Both are kept until you set `usage_retention_months` and `audit_retention_days`; then the server
   deletes older months and events at start and every six hours, and records `retention_applied`
-  with the counts (see [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md)).
+  with the counts (see [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md)). With `audit_journal` (off by default)
+  each event also goes to the system journal, where whoever may read the journal can read it and the
+  journal's own retention applies.
 * **Saved conversations.** On a client computer they are kept until deleted, unless an age is set
   with `asble conversations keep DAYS` (off by default): then `asble remote chat` deletes those not
   saved for that many days when it starts, except the one it continues. `asble conversations clean`
