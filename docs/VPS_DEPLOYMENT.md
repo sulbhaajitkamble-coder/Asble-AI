@@ -350,6 +350,14 @@ unattended-upgrades and APT's periodic settings), lists each reason when it does
 the command that turns them on. It also says when a reboot is pending to finish an update. The
 audit only reads: it installs and changes nothing.
 
+The same audit says whether a time service keeps the clock right: server keys expire by it, audit
+entries and backups are timed by it, and HTTPS certificates are checked against it. Where systemd
+runs it asks `timedatectl`; elsewhere, as in a container, it reads the kernel's own bound on the
+clock's error (with `adjtimex`, which sets nothing), which a time service keeps below 16 seconds.
+When the clock is not synchronised it says why and what turns synchronisation on, usually
+`sudo timedatectl set-ntp true`; in a container the clock is the host's, so the host is the one
+to fix.
+
 ## Backups
 
 ```bash

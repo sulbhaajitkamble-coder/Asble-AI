@@ -2415,6 +2415,9 @@ def _vps_audit(args: argparse.Namespace) -> int:
                                  "not installed or not visible"))
     updates = as_dict(report["security_updates"])
     print(f"\nsecurity updates: {updates.get('status')} ({updates.get('detail')})")
+    clock = as_dict(report.get("clock"))
+    print(f"clock: {clock.get('status')} ({clock.get('detail')}"
+          + (f"; read from {clock['source']}" if clock.get("source") else "") + ")")
     for finding in report["findings"]:
         print(f"\n! {finding}")
     print(f"\n{report['note']}")

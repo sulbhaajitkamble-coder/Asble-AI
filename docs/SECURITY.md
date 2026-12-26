@@ -259,8 +259,9 @@ server log.
   heuristic as section 6: it removes the shapes of real keys, not every secret a person can
   type, so a private conversation should still be marked private.
 * **Audits.** `asble security audit` checks this installation (file modes, keys, bind address,
-  routing, plugins); `asble vps audit` reads the machine's ports, firewall, services, containers
-  and whether the system installs security updates by itself, without changing anything.
+  routing, plugins); `asble vps audit` reads the machine's ports, firewall, services, containers,
+  whether the system installs security updates by itself and whether a time service keeps the
+  clock synchronised (key expiry and certificate checks depend on it), without changing anything.
 * **Known vulnerabilities in packages.** `asble security deps` (`services/depaudit.py`) asks
   PyPI's JSON API which advisories it knows (from the OSV database) for each Python package
   installed in the environment it runs in, and lists them with the versions that fix them. It
