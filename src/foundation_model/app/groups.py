@@ -494,13 +494,20 @@ def _profile_changes(args: argparse.Namespace, current: Any = None) -> tuple[dic
 
 
 def _profile_list(args: argparse.Namespace) -> int:
+    from foundation_model.app import benchmarks
     from foundation_model.services.profiles import ProfileStore
 
     home = _home(args)
     profiles = ProfileStore(home)
     selected = profiles.selected_name()
     installed = {m.name for m in home.store.installed()}
-    data = [{**p.to_dict(), "selected": p.name == selected} for p in profiles.all().values()]
+    saved = benchmarks.load(home.root)
+    measured = {}
+    for p in profiles.all().values():
+        found = benchmarks.newest(saved, p.model, p.precision)
+        measured[p.name] = benchmarks.summary(found) if found is not None else None
+    data = [{**p.to_dict(), "selected": p.name == selected, "measured": measured[p.name]}
+            for p in profiles.all().values()]
     if args.json:
         _json(data)
         return 0
@@ -509,10 +516,32 @@ def _profile_list(args: argparse.Namespace) -> int:
         kind = "external" if p.model.startswith(("hf:", "endpoint:")) else (
             "installed" if p.model in installed or p.model.startswith("path:") else "not installed")
         rows.append([("* " if p.name == selected else "  ") + p.name, p.title, p.model, kind,
-                     ", ".join(p.fallbacks) or "-"])
-    print(_table(rows, ["profile", "title", "model", "here", "fallbacks"]))
+                     ", ".join(p.fallbacks) or "-", _measured_speed(measured[p.name])])
+    print(_table(rows, ["profile", "title", "model", "here", "fallbacks", "read/write tokens/s"]))
     print("\n* selected.  asble profile show NAME: what it runs.  asble profile use NAME: select it.")
+    if any(measured.values()):
+        print("Speeds: the newest asble bench --save result for the profile's model kept in this home, with its "
+              "precision, threads, machine and date; other programs running at the time slow a measurement down.")
+    else:
+        print("Speeds: none measured yet; asble bench --save NAME measures a model here and keeps the result.")
     return 0
+
+
+def _measured_speed(entry: dict[str, Any] | None) -> str:
+    """``"484 / 8.6 (bf16, 4 threads, vps, 2026-12-26)"``, or ``-`` when nothing was measured."""
+    if not entry:
+        return "-"
+    reading, writing = entry.get("reading_tokens_per_second"), entry.get("writing_tokens_per_second")
+    if not isinstance(reading, (int, float)) or not isinstance(writing, (int, float)):
+        return "-"
+    how = [str(entry.get("precision") or "?")]
+    if entry.get("adapter"):
+        how.append(f"adapter {entry['adapter']}")
+    threads = entry.get("threads")
+    if isinstance(threads, int):
+        how.append(f"{threads} thread{'' if threads == 1 else 's'}")
+    how += [str(entry.get("machine_name") or "?"), str(entry.get("time") or "?")[:10]]
+    return f"{reading:,.0f} / {writing:,.1f} ({', '.join(how)})"
 
 
 def _profile_show(args: argparse.Namespace) -> int:

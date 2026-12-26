@@ -155,7 +155,7 @@ Fits-now check | Say whether a profile fits in free memory now | No surprise fai
 Profile export and import | Share a profile as a file | Move profiles between servers | | S | Imported profiles are validated like new ones | P3 | An exported profile imports on another server | N
 Default profile per key | Give each API key its own default profile | Different devices get different defaults | AUTH | M | | P3 | Requests from that key use its profile | N
 Notice when the model changes | Tell the user when the model differs from the previous turn | The model never changes silently during a task | REMOTE | S | | P1 | The chat prints a notice when the answering model changes | I
-Measured figures per profile | Show this server's measured speed for each profile | Choose a profile from real numbers | PERF | S | | P2 | `asble profile list` shows the last measured speed | N
+Measured figures per profile | Show this server's measured speed for each profile | Choose a profile from real numbers | PERF | S | | P2 | `asble profile list` shows the last measured speed | I
 Reasoning model in a profile | Let MAX send hard questions to a thinking model | Better step-by-step answers | | M | | P3 | A reasoning question goes to the thinking model when installed | N
 
 == ROUTER: Routing

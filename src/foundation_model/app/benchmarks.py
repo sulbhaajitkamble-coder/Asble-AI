@@ -96,6 +96,22 @@ def matching(entries: Iterable[dict[str, Any]], model: str | None = None,
             and (machine is None or e.get("machine_name") == machine)]
 
 
+def newest(entries: Iterable[dict[str, Any]], model: str, precision: str | None = None) -> dict[str, Any] | None:
+    """The last saved result for ``model``, at ``precision`` unless that is None or ``auto`` (a profile
+    that lets the memory free at load time choose), or None when there is none."""
+    found = None
+    for candidate in entries:
+        if candidate.get("model") == model and (precision in (None, "auto") or candidate.get("precision") == precision):
+            found = candidate
+    return found
+
+
+def summary(entry: dict[str, Any]) -> dict[str, Any]:
+    """What a profile listing shows of a saved result: the two speeds and how and where they were measured."""
+    return {key: entry.get(key) for key in ("reading_tokens_per_second", "writing_tokens_per_second", "precision",
+                                            "adapter", "threads", "machine_name", "time")}
+
+
 def previous(entries: Iterable[dict[str, Any]], entry: dict[str, Any]) -> dict[str, Any] | None:
     """The last saved result measured like ``entry`` (see ``SAME``), or None."""
     found = None

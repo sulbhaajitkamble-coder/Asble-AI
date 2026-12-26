@@ -129,3 +129,31 @@ def test_a_peak_above_the_estimate_is_pointed_out(monkeypatch: pytest.MonkeyPatc
     measured["peak_memory_bytes"] = 2 * 2**30  # within 10%: nothing to point out
     assert commands.bench(screen, SimpleNamespace(model=model)) == 0
     assert not any("more memory than the estimate" in n for n in shown["notes"])
+
+
+def test_profile_list_shows_the_newest_speed_measured_for_each_profile(tmp_path: Path,
+                                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    from foundation_model.app.groups import dispatch
+
+    home = tmp_path / "home"
+    assert dispatch(["profile", "list", "--home", str(home)]) == 0
+    assert "none measured yet; asble bench --save NAME" in capsys.readouterr().out
+    day = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
+    older = benchmarks.record(_measured(5.0, 300.0), model=_model(), host=HOST, threads=4, label="vps", when=day)
+    newer = benchmarks.record(_measured(8.6, 484.0), model=_model(), host=HOST, threads=1, label="vps",
+                              when=day.replace(day=26))
+    pro_int8 = benchmarks.record(_measured(3.0), host=HOST, threads=4, label="vps", when=day,
+                                 model=SimpleNamespace(name="qwen2.5-1.5b", precision="int8", adapter=None))
+    for entry in (older, newer, pro_int8):
+        benchmarks.save(home, entry)
+    assert dispatch(["profile", "list", "--home", str(home)]) == 0
+    out = capsys.readouterr().out
+    light = next(line for line in out.splitlines() if "ASBLE AI LIGHT" in line)
+    assert light.endswith("484 / 8.6 (bf16, 1 thread, vps, 2026-12-26)")  # the newest, not the first
+    pro = next(line for line in out.splitlines() if "ASBLE AI PRO" in line)
+    assert pro.rstrip().endswith("-")  # pro runs bf16: an int8 result is not its speed
+    assert "Speeds: the newest asble bench --save result for the profile's model" in out
+    assert dispatch(["profile", "list", "--json", "--home", str(home)]) == 0
+    listed = {p["name"]: p["measured"] for p in json.loads(capsys.readouterr().out)}
+    assert listed["light"] == benchmarks.summary(newer) and listed["pro"] is None and listed["max"] is None
+    assert benchmarks.newest([older, newer, pro_int8], "qwen2.5-1.5b", "auto") == pro_int8  # auto takes any precision

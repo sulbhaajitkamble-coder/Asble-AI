@@ -58,6 +58,12 @@ model (and says so). The installer gives the server three quarters of the machin
 asble profile list
 ```
 
+The list's last column is the speed last measured for each profile's model on this server: the
+newest `asble bench --save` result kept in the Asble home, reading and writing tokens per second, with
+the precision, threads, machine and date it was measured with (a profile that fixes a precision only
+takes a result at that precision). `-` means none was measured yet; on the server,
+`sudo asble bench --save max` measures one. `--json` carries the same figures under `measured`.
+
 ```bash
 asble profile show max
 ```
