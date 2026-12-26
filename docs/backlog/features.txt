@@ -489,7 +489,7 @@ Hybrid search | Combine keyword and embedding scores | Better ranking | retrieva
 PDF text | Extract text from PDF files | Use common documents | | M | Parsers must be safe against malformed files | P2 | A PDF's text can be searched | N
 Office documents | Extract text from Word and spreadsheet files | Use common documents | | M | | P3 | A .docx file's text can be searched | N
 Shared server memory | A document memory on the server for every client | One knowledge base for all devices | SERVER | L | Documents would then live on the server | P3 | Two clients search the same documents | N
-Memory per conversation | Choose which documents a conversation may use | Keep topics apart | SESSIONS | S | | P3 | A conversation uses only its selected documents | N
+Memory per conversation | Choose which documents a conversation may use | Keep topics apart | SESSIONS | S | | P3 | A conversation uses only its selected documents | I
 Re-index on change | Update memory when a file changes | Answers use current text | | S | | P2 | An edited file's new text is found | N
 Web pages on request | Add a web page the user names | Use online references | | M | Fetched only on explicit request; no crawling | P3 | `asble memory add URL` stores the page's text | N
 Notes | Save a short note to memory from the chat | Remember facts for later | | S | | P3 | /note TEXT is found by memory search | N

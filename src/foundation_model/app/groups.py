@@ -1216,15 +1216,55 @@ def _attachments(paths: Sequence[str] | None) -> str:
     return "".join(parts)
 
 
-def _memory_message(home: Home, question: str) -> dict[str, Any] | None:
-    """Passages of the user's document memory for ``question``, as an untrusted message that goes just before
-    it: the server writes it as data (not instructions) and keeps its own system prompt first."""
+def _memory_message(home: Home, question: str, documents: str | list[str] | None = "all") -> dict[str, Any] | None:
+    """Passages of the user's document memory for ``question``, from every document ("all") or only from the
+    chosen ``documents`` (files and document ids), as an untrusted message that goes just before it: the
+    server writes it as data (not instructions) and keeps its own system prompt first."""
     from foundation_model.services.memory import DocumentMemory
 
-    context = DocumentMemory(home).context(question)
+    if not documents:
+        return None
+    context = DocumentMemory(home).context(question, documents=None if documents == "all" else documents)
     if context is None or not context.citations:
         return None
     return {"role": "user", "content": "Passages from the user's own documents:\n\n" + context.text, "untrusted": True}
+
+
+def _memory_choice(home: Home, args: argparse.Namespace) -> str | list[str] | None:
+    """What ``--memory`` and ``--memory-doc`` ask for: passages from every document ("all"), only from the
+    documents named (their files and ids), or none."""
+    if getattr(args, "memory_doc", None):
+        from foundation_model.services.memory import DocumentMemory
+
+        return DocumentMemory(home).choose(args.memory_doc)
+    return "all" if getattr(args, "memory", False) else None
+
+
+def _memory_note(home: Home, choice: str | list[str] | None) -> str:
+    """One line on which documents a conversation's questions take passages from."""
+    if not choice:
+        return ("(no passages from your document memory go with the questions: /memory all uses every document, "
+                "/memory NAME only the ones named)")
+    if choice == "all":
+        return "(passages from every document in your memory go with each question; /memory NAME keeps to some)"
+    from foundation_model.services.memory import DocumentMemory
+
+    present, gone = DocumentMemory(home).document_names(choice)
+    note = ("(passages go with each question only from: " + "; ".join(present) + ")") if present else \
+        "(none of this conversation's documents is in memory any more, so no passages go with the questions)"
+    if gone:
+        note += f"\n(not in memory any more, so not used: {'; '.join(gone)}; asble memory list shows what is)"
+    return note
+
+
+def _names(text: str) -> list[str]:
+    """Names typed after a chat command; quotes keep a name with spaces together."""
+    import shlex
+
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
 
 
 def _footer(route_info: dict[str, Any], done: dict[str, Any], server: str, context_limit: Any) -> str:
@@ -1310,10 +1350,9 @@ def _remote_ask(args: argparse.Namespace) -> int:
     if not question.strip():
         raise PlatformError("ask what? asble remote ask \"your question\"")
     messages = []
-    if args.memory:
-        memory = _memory_message(home, question)
-        if memory:
-            messages.append(memory)
+    memory = _memory_message(home, question, _memory_choice(home, args))
+    if memory:
+        messages.append(memory)
     messages.append({"role": "user", "content": question + _attachments(args.file)})
     if args.json or args.json_object:
         reply = client.chat(messages, model=args.model, think=None if args.think is None else args.think == "on",
@@ -1402,6 +1441,9 @@ def _remote_chat(args: argparse.Namespace) -> int:
 
     _no_external_if_private(args)
     home = _home(args)
+    # Which documents of the memory the questions take passages from (checked before connecting): --memory or
+    # --memory-doc, else what a resumed conversation chose; /new starts again from this choice.
+    start_memory = _memory_choice(home, args)
     if args.resume == PICK:
         try:
             args.resume = _pick_conversation(ConversationStore(home))
@@ -1416,6 +1458,11 @@ def _remote_chat(args: argparse.Namespace) -> int:
     else:
         conversation = store.new(client.config.name)
     conversation.private = args.private = bool(conversation.private or args.private)
+    if start_memory is not None or not args.resume:
+        changed = conversation.memory != start_memory
+        conversation.memory = start_memory
+        if changed and conversation.messages:
+            store.save(conversation)
     print(f"Connected to {client.config.name} ({client.config.url}). Answers are written there: "
           f"{status.get('location')}, profile {status.get('selected_profile')}.")
     print("Type /help for commands; Ctrl-C stops an answer, Ctrl-D leaves. Conversations are saved on this computer.")
@@ -1424,6 +1471,8 @@ def _remote_chat(args: argparse.Namespace) -> int:
         _show_resumed(conversation, client.config.name)
     if conversation.private:
         print(PRIVATE_NOTE)
+    if conversation.memory:
+        print(_memory_note(home, conversation.memory))
     pending = _attachments(args.file)
     requested = args.model  # what the previous answer asked for (--model, or /model)
     while True:
@@ -1440,12 +1489,35 @@ def _remote_chat(args: argparse.Namespace) -> int:
         if command == "/help":
             print("/new  start over · /model NAME  use a profile or model (asble-light, asble-pro, asble-max, ...) · "
                   "/think on|off · /private  never send this conversation outside the server · "
-                  "/file PATH  attach a text file to the next message · /exit")
+                  "/file PATH  attach a text file to the next message · "
+                  "/memory [all|off|NAME ...]  which of your documents (asble memory) this conversation uses · /exit")
             continue
         if command == "/new":
             conversation = store.new(client.config.name)
             conversation.private = args.private = False
+            conversation.memory = start_memory
             print("(new conversation)")
+            if conversation.memory:
+                print(_memory_note(home, conversation.memory))
+            continue
+        if command == "/memory" or command.startswith("/memory "):
+            value = command[len("/memory"):].strip()
+            if value:
+                try:
+                    if value == "all":
+                        conversation.memory = "all"
+                    elif value in ("off", "none"):
+                        conversation.memory = None
+                    else:
+                        from foundation_model.services.memory import DocumentMemory
+
+                        conversation.memory = DocumentMemory(home).choose(_names(value))
+                except PlatformError as exc:
+                    print(f"(the documents were not changed: {exc})")
+                    continue
+                if conversation.messages:
+                    store.save(conversation)
+            print(_memory_note(home, conversation.memory))
             continue
         if command.startswith("/private"):
             if command.split(maxsplit=1)[1:] == ["off"]:
@@ -1475,10 +1547,9 @@ def _remote_chat(args: argparse.Namespace) -> int:
                 print(f"(cannot attach: {exc})")
             continue
         messages = list(conversation.messages)
-        if args.memory:
-            memory = _memory_message(home, command)
-            if memory:
-                messages.append(memory)  # just before the question
+        memory = _memory_message(home, command, conversation.memory)
+        if memory:
+            messages.append(memory)  # just before the question
         user = {"role": "user", "content": command + pending}
         pending = ""
         # The previous answer's route, unless /model changed the request since (then the change is the user's).
@@ -1532,6 +1603,9 @@ def _chat_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--max-tokens", type=int)
     parser.add_argument("--file", action="append", help="attach a text file (sent in the message)")
     parser.add_argument("--memory", action="store_true", help="add passages from your document memory (asble memory)")
+    parser.add_argument("--memory-doc", action="append", metavar="NAME",
+                        help="add passages only from this document of your memory: a file name, a path or an id "
+                             "(asble memory list); give it again for more. A conversation keeps its documents")
     parser.add_argument("--allow-external", action="store_true",
                         help="allow this question to go to an external provider, if the server allows it")
     parser.add_argument("--private", action="store_true",
@@ -2634,7 +2708,8 @@ def _memory_list(args: argparse.Namespace) -> int:
 
 
 def _memory_search(args: argparse.Namespace) -> int:
-    hits = _memory(args).search(" ".join(args.query), args.k)
+    memory = _memory(args)
+    hits = memory.search(" ".join(args.query), args.k, documents=memory.choose(args.doc) if args.doc else None)
     if args.json:
         _json(hits)
         return 0
@@ -2647,7 +2722,7 @@ def _memory_search(args: argparse.Namespace) -> int:
 
 def _memory_forget(args: argparse.Namespace) -> int:
     if not args.all and not args.id:
-        raise PlatformError("name a document id or source (asble memory list), or --all")
+        raise PlatformError("name a file, a file name or a document id (asble memory list), or --all")
     count = _memory(args).forget(None if args.all else args.id)
     print(f"removed {count} document(s) from memory")
     return 0
@@ -2662,6 +2737,8 @@ def build_memory(parser: argparse.ArgumentParser, group: Group) -> None:
     search = _cmd(sub, group, "search", "Find passages (BM25 word search).", _memory_search, json_output=True)
     search.add_argument("query", nargs="+")
     search.add_argument("-k", type=int, default=5)
+    search.add_argument("--doc", action="append", metavar="NAME",
+                        help="search only this document: a file name, a path or an id; give it again for more")
     forget = _cmd(sub, group, "forget", "Remove a document, or everything with --all.", _memory_forget)
     forget.add_argument("id", nargs="?")
     forget.add_argument("--all", action="store_true")

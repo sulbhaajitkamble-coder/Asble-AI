@@ -59,7 +59,25 @@ MODEL qwen3-0.6b (light) | RUNTIME Asble engine · server | SPEED 11.6 tok/s | T
   | CONTEXT | conversation length / limit |
   | SERVER | which server, marked `(remote)` |
 * Remote chat commands: `/new`, `/model NAME` (for example `/model asble-max`), `/think on|off`,
-  `/private`, `/file PATH` and `/exit`. Conversations are saved on this computer: see `asble conversations list`.
+  `/private`, `/file PATH`, `/memory` and `/exit`. Conversations are saved on this computer: see
+  `asble conversations list`.
+* **Your documents.** `asble memory add notes/` reads text, Markdown and JSONL files on this computer
+  into your document memory (`asble memory list` shows what is there). With `--memory`, passages
+  from them that share words with your question go with it, marked as text to use as data, not as
+  instructions. Each conversation can keep to some documents, so topics stay apart:
+  * `asble remote chat --memory-doc garden.md --memory-doc house.md` uses only those two files;
+    `asble remote ask --memory-doc garden.md "..."` does the same for one question.
+  * In the chat, `/memory` shows which documents the conversation uses, `/memory house.md "my notes.md"`
+    chooses others, `/memory all` uses every document and `/memory off` none.
+  * A document is named by its file name, its path or the id that `asble memory list` shows (one
+    record of a JSONL file is named by its id). A file name that two files share needs the path; in
+    the folder where you are, a file name means the file there.
+  * The conversation keeps its choice: `--resume` goes on with the same documents, unless
+    `--memory` or `--memory-doc` chooses again. `/new` starts from what the command line chose.
+  * Adding a file again replaces what was read from it before, and the conversations that chose it
+    use the new text. A file added with an older Asble kept the path as you typed it, so adding it
+    again may list it twice: `asble memory forget ID` removes the older one.
+  * `asble memory search WORDS --doc NAME` shows what a question would find in those documents.
 * When a different model answers than the previous answer of the conversation, the chat says so under
   the route line, with the server's reason: for example
   `model changed: qwen2.5-coder-1.5b answers this time, not qwen2.5-1.5b (task rule: code ...)`, a

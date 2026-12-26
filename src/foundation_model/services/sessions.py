@@ -57,10 +57,17 @@ class Conversation:
     messages: list[dict[str, Any]] = field(default_factory=list)
     routes: list[dict[str, Any]] = field(default_factory=list)  # one per answer, from the server
     private: bool = False  # never sent to an external provider; once private, it stays private
+    # Passages from document memory: None (none), "all", or the files and document ids it may use
+    memory: str | list[str] | None = None
 
     def markdown(self) -> str:
+        uses = ""
+        if self.memory == "all":
+            uses = " Passages from every document in memory went with the questions."
+        elif isinstance(self.memory, list):
+            uses = f" Passages from these documents in memory went with the questions: {', '.join(self.memory)}."
         lines = [f"# {self.title}", "", f"Server: {self.server}. Started {self.created_at}."
-                 + (" Private: never sent to an external provider." if self.private else ""), ""]
+                 + (" Private: never sent to an external provider." if self.private else "") + uses, ""]
         answers = iter(self.routes)
         for message in self.messages:
             role = message.get("role")
@@ -105,6 +112,10 @@ class ConversationStore:
         if not data:
             raise PlatformError(f"no conversation {conversation_id}")
         known = {k: data[k] for k in Conversation.__dataclass_fields__ if k in data}
+        memory = known.get("memory")
+        if not (memory is None or memory == "all"
+                or (isinstance(memory, list) and memory and all(isinstance(m, str) for m in memory))):
+            known["memory"] = None  # not a choice this version wrote: no passages rather than a guess
         return Conversation(**known)
 
     def latest(self) -> Conversation:

@@ -91,7 +91,8 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   unless the caller explicitly allows them, and the chat template inserts role and control
   tokens by ID. A user or document that contains `<|assistant|>` produces ordinary bytes.
 * **Untrusted content is marked, in every chat template.** This covers tool results and messages
-  marked untrusted: retrieved passages, the `--memory` passages of `asble remote chat` and `ask`,
+  marked untrusted: retrieved passages, the `--memory` and `--memory-doc` passages of
+  `asble remote chat` and `ask`,
   and API messages sent with `"untrusted": true`.
   * The native template wraps them in `<|untrusted|> … <|/untrusted|>` tokens.
   * ChatML (the Qwen models) and DeepSeek-R1 have no such tokens. A note in words opens the region:
