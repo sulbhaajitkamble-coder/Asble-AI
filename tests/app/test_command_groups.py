@@ -277,6 +277,28 @@ def test_a_failing_plugin_is_reported_as_the_plugins_error(home: Home, capsys: p
         dispatch(["plugins", "run", "--home", str(home.root), "broken", "missing.txt"])
 
 
+def test_a_plugin_for_a_newer_interface_is_refused_before_it_loads(home: Home, tmp_path: Path,
+                                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    from foundation_model.services.plugins import PLUGIN_API_VERSION
+
+    marker = tmp_path / "loaded"
+    folder = home.plugins_dir / "future"
+    folder.mkdir(parents=True)
+    (folder / "plugin.py").write_text(f"from pathlib import Path\nPath({str(marker)!r}).write_text('x')\n\n\n"
+                                      "def main(argv, context):\n    return context.api_version\n")
+    for declared, refused in ((PLUGIN_API_VERSION + 1, "is written for plugin interface version"),
+                              ("1", "must be a whole number"), (0, "must be a whole number")):
+        (folder / "plugin.json").write_text(json.dumps({"name": "future", "version": "1.0", "description": "test",
+                                                        "api_version": declared}))
+        assert run(home, capsys, "plugins", "trust", "future", "--yes")[0] == 0
+        assert dispatch(["plugins", "run", "--home", str(home.root), "future"]) == 1
+        assert refused in capsys.readouterr().err and not marker.exists()  # its code never ran
+    (folder / "plugin.json").write_text(json.dumps({"name": "future", "version": "1.0", "description": "test",
+                                                    "api_version": PLUGIN_API_VERSION}))
+    assert run(home, capsys, "plugins", "trust", "future", "--yes")[0] == 0
+    assert dispatch(["plugins", "run", "--home", str(home.root), "future"]) == PLUGIN_API_VERSION and marker.exists()
+
+
 def test_security_audit_reports_problems(home: Home, capsys: pytest.CaptureFixture[str]) -> None:
     checks = {c["check"]: c for c in run_json(home, capsys, "security", "audit")}
     assert checks["API keys"]["status"] == "warn" and checks["external routing"]["status"] == "ok"

@@ -31,15 +31,16 @@ from urllib.parse import urlsplit, urlunsplit
 
 from foundation_model.services.paths import PlatformError
 
-__all__ = ["INSTALL_COMMAND", "MARKER", "PREVIOUS_REF", "Commit", "Installation", "Plan", "UpdateError",
-           "apply", "describe", "find_installation", "plan_reinstall", "plan_rollback", "plan_update",
-           "require_model", "require_write_access", "run_installer"]
+__all__ = ["BREAKING_PREFIX", "INSTALL_COMMAND", "MARKER", "PREVIOUS_REF", "Commit", "Installation", "Plan",
+           "UpdateError", "apply", "describe", "find_installation", "is_breaking", "plan_reinstall", "plan_rollback",
+           "plan_update", "require_model", "require_write_access", "run_installer"]
 
 MARKER = ".installed-by-asble-install-vps"  # written by install.sh and deploy/install_vps.sh into PREFIX
 PREVIOUS_REF = "refs/asble/previous"  # the version the last update (or rollback) replaced, as install.sh keeps it
 LAUNCHER_TAG = "installed by deploy/install_vps.sh"
 INSTALL_COMMAND = "curl -fsSL https://raw.githubusercontent.com/sulbhaajitkamble-coder/Asble-AI/main/install.sh | sudo bash"
 SHOWN_COMMITS = 30
+BREAKING_PREFIX = "Breaking:"  # how a commit says that it changes what clients may rely on
 
 
 class UpdateError(PlatformError):
@@ -81,6 +82,7 @@ class Plan:
     target: str
     direction: str = "none"  # "forward" (target is newer), "back" (older) or "none"
     commits: list[Commit] = field(default_factory=list)  # the commits it adds or takes away, newest first
+    breaking: list[Commit] = field(default_factory=list)  # of all of them, those that say they break clients
     total_commits: int = 0
     files: int = 0
     insertions: int = 0
@@ -97,6 +99,7 @@ class Plan:
                 "origin": inst.origin, "current": self.current, "target": self.target,
                 "up_to_date": self.up_to_date, "direction": self.direction,
                 "commits": [{"commit": c.commit, "subject": c.subject} for c in self.commits],
+                "breaking": [{"commit": c.commit, "subject": c.subject} for c in self.breaking],
                 "total_commits": self.total_commits, "files": self.files, "insertions": self.insertions,
                 "deletions": self.deletions, "dependencies_change": self.dependencies_change}
 
@@ -232,8 +235,10 @@ def _compare(plan: Plan) -> Plan:
         plan.direction, span = "none", ""
     if span:
         plan.total_commits = int(_git(src, "rev-list", "--count", span).stdout.strip() or 0)
-        log = _git(src, "log", f"--max-count={SHOWN_COMMITS}", "--format=%H%x1f%s", span).stdout
-        plan.commits = [Commit(*line.split("\x1f", 1)) for line in log.splitlines() if "\x1f" in line]
+        log = _git(src, "log", "--format=%H%x1f%s", span).stdout
+        every = [Commit(*line.split("\x1f", 1)) for line in log.splitlines() if "\x1f" in line]
+        plan.commits = every[:SHOWN_COMMITS]
+        plan.breaking = [c for c in every if is_breaking(c.subject)]
     stat = _git(src, "diff", "--shortstat", current, target).stdout
     for name, pattern in (("files", r"(\d+) files? changed"), ("insertions", r"(\d+) insertions?"),
                           ("deletions", r"(\d+) deletions?")):
@@ -242,6 +247,12 @@ def _compare(plan: Plan) -> Plan:
     names = _git(src, "diff", "--name-only", current, target).stdout.split()
     plan.dependencies_change = "pyproject.toml" in names
     return plan
+
+
+def is_breaking(subject: str) -> bool:
+    """A commit whose subject starts with ``Breaking:`` changes something clients may rely on (the
+    versioning policy in docs/API_GUIDE.md)."""
+    return subject.strip().lower().startswith(BREAKING_PREFIX.lower())
 
 
 def plan_update(inst: Installation, *, timeout: float = 120.0) -> Plan:
@@ -318,6 +329,13 @@ def describe(plan: Plan) -> str:
         lines.append(f"files: {plan.files} changed, {plan.insertions} line(s) added, {plan.deletions} removed")
         if plan.dependencies_change:
             lines.append("the dependencies change (pyproject.toml): the installer installs them from pypi.org")
+        if plan.breaking:
+            undone = plan.action == "rollback" and plan.direction == "back"
+            lines.append(f"{len(plan.breaking)} of these commit(s) change what clients may rely on (the API, the "
+                         "server's settings or a command), so "
+                         + ("going back undoes them" if undone else "programs that use the server may need changes")
+                         + ": see 'Versions and compatibility' in docs/API_GUIDE.md")
+            lines += [f"  {c.commit[:12]}  {c.subject}" for c in plan.breaking]
     lines.append("Every model, adapter, setting, API key and conversation is kept.  The installer checks the installed "
                  "model (it reads it whole) and restarts the server if one is installed.")
     return "\n".join(lines)

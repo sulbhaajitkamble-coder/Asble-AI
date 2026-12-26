@@ -107,6 +107,24 @@ def test_check_shows_what_changes_and_changes_nothing(install: SimpleNamespace,
     assert plan["target"] == install.newest and head(install) == install.first
     assert main(["update", "--json", "--prefix", str(install.prefix)]) == 1  # --json only shows a plan
     assert "add --check" in capsys.readouterr().err
+    assert plan["breaking"] == [] and "change what clients may rely on" not in update(install, capsys, "--check")[1]
+
+
+def test_commits_that_say_they_break_clients_are_pointed_out(install: SimpleNamespace,
+                                                             capsys: pytest.CaptureFixture[str],
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    breaking = commit(install.origin, {"VERSION": "4\n"}, "Breaking: rename the usage endpoint's fields")
+    commit(install.origin, {"VERSION": "5\n"}, "breaking: the router's budget setting is now in cents")
+    monkeypatch.setattr(updates, "SHOWN_COMMITS", 1)  # a breaking commit beyond the list shown is still named
+    code, out, _err = update(install, capsys, "--check")
+    assert code == 0 and "... and 3 older" in out
+    assert "2 of these commit(s) change what clients may rely on (the API, the server's settings or a command), so " \
+           "programs that use the server may need changes: see 'Versions and compatibility' in docs/API_GUIDE.md" in out
+    assert f"  {breaking[:12]}  Breaking: rename the usage endpoint's fields" in out
+    plan = json.loads(update(install, capsys, "--check", "--json")[1])
+    assert [c["subject"] for c in plan["breaking"]] == ["breaking: the router's budget setting is now in cents",
+                                                        "Breaking: rename the usage endpoint's fields"]
+    assert updates.is_breaking("  Breaking: x") and not updates.is_breaking("Fix the breaking test")
 
 
 def test_update_installs_the_newest_version_and_rollback_goes_back_and_forth(

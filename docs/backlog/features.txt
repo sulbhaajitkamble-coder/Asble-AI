@@ -219,7 +219,7 @@ Several answers per request | Support n greater than 1 | Compare answers | ENGIN
 JSON output mode | response_format json_object | Structured output for programs | ENGINE | L | Output is still untrusted text | P2 | Answers parse as JSON | I
 Embeddings | POST /v1/embeddings | Retrieval with the server's models | MEMORY | L | | P3 | Returns vectors for input texts | N
 Tool calling | tools and tool_choice in chat requests | Models can ask for tools | TOOLS | L | Every call needs approval; nothing runs automatically | P2 | A tool call is returned, not executed | I
-Versioning policy | Document what changes break clients | Clients upgrade safely | docs/API_GUIDE.md | S | | P2 | The guide states the compatibility promise | N
+Versioning policy | Document what changes break clients | Clients upgrade safely | docs/API_GUIDE.md | S | | P2 | The guide states the compatibility promise | I
 Background jobs | Submit long requests and fetch the result later | Long answers without an open connection | | M | Results belong to the key that asked | P3 | A job id returns the finished answer | N
 
 == AUTH: Authentication and API keys
@@ -556,7 +556,7 @@ Permissions manifest | Plugins declare what they need | Review is easier | | M |
 Signed plugins | Plugins signed by their authors | Know who wrote a plugin | | M | | P3 | A signature check passes before trust | N
 Plugin index | A list of known plugins | Find plugins | | M | An index entry is not a review | P3 | `asble plugins search` lists published plugins | N
 Chat commands from plugins | Plugins add slash commands | Extend the chat | TUI | M | | P3 | A plugin's /command works in the chat | N
-Interface stability policy | Document what can change between versions | Plugin authors can rely on the interface | docs/PLUGIN_DEVELOPMENT.md | S | | P2 | The guide states the policy | N
+Interface stability policy | Document what can change between versions | Plugin authors can rely on the interface | docs/PLUGIN_DEVELOPMENT.md | S | | P2 | The guide states the policy | I
 Plugin test helper | Run a plugin's tests against a fake context | Easier plugin development | | S | | P3 | A helper runs a plugin with a temporary home | N
 
 == TRAINING: Training (owner approval)

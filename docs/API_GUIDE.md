@@ -301,3 +301,36 @@ Set on the server with `sudo asble server config --set NAME=VALUE`:
 
 Browser access (CORS) is off unless you list a web app's origin in `cors_origins`; `*` is refused. The
 interactive documentation page (`/docs`) is off unless `enable_docs` is set.
+
+## Versions and compatibility
+
+The server says its version in `GET /health` (`"version"`) and in `/api/v1/server/status`;
+`asble --version` gives the client's. Asble has no numbered releases yet (it is at 0.1.0): an
+installation moves forward commit by commit with `asble update`, which lists the commits before it
+installs anything.
+
+**What a program may rely on:** the endpoints in the [table above](#endpoints), with their methods,
+paths and scopes; the request and answer fields this guide describes, the `asble` object in requests
+and answers, the `x-asble-location`, `x-asble-provider` and `X-Request-ID` headers, and the error
+`code`s above; and the `--json` output of `asble` commands. The OpenAI-compatible endpoints
+(`/v1/...`) keep the OpenAI chat API's shapes: what Asble adds stays inside `asble` objects and
+`x-asble-` headers, so an OpenAI client that ignores them keeps working.
+
+**What breaks a program, and is marked:** removing or renaming an endpoint, a field, a header, a scope
+or an error code; changing a field's type or meaning; making an optional request field required; or
+refusing a request that was accepted before, other than by a limit the owner sets. Such a change is
+made in a commit whose subject starts with `Breaking:`. `asble update --check` names those commits
+among the ones an update would install (or a rollback would undo), before anything changes, and points
+here; `--check --json` lists them under `breaking`.
+
+**What does not break a program, so a program should allow for it:** new endpoints, new optional
+request fields, new fields in answers and new headers (ignore the ones you do not know); new values
+where this guide lists values, such as a `location`, an error `code` or a stream event (treat an
+unknown one as you treat an error, or show it as it is); the order of fields; the wording of messages
+and notes (read codes, not messages); and different answers, from another model or from a model that
+was trained again.
+
+The test suite checks that the endpoint table above lists exactly the endpoints the server has, and
+that every error code this guide names is still sent, so neither can change without this guide
+changing with it. When Asble has numbered releases, a breaking change will come only in a new major
+version (before 1.0, a new minor version), named in that version's notes.

@@ -23,10 +23,11 @@ from typing import Any
 
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
 
-__all__ = ["PluginContext", "PluginManager"]
+__all__ = ["PLUGIN_API_VERSION", "PluginContext", "PluginManager", "written_for"]
 
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 MAX_PLUGIN_BYTES = 1_000_000
+PLUGIN_API_VERSION = 1  # the interface docs/PLUGIN_DEVELOPMENT.md describes; a breaking change raises it
 
 
 @dataclass
@@ -35,7 +36,21 @@ class PluginContext:
 
     home: Path
     plugin_dir: Path
-    api_version: int = 1
+    api_version: int = PLUGIN_API_VERSION
+
+
+def written_for(name: str, manifest: dict[str, Any]) -> int:
+    """The interface version a plugin says it was written for (``api_version`` in plugin.json; 1 when
+    it says none).  A plugin for a newer interface than this Asble's is refused before its code loads."""
+    declared = manifest.get("api_version", 1)
+    if isinstance(declared, bool) or not isinstance(declared, int) or declared < 1:
+        raise PlatformError(f"plugin {name}: api_version in plugin.json must be a whole number, the plugin interface "
+                            f"version it was written for ({PLUGIN_API_VERSION} for this Asble); it was not loaded")
+    if declared > PLUGIN_API_VERSION:
+        raise PlatformError(f"plugin {name} is written for plugin interface version {declared}, and this Asble has "
+                            f"version {PLUGIN_API_VERSION}, so it was not loaded: update Asble (asble update), or use "
+                            f"a version of the plugin written for interface {PLUGIN_API_VERSION}")
+    return declared
 
 
 def _plugin_failed(name: str, what: str, exc: Exception) -> Exception:
@@ -124,6 +139,7 @@ class PluginManager:
         if record.get("sha256") != current:
             raise PlatformError(f"plugin {name} changed since you trusted it, so it was not loaded; review it and "
                                 f"trust it again")
+        written_for(name, self.manifest(name))
         spec = importlib.util.spec_from_file_location(f"asble_plugin_{name.replace('-', '_')}", folder / "plugin.py")
         if spec is None or spec.loader is None:
             raise PlatformError(f"cannot load plugin {name}")

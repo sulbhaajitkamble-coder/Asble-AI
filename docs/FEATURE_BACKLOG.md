@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **515 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 320 are IMPLEMENTED, 34 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 151 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 322 are IMPLEMENTED, 34 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 149 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -22,7 +22,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 7 | [Product profiles](#7-product-profiles) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 8 | [Routing](#8-routing) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 9 | [External providers and budgets](#9-external-providers-and-budgets) | 17 | 9 | 2 | 0 | 6 | 0 |
-| 10 | [HTTP API](#10-http-api) | 18 | 13 | 0 | 0 | 5 | 0 |
+| 10 | [HTTP API](#10-http-api) | 18 | 14 | 0 | 0 | 4 | 0 |
 | 11 | [Authentication and API keys](#11-authentication-and-api-keys) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 12 | [Security hardening](#12-security-hardening) | 17 | 11 | 2 | 0 | 4 | 0 |
 | 13 | [Privacy and data protection](#13-privacy-and-data-protection) | 17 | 14 | 0 | 0 | 3 | 0 |
@@ -38,12 +38,12 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 7 | 1 | 1 | 8 | 0 |
 | 24 | [Coding mode](#24-coding-mode) | 17 | 12 | 0 | 0 | 5 | 0 |
 | 25 | [Tools](#25-tools) | 17 | 13 | 0 | 0 | 4 | 0 |
-| 26 | [Plugins](#26-plugins) | 17 | 1 | 0 | 0 | 7 | 9 |
+| 26 | [Plugins](#26-plugins) | 17 | 2 | 0 | 0 | 6 | 9 |
 | 27 | [Training (owner approval)](#27-training-owner-approval) | 18 | 14 | 2 | 0 | 2 | 0 |
 | 28 | [Datasets](#28-datasets) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 8 | 1 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **515** | **320** | **34** | **1** | **151** | **9** |
+| | **All** | **515** | **322** | **34** | **1** | **149** | **9** |
 
 By priority: P0 136, P1 117, P2 160, P3 102.
 
@@ -1102,7 +1102,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: TOOLS
   - Security: Every call needs approval; nothing runs automatically
   - Done when: A tool call is returned, not executed
-- **API-017 Versioning policy**: NOT IMPLEMENTED · P2 · complexity S
+- **API-017 Versioning policy**: IMPLEMENTED · P2 · complexity S
   - Purpose: Document what changes break clients
   - Benefit: Clients upgrade safely
   - Depends on: docs/API_GUIDE.md
@@ -2788,7 +2788,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: TUI
   - Security: a trusted plugin runs with the user's own rights; there is no sandbox
   - Done when: A plugin's /command works in the chat
-- **PLUGINS-016 Interface stability policy**: NOT IMPLEMENTED · P2 · complexity S
+- **PLUGINS-016 Interface stability policy**: IMPLEMENTED · P2 · complexity S
   - Purpose: Document what can change between versions
   - Benefit: Plugin authors can rely on the interface
   - Depends on: docs/PLUGIN_DEVELOPMENT.md
