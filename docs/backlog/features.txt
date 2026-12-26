@@ -368,7 +368,7 @@ Side panels | Panels for usage, logs and routing | See more at once | | L | | P3
 Themes | Choose colour themes | Personal preference | | S | | P3 | A setting changes the theme | N
 Screen reader support | Output that screen readers handle well | Accessible to blind users | | M | | P2 | Tested with a screen reader | P
 Live monitor screen | `asble monitor` refreshes in place | Watch the server | MONITOR | S | | P1 | It refreshes every --interval until stopped; --once prints once | I
-Conversation picker | Choose a saved conversation from a list | Return to earlier work | SESSIONS | S | | P2 | A list opens the chosen conversation | N
+Conversation picker | Choose a saved conversation from a list | Return to earlier work | SESSIONS | S | | P2 | A list opens the chosen conversation | I
 
 == REMOTE: Remote client
 deps: services/remote.py, services/sessions.py

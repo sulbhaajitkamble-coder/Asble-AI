@@ -1335,11 +1335,51 @@ def _no_external_if_private(args: argparse.Namespace) -> None:
                             "sent to an external provider")
 
 
+PICK = "pick"  # asble remote chat --resume without an id: choose from a list
+PICK_LIMIT = 20  # the most recent conversations the list shows
+
+
+class _LeftPicker(Exception):
+    """Ctrl-D or Ctrl-C while choosing a conversation: no chat is started."""
+
+
+def _pick_conversation(store: Any, *, limit: int = PICK_LIMIT) -> str | None:
+    """Show the saved conversations, the most recently saved first, and return the id of the one chosen
+    by its number, or None for a new conversation (Enter)."""
+    rows = store.recent()
+    if not rows:
+        print("no saved conversation yet, so a new one starts (asble remote chat saves each one)")
+        return None
+    shown = rows[:limit]
+    print("Saved conversations, the most recently saved first" + (f" (the newest {limit} of {len(rows)}; asble "
+                                                                   "conversations list shows them all)"
+                                                                   if len(rows) > limit else "") + ":")
+    print(_table([[i, str(r.get("updated_at") or "").replace("T", " ").rstrip("Z"), r.get("server"),
+                   r.get("messages"), "private" if r.get("private") else "", r.get("title")]
+                  for i, r in enumerate(shown, 1)], ["", "saved (UTC)", "server", "messages", "", "title"]))
+    while True:
+        try:
+            answer = input(f"Open which one? Its number (1-{len(shown)}), or Enter for a new conversation: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raise _LeftPicker() from None
+        if not answer:
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(shown):
+            return str(shown[int(answer) - 1]["id"])
+        print(f"type a number from 1 to {len(shown)}, or press Enter for a new conversation")
+
+
 def _remote_chat(args: argparse.Namespace) -> int:
     from foundation_model.services.sessions import ConversationStore
 
     _no_external_if_private(args)
     home = _home(args)
+    if args.resume == PICK:
+        try:
+            args.resume = _pick_conversation(ConversationStore(home))
+        except _LeftPicker:
+            return 0
     client = _remote_store(args).client(args.server)
     status = client.status()
     context_limit = as_dict(status.get("model")).get("context")
@@ -1518,8 +1558,9 @@ def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
     chat = _cmd(sub, group, "chat", "Chat with the server's models (streamed; answers are labelled REMOTE).",
                 _remote_chat)
     _chat_args(chat)
-    chat.add_argument("--resume", metavar="ID", help="continue a saved conversation: its id, or 'last' for the one "
-                                                     "saved most recently (asble conversations list)")
+    chat.add_argument("--resume", metavar="ID", nargs="?", const=PICK,
+                      help="continue a saved conversation: its id, 'last' for the one saved most recently, or "
+                           "nothing to choose one from a list (asble conversations list)")
     ask = _cmd(sub, group, "ask", "Ask once and print the answer (piped text is added).", _remote_ask, json_output=True)
     ask.add_argument("question", nargs="*")
     ask.add_argument("--stdin", action="store_true",
@@ -2258,6 +2299,8 @@ def _conv_list(args: argparse.Namespace) -> int:
         print(_table([[r["id"], r["updated_at"], r["server"], r["messages"], r["title"]] for r in rows],
                      ["id", "updated", "server", "messages", "title"]) if rows else
               "no saved conversations (asble remote chat saves them)")
+        if rows:
+            print("\nasble remote chat --resume lists them by number and continues the one you choose.")
     return 0
 
 

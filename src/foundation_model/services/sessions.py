@@ -94,20 +94,38 @@ class ConversationStore:
             return []
         return sorted(p.stem for p in self.directory.glob("*.json") if _ID.match(p.stem))
 
+    @staticmethod
+    def _row(path: Path) -> dict[str, Any] | None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        return {"id": data.get("id"), "title": data.get("title"), "server": data.get("server"),
+                "updated_at": data.get("updated_at"), "messages": len(data.get("messages") or []),
+                "private": bool(data.get("private"))}
+
+    def recent(self) -> list[dict[str, Any]]:
+        """Every saved conversation, the most recently saved first (the order ``latest`` decides by)."""
+        if not self.directory.is_dir():
+            return []
+
+        def saved(path: Path) -> tuple[float, str]:
+            try:
+                return path.stat().st_mtime, path.stem
+            except OSError:
+                return 0.0, path.stem
+
+        paths = sorted((p for p in self.directory.glob("*.json") if _ID.match(p.stem)), key=saved, reverse=True)
+        rows = (self._row(path) for path in paths)
+        return [row for row in rows if row is not None]
+
     def list(self, limit: int = 50) -> list[dict[str, Any]]:
         if not self.directory.is_dir():
             return []
-        out = []
-        for path in sorted(self.directory.glob("*.json"), reverse=True)[:limit]:
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(data, dict):
-                out.append({"id": data.get("id"), "title": data.get("title"), "server": data.get("server"),
-                            "updated_at": data.get("updated_at"),
-                            "messages": len(data.get("messages") or []), "private": bool(data.get("private"))})
-        return out
+        rows = (self._row(path) for path in sorted(self.directory.glob("*.json"), reverse=True)[:limit])
+        return [row for row in rows if row is not None]
 
     def delete(self, conversation_id: str) -> None:
         path = self._path(conversation_id)

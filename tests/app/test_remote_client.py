@@ -198,6 +198,30 @@ def test_cli_chat_resumes_a_saved_conversation(server_home: Home, laptop: Home, 
     assert dispatch([*chat, "--resume", "not-an-id"]) != 0
 
 
+def test_cli_chat_opens_the_conversation_chosen_from_the_list(server_home: Home, laptop: Home, token: str,
+                                                             capsys: pytest.CaptureFixture[str],
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    conversations = ConversationStore(laptop)
+    with running_server(server_home) as url:
+        RemoteStore(laptop).add("vps", url, key=token)
+        chat = ["remote", "chat", "--model", "qwen2.5-1.5b", "--max-tokens", "4", "--home", str(laptop.root)]
+        for lines in (["Say hello.", "/exit"], ["Something else.", "/exit"]):
+            answers = iter(lines)
+            monkeypatch.setattr("builtins.input", lambda prompt="", answers=answers: next(answers))
+            assert dispatch(chat) == 0
+        first = next(c for c in conversations.list() if c["title"] == "Say hello.")
+        capsys.readouterr()
+        answers = iter(["2", "And again.", "/exit"])  # 2: the older of the two, listed second
+        monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+        assert dispatch([*chat, "--resume"]) == 0
+    out = capsys.readouterr().out
+    assert out.index("Something else.") < out.index("Say hello.")  # the most recently saved is listed first
+    assert f"(continuing {first['id']}, \"Say hello.\": 1 earlier question" in out
+    resumed = conversations.get(first["id"])
+    assert [m["content"] for m in resumed.messages if m["role"] == "user"] == ["Say hello.", "And again."]
+    assert len(conversations.list()) == 2  # no new file
+
+
 def test_wrong_key_and_a_stopped_server(server_home: Home, laptop: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("foundation_model.services.remote.time.sleep", lambda seconds: None)
     store = RemoteStore(laptop)

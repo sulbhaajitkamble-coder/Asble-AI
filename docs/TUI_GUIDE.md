@@ -71,6 +71,9 @@ MODEL qwen3-0.6b (light) | RUNTIME Asble engine · server | SPEED 11.6 tok/s | T
 * `asble remote chat --resume ID` continues a saved conversation, and `--resume last` the one saved
   most recently. It first shows where the conversation stopped (the last question and answer); the
   earlier turns are sent again with each new message, so a long conversation fills the context.
+  `--resume` alone lists the 20 conversations saved most recently, numbered, with when each was saved,
+  its server, its length and whether it is private, and continues the one whose number you type
+  (Enter starts a new conversation; Ctrl-D leaves without connecting).
 * `asble remote ask "question"` answers once, with the same route line and footer.
   `asble remote ask --json-object "... as JSON with the keys name and year"` holds the answer to one
   JSON object and prints only that, for a script to read. It exits with an error when the answer was
