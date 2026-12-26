@@ -1,0 +1,99 @@
+# RUN 5 — nothing runs from this file on its own.
+#
+# What it is: the first LoRA fine-tuning of the imported open model Qwen3-4B-Instruct-2507
+# (weights by the Qwen team, Apache-2.0), the model of the `max` profile.  Only small adapter
+# matrices are trained (rank 16 on the attention and MLP layers of all 36 blocks: about 28.6M
+# parameters, 0.7% of the model); the base checkpoint is read, never written.  CPU only, in this
+# container: no downloads, no paid resources.
+#
+# Why (docs/RUN_005_PLAN.md): measured before training, the max model answers 73.6% of the
+# held-out task questions directly but only 14-32% of the comparison, reversing and program
+# tracing ones, often in a sentence instead of the bare answer asked for, and in chat it says
+# that it has no relation to Qwen and that its development team keeps working on it.  Run 5
+# applies Run 3's recipe to it (worked solutions, direct answers and plain-worded arithmetic for
+# the 15 synthetic tasks, weighted towards the tasks this model fails; identity conversations,
+# version 2), with what Run 4 taught: the reviewed replies of the base model itself to general
+# prompts are 21% of the training data (Run 4: 6%), the learning rate is lower, and a checkpoint
+# is kept every 25 steps so that drift can be measured along the way.  This model has no
+# thinking mode.  It will not make the model generally smarter.
+#
+# Before it can start (docs/RUN_005_PLAN.md):
+#   1. the dataset manifests are reviewed and authorised;
+#   2. `fm train validate` passes;
+#   3. an approval record names this run and this file's sha256;
+#   4. TRAINING_ENABLED=true is set for the one command, with --i-approve-training and --confirm-run-id.
+# Any change to a setting below changes the configuration's sha256 (comments are not part of it),
+# and an approval made for the old sha256 no longer applies.
+template: false
+run_id: run-005-asble-max-lora
+stage: sft
+description: >-
+  LoRA fine-tuning (rank 16) of the imported Qwen3-4B-Instruct-2507 for the Asble chat's max
+  profile on locally generated data: worked solutions, direct answers and plain-worded arithmetic
+  for the synthetic tasks, identity conversations (version 2) and reviewed replay of the base
+  model's own replies (21% of the data), on the CPU.
+model: artifacts/models/qwen3-4b/config.yaml
+tokenizer: artifacts/models/qwen3-4b/tokenizer
+output_dir: artifacts/runs/run-005-asble-max-lora
+seed: 2029
+max_steps: 196                # x 16 conversations = 3,136 of the 3,148 (shuffled): one pass
+seq_len: 1024                 # a cap: every training conversation is far shorter
+micro_batch_size: 1
+gradient_accumulation_steps: 16  # 16 conversations per optimizer step, weighted per target token
+precision: bf16               # frozen base in bfloat16 as stored; adapters and optimizer in float32
+grad_clip: 1.0
+z_loss_weight: 0.0
+eval_every_steps: 25          # 8 evaluations, one at each kept checkpoint
+eval_max_batches: 96          # of the 350 (shuffled) validation conversations
+log_every_steps: 1
+max_nonfinite_steps: 3
+allow_large_model: true       # 4.02B parameters, above the 2B guard: this run asks for it
+resume_from: artifacts/models/qwen3-4b   # the frozen base; never modified
+lora:
+  rank: 16
+  alpha: 32.0
+  dropout: 0.0
+  target_modules: [qkv_proj, o_proj, gate_up_proj, down_proj]
+  activation_checkpointing: true
+optimizer:
+  name: adamw
+  learning_rate: 1.0e-4       # lower than Runs 3 and 4 (1.5e-4): Run 4's adapter drifted
+  betas: [0.9, 0.999]
+  eps: 1.0e-8
+  weight_decay: 0.0
+scheduler:
+  type: cosine
+  warmup_steps: 20
+  min_lr_ratio: 0.1
+checkpoint:
+  every_steps: 25             # adapter + optimizer state; the base is never copied
+  keep_last: 8                # every checkpoint of the run, plus `original` (zero adapter) and `best`
+  save_optimizer: true        # needed for exact resume
+  save_original: true
+  track_best: true
+distributed:
+  strategy: none
+  world_size: 1
+hardware_budget:
+  device_type: cpu
+  accelerator_model: ""
+  max_devices: 1
+  max_nodes: 1
+  max_wall_clock_hours: 6.0   # hard stop with a checkpoint, even if max_steps is not reached
+  max_device_hours: 6.0
+  max_cost_usd: 0             # local container hardware; nothing is rented or bought
+  local_hardware: true
+  max_threads: 4
+  max_memory_gib: 13          # stop with a checkpoint above this RSS
+monitor:
+  grad_norm_explode: 100.0
+  grad_norm_vanish: 1.0e-7
+  loss_spike_factor: 3.0
+  loss_window: 50
+  stop_after_explosions: 25
+data:
+  train_manifest: artifacts/datasets/asble-run5-max-chat-v1-seed2029/train.manifest.yaml
+  validation_manifest: artifacts/datasets/asble-run5-max-chat-v1-seed2029/validation.manifest.yaml
+  format: conversations
+  shuffle_buffer: 20000       # larger than the training split: a full shuffle every pass
+  pad_to_multiple_of: 32      # masked right-padding: same loss, fewer distinct shapes, faster
