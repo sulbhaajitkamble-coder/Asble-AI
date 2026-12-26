@@ -242,6 +242,10 @@ server log.
   Both are kept until you set `usage_retention_months` and `audit_retention_days`; then the server
   deletes older months and events at start and every six hours, and records `retention_applied`
   with the counts (see [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md)).
+* **Saved conversations.** On a client computer they are kept until deleted, unless an age is set
+  with `asble conversations keep DAYS` (off by default): then `asble remote chat` deletes those not
+  saved for that many days when it starts, except the one it continues. `asble conversations clean`
+  deletes them at once, after asking.
 * **The service.** systemd runs it as the system user `asble` (no login), with `NoNewPrivileges`,
   `ProtectSystem=strict` (it may write only `/opt/asble`), `ProtectHome`, `PrivateTmp`,
   `PrivateDevices`, no capabilities, restricted address families and namespaces, `UMask=0077`, and a

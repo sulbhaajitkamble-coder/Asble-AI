@@ -74,6 +74,13 @@ MODEL qwen3-0.6b (light) | RUNTIME Asble engine · server | SPEED 11.6 tok/s | T
   `--resume` alone lists the 20 conversations saved most recently, numbered, with when each was saved,
   its server, its length and whether it is private, and continues the one whose number you type
   (Enter starts a new conversation; Ctrl-D leaves without connecting).
+* Saved conversations are kept until you delete them (`asble conversations delete ID`). To have old
+  ones deleted for you, set an age: `asble conversations keep 90` deletes every conversation not
+  saved for 90 days whenever `asble remote chat` starts, except the one it continues, and says how
+  many it deleted. `asble conversations keep` shows the setting and `asble conversations keep off`
+  turns it off again. `asble conversations clean` deletes the old ones at once, after asking
+  (`--dry-run` only lists them, `--older-than DAYS` uses another age once). Export them first if you
+  want a copy: `asble conversations export --all`.
 * `asble remote ask "question"` answers once, with the same route line and footer.
   `asble remote ask --json-object "... as JSON with the keys name and year"` holds the answer to one
   JSON object and prints only that, for a script to read. It exits with an error when the answer was

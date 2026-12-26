@@ -6,19 +6,45 @@ server's report of where it ran and which model wrote it.  Nothing here is sent 
 
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import secrets
 import time
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
 
-__all__ = ["Conversation", "ConversationStore"]
+__all__ = ["KEEP_SETTING", "MAX_KEEP_DAYS", "Conversation", "ConversationStore", "keep_days", "set_keep_days"]
 
 _ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$")
+KEEP_SETTING = "conversations_keep_days"  # in the model store's settings.json; absent: conversations are kept
+MAX_KEEP_DAYS = 3650
+_DAY = 86_400
+
+
+def keep_days(home: Home) -> int | None:
+    """After how many days without being saved a conversation is deleted automatically, or None (the
+    default: conversations are kept until they are deleted)."""
+    value = home.store.load_settings().get(KEEP_SETTING)
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_KEEP_DAYS:
+        return value
+    return None
+
+
+def set_keep_days(home: Home, days: int | None) -> None:
+    """Turn the automatic clean-up on for ``days`` days, or off with None."""
+    if days is not None and not 1 <= days <= MAX_KEEP_DAYS:
+        raise PlatformError(f"conversations can be kept 1 to {MAX_KEEP_DAYS} days, or without a limit (off)")
+    settings = home.store.load_settings()
+    if days is None:
+        settings.pop(KEEP_SETTING, None)
+    else:
+        settings[KEEP_SETTING] = days
+    home.store.save_settings(settings)
 
 
 @dataclass
@@ -106,6 +132,36 @@ class ConversationStore:
                 "updated_at": data.get("updated_at"), "messages": len(data.get("messages") or []),
                 "private": bool(data.get("private"))}
 
+    def older_than(self, days: float, *, now: float | None = None) -> list[dict[str, Any]]:
+        """The conversations last saved ``days`` days ago or earlier, oldest first.  The time is the one
+        the conversation records (``updated_at``), else its file's; a linked file is left out."""
+        cutoff = (now if now is not None else time.time()) - days * _DAY
+        found = []
+        for conversation_id in self.ids():
+            path = self.directory / f"{conversation_id}.json"
+            if path.is_symlink() or not path.is_file():
+                continue
+            row = self._row(path) or {"id": conversation_id, "title": None, "server": None, "updated_at": None,
+                                      "messages": 0, "private": False, "unreadable": True}
+            saved = _saved_at(path, row.get("updated_at"))
+            if saved is not None and saved <= cutoff:
+                found.append({**row, "id": conversation_id, "saved_at": saved})
+        return sorted(found, key=lambda r: (r["saved_at"], r["id"]))
+
+    def clean(self, days: float, *, now: float | None = None, spare: Iterable[str] = ()) -> list[dict[str, Any]]:
+        """Delete the conversations ``older_than(days)``, except the ids in ``spare``, and return them."""
+        spared = set(spare)
+        removed = []
+        for row in self.older_than(days, now=now):
+            if row["id"] in spared:
+                continue
+            try:
+                (self.directory / f"{row['id']}.json").unlink()
+            except FileNotFoundError:
+                continue
+            removed.append(row)
+        return removed
+
     def recent(self) -> list[dict[str, Any]]:
         """Every saved conversation, the most recently saved first (the order ``latest`` decides by)."""
         if not self.directory.is_dir():
@@ -132,3 +188,16 @@ class ConversationStore:
         if not path.exists():
             raise PlatformError(f"no conversation {conversation_id}")
         path.unlink()
+
+
+def _saved_at(path: Path, stamp: Any) -> float | None:
+    """When a conversation was last saved, in Unix seconds: its own record, else its file's time."""
+    if isinstance(stamp, str):
+        try:
+            return float(calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")))
+        except ValueError:
+            pass
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None

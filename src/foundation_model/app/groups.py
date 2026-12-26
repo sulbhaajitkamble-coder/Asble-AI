@@ -1335,6 +1335,21 @@ def _no_external_if_private(args: argparse.Namespace) -> None:
                             "sent to an external provider")
 
 
+def _clean_old_conversations(home: Home, store: Any, *, spare: str) -> None:
+    """The automatic clean-up (asble conversations keep DAYS), when the chat starts; the conversation
+    being continued is never deleted."""
+    from foundation_model.services.export import counted
+    from foundation_model.services.sessions import keep_days
+
+    days = keep_days(home)
+    if days is None:
+        return
+    removed = store.clean(days, spare=(spare,))
+    if removed:
+        print(f"(automatic clean-up: deleted {counted(len(removed), 'conversation')} not saved for {days} days or "
+              "more, as asble conversations keep set; asble conversations keep off turns it off)")
+
+
 PICK = "pick"  # asble remote chat --resume without an id: choose from a list
 PICK_LIMIT = 20  # the most recent conversations the list shows
 
@@ -1392,6 +1407,7 @@ def _remote_chat(args: argparse.Namespace) -> int:
     print(f"Connected to {client.config.name} ({client.config.url}). Answers are written there: "
           f"{status.get('location')}, profile {status.get('selected_profile')}.")
     print("Type /help for commands; Ctrl-C stops an answer, Ctrl-D leaves. Conversations are saved on this computer.")
+    _clean_old_conversations(home, store, spare=conversation.id)
     if args.resume:
         _show_resumed(conversation, client.config.name)
     if conversation.private:
@@ -2353,6 +2369,78 @@ def _export_everything(args: argparse.Namespace) -> int:
     return 0
 
 
+def _conv_keep(args: argparse.Namespace) -> int:
+    from foundation_model.services.export import counted
+    from foundation_model.services.sessions import MAX_KEEP_DAYS, keep_days, set_keep_days
+
+    home = _home(args)
+    if args.days is None:
+        days = keep_days(home)
+    else:
+        text = args.days.strip().lower()
+        if text in ("off", "0", "never"):
+            days = None
+        elif text.isdigit():
+            days = int(text)
+        else:
+            raise PlatformError(f"give a number of days (1 to {MAX_KEEP_DAYS}), or off")
+        set_keep_days(home, days)
+    old = _conv_store(args).older_than(days) if days else []
+    if args.json:
+        _json({"keep_days": days, "older_now": [row["id"] for row in old]})
+        return 0
+    if days is None:
+        print("Conversations are kept until you delete them: the automatic clean-up is off." +
+              ("" if args.days is not None else " To turn it on: asble conversations keep 90 (days)."))
+        return 0
+    print(f"Conversations not saved for {days} days are deleted when asble remote chat starts (the one it continues "
+          "is kept). asble conversations keep off turns this off.")
+    if old:
+        print(f"{counted(len(old), 'saved conversation')} {'is' if len(old) == 1 else 'are'} that old already: asble "
+              "conversations clean --dry-run lists them, asble conversations clean deletes them now. To keep a copy, "
+              "first: asble conversations export --all")
+    return 0
+
+
+def _conv_clean(args: argparse.Namespace) -> int:
+    from foundation_model.services.sessions import MAX_KEEP_DAYS, keep_days
+
+    home = _home(args)
+    days = args.older_than if args.older_than is not None else keep_days(home)
+    if days is None:
+        raise PlatformError("no age is set: asble conversations keep DAYS sets one, or use --older-than DAYS once")
+    if not 1 <= days <= MAX_KEEP_DAYS:
+        raise PlatformError(f"--older-than is 1 to {MAX_KEEP_DAYS} days")
+    store = _conv_store(args)
+    old = store.older_than(days)
+    removed = store.clean(days) if old and args.yes and not args.dry_run else []
+    if args.json:
+        _json({"days": days, "older": old, "deleted": [row["id"] for row in removed]})
+        return 0
+    if not old:
+        print(f"No conversation has gone {days} days without being saved.")
+        return 0
+    print(_table([[r["id"], str(r.get("updated_at") or "(unreadable)"), r.get("messages"),
+                   "private" if r.get("private") else "", r.get("title") or ""] for r in old],
+                 ["id", "saved", "messages", "", "title"]))
+    if removed:
+        print(f"Deleted the {len(removed)} conversation(s) above, not saved for {days} days or more.")
+        return 0
+    if args.dry_run:
+        print(f"Nothing was deleted (--dry-run). These {len(old)} are not saved for {days} days or more.")
+        return 0
+    if not sys.stdin.isatty():
+        print(f"Nothing was deleted. To delete the {len(old)} conversation(s) above, add --yes.")
+        return 0
+    if input(f"Delete the {len(old)} conversation(s) above? They cannot be brought back. [y/N] ").strip().lower() \
+            not in ("y", "yes"):
+        print("Nothing was deleted.")
+        return 0
+    removed = store.clean(days)
+    print(f"Deleted {len(removed)} conversation(s).")
+    return 0
+
+
 def _conv_delete(args: argparse.Namespace) -> int:
     _conv_store(args).delete(args.id)
     print(f"deleted {args.id}")
@@ -2375,6 +2463,15 @@ def build_conversations(parser: argparse.ArgumentParser, group: Group) -> None:
                         "name in it; default: this folder)")
     delete = _cmd(sub, group, "delete", "Delete a saved conversation.", _conv_delete)
     delete.add_argument("id")
+    keep = _cmd(sub, group, "keep", "Delete conversations automatically once they have not been saved for DAYS "
+                "days, when asble remote chat starts (off by default): show, set, or turn off.", _conv_keep,
+                json_output=True)
+    keep.add_argument("days", nargs="?", help="a number of days, or off")
+    clean = _cmd(sub, group, "clean", "Delete now the conversations not saved for the days set with asble "
+                 "conversations keep (or --older-than DAYS); asks first.", _conv_clean, json_output=True)
+    clean.add_argument("--older-than", type=int, metavar="DAYS", help="this age instead of the one kept")
+    clean.add_argument("--dry-run", action="store_true", help="list them; delete nothing")
+    clean.add_argument("--yes", action="store_true", help="delete without asking")
 
 
 # ======================================================================================== M TOOLS
@@ -3042,7 +3139,8 @@ EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
     "checkpoints": (("asble checkpoints list", "training checkpoints and their steps"),),
     "conversations": (("asble conversations list", "conversations saved by asble remote chat"),
                       ("asble conversations export ID -o chat.md", "write one as a Markdown file"),
-                      ("asble conversations export --all", "every conversation and your settings in one zip file")),
+                      ("asble conversations export --all", "every conversation and your settings in one zip file"),
+                      ("asble conversations keep 90", "delete conversations not saved for 90 days (off by default)")),
     "tools": (("asble tools list", "the built-in tools and their permission"),
               ("asble tools run calculator --args '{\"expression\": \"17*23\"}'", "run a tool yourself"),
               ("asble tools log", "which tools ran, and when")),
