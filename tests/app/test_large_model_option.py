@@ -66,7 +66,8 @@ def test_fm_eval_replies_and_generate_load_a_large_model_only_when_asked(
     assert fm(replies) == 1 and _refused(capsys)
     out = tmp_path / "drift.json"
     assert fm([*replies, "--out", str(out), ALLOW_LARGE_MODEL_OPTION]) == 0
-    assert json.loads(out.read_text(encoding="utf-8"))["records"] == 1
+    drift = json.loads(out.read_text(encoding="utf-8"))
+    assert drift["records"] == 1 and drift["environment"]["bf16_math"] in ("native", "fp32")
     generate = ["generate", "Hi", "--checkpoint", str(chat_model), "--max-new-tokens", "2", "--greedy"]
     assert fm(generate) == 1 and _refused(capsys)
     assert fm([*generate, ALLOW_LARGE_MODEL_OPTION]) == 0
@@ -80,7 +81,9 @@ def test_fm_eval_tasks_loads_a_large_model_only_when_asked(
     for mode in (["--chat", "direct", "--max-new-tokens", "2"], []):
         command = ["eval", "tasks", "--checkpoint", str(chat_model), "--test", str(test), "--threads", "1", *mode]
         assert fm(command) == 1 and _refused(capsys)
-        assert fm([*command, ALLOW_LARGE_MODEL_OPTION]) == 0
+        out = tmp_path / f"tasks-{len(mode)}.json"
+        assert fm([*command, ALLOW_LARGE_MODEL_OPTION, "--out", str(out)]) == 0
+        assert json.loads(out.read_text(encoding="utf-8"))["environment"]["bf16_math"] in ("native", "fp32")
 
 
 def test_the_evaluation_scripts_load_a_large_model_only_when_asked(

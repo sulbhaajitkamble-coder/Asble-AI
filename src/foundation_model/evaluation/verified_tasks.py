@@ -28,7 +28,6 @@ Both rules are applied identically to every model, and the verifier still decide
 from __future__ import annotations
 
 import json
-import platform
 import re
 import time
 from collections import Counter, defaultdict
@@ -38,6 +37,7 @@ from typing import Any
 
 import torch
 
+from foundation_model.architecture.cpu_math import math_environment
 from foundation_model.core.config import sha256_file
 from foundation_model.core.metadata import utc_now_iso
 from foundation_model.data.chat_format import CHAT_INSTRUCTIONS, CHAT_MODES, chat_question
@@ -121,7 +121,7 @@ def evaluation_report(model: Any, tokenizer: Any, test_file: str | Path, *, mode
                       "limit_per_task": limit_per_task},
         "decoding": {"strategy": "greedy", "max_new_tokens": DEFAULT_MAX_NEW_TOKENS, "stop": "newline",
                      "prompt": "<eos> + 'Q: {question}\\nA:'"},
-        "environment": {"torch": torch.__version__, "python": platform.python_version(), "threads": torch.get_num_threads()},
+        "environment": math_environment(),
         "notes": "Answers are recomputed from each question by an independent verifier; generated text is never executed. "
                  "Compare with the majority baseline and with the untrained checkpoint.",
         **results,
@@ -289,7 +289,7 @@ def chat_evaluation_report(model: Any, tokenizer: Any, template: Any, test_file:
                     "normalized": "formatting removed; an embedded answer counts only if it is the reply's single "
                                   "candidate of the right kind (see foundation_model.evaluation.verified_tasks)",
                     "accuracy": "the headline accuracy and ci95 use the normalized score"},
-        "environment": {"torch": torch.__version__, "python": platform.python_version(), "threads": torch.get_num_threads()},
+        "environment": math_environment(),
         "notes": "Answers are recomputed from each question by an independent verifier; generated text is never executed.",
         **results,
     }

@@ -86,6 +86,22 @@ def test_auto_asks_the_cpu_and_unknown_choices_are_refused(monkeypatch: pytest.M
         M.native_bf16_math()
 
 
+def test_reports_record_how_bf16_products_are_computed(monkeypatch: pytest.MonkeyPatch) -> None:
+    for choice, math in (("fp32", "fp32"), ("native", "native")):
+        monkeypatch.setenv("FM_BF16_MATH", choice)
+        env = M.math_environment()
+        assert env["bf16_math"] == math and env["bf16_math_reason"] == f"FM_BF16_MATH={choice}"
+    assert env["threads"] == torch.get_num_threads() and env["torch"] == torch.__version__
+    assert env["cpu"] and env["cpu_capability"] == torch.backends.cpu.get_cpu_capability()
+    monkeypatch.delenv("FM_BF16_MATH")
+    for native, reason in ((False, "this CPU has neither AMX nor AVX-512 BF16"), (True, "this CPU has AMX")):
+        monkeypatch.setattr(M, "_cpu_bf16", lambda native=native, reason=reason: (native, reason))
+        M._native.cache_clear()
+        env = M.math_environment()
+        assert env["bf16_math"] == ("native" if native else "fp32") and env["bf16_math_reason"] == reason
+    M._native.cache_clear()
+
+
 def test_the_input_gradient_is_computed_by_blocks_too(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FM_BF16_MATH", "fp32")
     x, w, b = _data(150)

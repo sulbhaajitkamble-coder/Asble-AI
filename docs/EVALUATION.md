@@ -97,6 +97,17 @@ bfloat16, about 2 GB per billion parameters). Even with the option, a model whos
 not fit in the free memory is still refused. A training run asks for such a base model in its own
 configuration instead (`allow_large_model: true`, see [TRAINING_GUIDE.md](TRAINING_GUIDE.md)).
 
+The reports of `fm eval tasks`, `fm eval replies` and `scripts/eval_chat_checks.py` record how they
+were computed, in `environment`: PyTorch, Python, the threads, the CPU (`cpu`, `cpu_capability`)
+and `bf16_math`, which is `native` (PyTorch's own bf16 products) or `fp32` (float32 blocks, on CPUs
+without native bf16 math; see [CLI_DESIGN.md](CLI_DESIGN.md)), with `bf16_math_reason`. The same
+model and questions can give a few different greedy answers with the two. A machine can also move
+to another CPU between two measurements, as this development container did twice. So measure a run
+and its base model the same way: when the machine has moved, set `FM_BF16_MATH` to the value the
+base report records. `asble train compare` prefers a base measurement computed the same way, and
+says so in a note when only one computed the other way exists. Reports made before 26 December
+2026 do not record it.
+
 ```bash
 fm eval perplexity --checkpoint artifacts/checkpoints/<run> --data local.jsonl --max-docs 100 --window 1024 --out report.json
 ```
@@ -116,6 +127,7 @@ labelled `random_init` in the report, with a warning.
 2. State the checkpoint, its weights status and training record, the dataset name, version
    and split, the number of examples, and the interval.
 3. Run the contamination check between the training data and every evaluation set first.
-4. Compare models only on the same data, prompts and settings, run by the same code.
+4. Compare models only on the same data, prompts and settings, run by the same code, with the
+   same bf16 math (`environment.bf16_math` in the reports).
 5. A random-weight model has no capability to report; its perplexity is only a
    software-correctness check.

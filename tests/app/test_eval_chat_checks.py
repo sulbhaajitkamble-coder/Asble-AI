@@ -39,6 +39,7 @@ def test_chat_checks_and_plain_arithmetic_are_written_out(tmp_path: Path, tiny_c
     report = json.loads(out.read_text(encoding="utf-8"))
     assert [c["section"] for c in report["checks"]] == ["spot_checks", "identity_heldout", "plain_arithmetic"]
     assert report["checks"][0]["train"] is True and all(isinstance(c["reply"], str) for c in report["checks"])
+    assert report["environment"]["bf16_math"] in ("native", "fp32") and report["environment"]["cpu"]
     plain = report["plain_arithmetic_test"]
     assert plain["overall"]["n"] == 2 and set(plain["tasks"]) == {"addition", "multiplication"}  # one per task
     assert [s["asked"] for s in plain["samples"]] == ["What is 1 plus 2?", "What's 12 times 34?"]

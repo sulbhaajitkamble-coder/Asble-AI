@@ -122,6 +122,34 @@ def test_a_base_with_other_weights_or_settings_is_not_the_same_measurement(tmp_p
     assert reasoning["before"]["correct"] == 7 and reasoning["change_points"] == 20.0
 
 
+def _computed(report: dict[str, Any], math: str, created_at: str = "2026-12-24T10:00:00+00:00") -> dict[str, Any]:
+    return {**report, "created_at": created_at, "environment": {"bf16_math": math, "cpu": "a CPU"}}
+
+
+def test_a_base_computed_with_the_same_bf16_math_is_preferred(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                              capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("ASBLE_RUNS_DIR", str(tmp_path / "artifacts" / "runs"))
+    adapter = "artifacts/runs/run-012-z-lora/checkpoints/step_000000005"
+    run = _run(tmp_path, "run-012-z-lora", best="step_000000005")
+    reports = tmp_path / "artifacts" / "reports"
+    _write(tmp_path, "run.json", _computed(_tasks("direct", 6, adapter=adapter), "native"))
+    _write(tmp_path, "base_fp32.json", _computed(_tasks("direct", 3), "fp32", "2026-12-25T10:00:00+00:00"))
+    _write(tmp_path, "base_native.json", _computed(_tasks("direct", 4), "native"))
+    [row] = run_results(run_report(run), load_measurements([reports]))["measurements"]
+    assert row["before"]["correct"] == 4 and "note" not in row  # the same math, though measured earlier
+    assert row["bf16_math"] == row["before_bf16_math"] == "native"
+    (reports / "base_native.json").unlink()
+    [row] = run_results(run_report(run), load_measurements([reports]))["measurements"]
+    assert row["before"]["correct"] == 3 and row["before_bf16_math"] == "fp32"  # shown, with a note
+    assert row["note"] == ("measured with native bf16 products, the model before with float32 blocks: part of the "
+                           "change can come from that")
+    assert dispatch(["train", "compare", "run-012-z-lora"]) == 0
+    assert "run-012-z-lora, direct answers: measured with native bf16 products" in capsys.readouterr().out
+    _write(tmp_path, "base_unrecorded.json", _tasks("direct", 5))  # made before reports recorded it: matches either
+    [row] = run_results(run_report(run), load_measurements([reports]))["measurements"]
+    assert row["before"]["correct"] == 5 and row["before_bf16_math"] is None and "note" not in row
+
+
 def test_a_model_trained_from_scratch_is_compared_with_its_step_zero(tmp_path: Path) -> None:
     run = _run(tmp_path, "run-010-small", best="step_000000100", stage="pretraining")
     ckpt = "artifacts/runs/run-010-small/checkpoints/{}"

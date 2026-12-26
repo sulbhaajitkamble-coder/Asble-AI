@@ -50,6 +50,7 @@ from foundation_model.adapters.lora import (
     check_base,
     set_activation_checkpointing,
 )
+from foundation_model.architecture.cpu_math import math_environment
 from foundation_model.architecture.experts.load_balancing import AuxLossFreeBalancer
 from foundation_model.architecture.experts.moe import MoEFeedForward
 from foundation_model.architecture.model.language_model import FoundationLM
@@ -721,6 +722,7 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     retained = cfg.checkpoint.keep_last + int(cfg.checkpoint.save_original) + int(cfg.checkpoint.track_best) + 1
     report.update({
         "device": str(dev), "precision": cfg.precision, "threads": torch.get_num_threads(), "parameters": params,
+        "environment": math_environment(),
         "trainable_parameters": trainable_params, "lora": cfg.lora is not None,
         "weights_unchanged": before == after,
         "losses": [round(v, 4) for v in losses], "measured_micro_batches": micro_batches,

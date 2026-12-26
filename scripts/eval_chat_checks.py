@@ -94,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     import torch
     import yaml
 
+    from foundation_model.architecture.cpu_math import math_environment
     from foundation_model.conversation.chatml import apply_think_option, thinking_state
     from foundation_model.core.config import sha256_file
     from foundation_model.core.identity import system_prompt
@@ -139,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         "system_prompt": system,
         "thinking": thinking_state(runtime.template),
         "checks_file": {"path": args.checks, "sha256": sha256_file(args.checks)},
+        "environment": math_environment(),
         "notes": "Nothing here is scored automatically except plain_arithmetic_test; the replies are for reading.",
     }
     print(f"chat checks: {len(items)} questions", file=sys.stderr)

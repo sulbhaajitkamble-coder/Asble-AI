@@ -109,6 +109,21 @@ def describe_bf16_math() -> str:
     return f"{how} ({_cpu_bf16()[1] if choice == 'auto' else 'FM_BF16_MATH=' + choice})"
 
 
+def math_environment() -> dict[str, object]:
+    """How this process computes, for a report to keep next to its results: the same model and data
+    give slightly different numbers with native bf16 products than with float32 blocks, and a
+    machine can move to another CPU between two measurements.  ``bf16_math`` is ``native`` or
+    ``fp32``, and ``bf16_math_reason`` says why (the CPU, or ``FM_BF16_MATH``)."""
+    from foundation_model.core.device import cpu_model
+
+    choice = os.environ.get("FM_BF16_MATH", "auto").strip().lower() or "auto"
+    native = native_bf16_math()
+    return {"torch": torch.__version__, "python": platform.python_version(), "threads": torch.get_num_threads(),
+            "cpu": cpu_model(), "cpu_capability": torch.backends.cpu.get_cpu_capability(),
+            "bf16_math": "native" if native else "fp32",
+            "bf16_math_reason": _cpu_bf16()[1] if choice == "auto" else f"FM_BF16_MATH={choice}"}
+
+
 def work_dtype(dtype: torch.dtype) -> torch.dtype:
     """The dtype that long products of ``dtype`` values are computed in: float32 for bf16 on a CPU
     without native bf16 math, else ``dtype`` itself."""

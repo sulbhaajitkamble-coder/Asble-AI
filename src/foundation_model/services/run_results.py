@@ -12,6 +12,12 @@ step-0 checkpoint.  Two reports count as the same measurement only when they use
 or records file (by SHA-256), the same number of questions, the same decoding settings (system
 prompt and instruction included), the same thinking setting and the same precision.  When no
 such report exists, no "before" figure is shown: nothing is filled in.
+
+Reports also record how bf16 products were computed (``environment.bf16_math``: ``native`` or
+``fp32``), which depends on the CPU, and a machine can move to another CPU between two
+measurements.  A "before" computed the same way is preferred.  When only one computed the other
+way exists, it is shown with a note, since part of the change can come from the math.  A report
+that did not record it (made before 26 December 2026) matches either.
 """
 
 from __future__ import annotations
@@ -26,6 +32,7 @@ from typing import Any
 __all__ = ["load_measurements", "report_dirs", "run_results"]
 
 _ORDER = {"direct answers": 0, "step by step": 1, "task questions": 2, "plain-worded arithmetic": 3}
+_MATH = {"native": "native bf16 products", "fp32": "float32 blocks"}
 
 
 def report_dirs(run_dirs: Iterable[Path], extra: Iterable[Path] = ()) -> list[Path]:
@@ -75,6 +82,11 @@ def _thinking(value: Any) -> str:
     return "" if text in ("", "none") else text
 
 
+def _math(data: dict[str, Any]) -> str | None:
+    value = _dict(data.get("environment")).get("bf16_math")
+    return value if value in _MATH else None
+
+
 def _accuracy(block: Any) -> dict[str, Any] | None:
     if not isinstance(block, dict):
         return None
@@ -93,7 +105,7 @@ def _measurement(path: Path, data: dict[str, Any]) -> dict[str, Any] | None:
     kind = str(data.get("report") or "")
     entry: dict[str, Any] = {"file": path.name, "path": str(path), "created_at": str(data.get("created_at") or ""),
                              "checkpoint": model.get("checkpoint"), "weights_sha256": model.get("weights_sha256"),
-                             "adapter": adapter.get("path")}
+                             "adapter": adapter.get("path"), "bf16_math": _math(data)}
     named = _run_checkpoint(adapter.get("path")) if adapter.get("path") else _run_checkpoint(model.get("checkpoint"))
     entry["run"], entry["run_checkpoint"] = named if named else (None, None)
     dtype = str(model.get("dtype") or "")
@@ -156,18 +168,24 @@ def _newest(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
     return max(entries, key=lambda e: (e["created_at"], e["file"])) if entries else None
 
 
+def _closest(m: dict[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest of ``candidates`` computed with the same bf16 math as ``m``, else the newest of them."""
+    same = [b for b in candidates if not (b["bf16_math"] and m["bf16_math"]) or b["bf16_math"] == m["bf16_math"]]
+    return _newest(same) or _newest(candidates)
+
+
 def _before(m: dict[str, Any], measurements: list[dict[str, Any]], run: dict[str, Any]) -> dict[str, Any] | None:
     if m["adapter"]:
         def same_base(b: dict[str, Any]) -> bool:
             if b["adapter"] or b["run"] or not b["checkpoint"] or _path_key(b["checkpoint"]) != _path_key(m["checkpoint"]):
                 return False
             return not (b["weights_sha256"] and m["weights_sha256"]) or b["weights_sha256"] == m["weights_sha256"]
-        return _newest([b for b in measurements if b["key"] == m["key"] and same_base(b)])
+        return _closest(m, [b for b in measurements if b["key"] == m["key"] and same_base(b)])
     original = run.get("original_checkpoint")
     if not original or original == m["run_checkpoint"]:
         return None
-    return _newest([b for b in measurements if b["key"] == m["key"] and b["run"] == m["run"]
-                    and b["run_checkpoint"] == original and not b["adapter"]])
+    return _closest(m, [b for b in measurements if b["key"] == m["key"] and b["run"] == m["run"]
+                        and b["run_checkpoint"] == original and not b["adapter"]])
 
 
 def run_results(run: dict[str, Any], measurements: list[dict[str, Any]]) -> dict[str, Any]:
@@ -193,7 +211,11 @@ def run_results(run: dict[str, Any], measurements: list[dict[str, Any]]) -> dict
                                "before": before["figure"] if before else None,
                                "before_file": before["file"] if before else None,
                                "before_model": (Path(str(before["checkpoint"])).name if m["adapter"] else
-                                                before["run_checkpoint"]) if before else None}
+                                                before["run_checkpoint"]) if before else None,
+                               "bf16_math": m["bf16_math"], "before_bf16_math": before["bf16_math"] if before else None}
+        if before and before["bf16_math"] and m["bf16_math"] and before["bf16_math"] != m["bf16_math"]:
+            row["note"] = (f"measured with {_MATH[m['bf16_math']]}, the model before with "
+                           f"{_MATH[before['bf16_math']]}: part of the change can come from that")
         if before and m["kind"] == "accuracy":
             row["change_points"] = round(100 * (m["figure"]["accuracy"] - before["figure"]["accuracy"]), 2)
         elif before and m["kind"] == "nll" and before["figure"]["nll_per_token"] > 0:

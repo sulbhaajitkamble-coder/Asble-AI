@@ -1995,6 +1995,10 @@ def _train_compare(args: argparse.Namespace) -> int:
                              _result_figure(row["result"], row["kind"]), _result_figure(row["before"], row["kind"]),
                              _result_change(row)])
     print("\n" + _table(measured, ["run", "checkpoint", "measurement", "result", "before", "change"]))
+    for r in reports:
+        for row in r["results"]["measurements"]:
+            if row.get("note"):
+                print(f"  {r['run_id']}, {row['measurement']}: {row['note']}")
     print("\nRead from the evaluation reports that name each run's checkpoint (artifacts/reports). \"before\" is the "
           "same measurement (same test file, settings and system prompt) of the model the run started from: its base "
           "model, or the step-0 checkpoint of a model trained from scratch. Drift is the base model's own held-out "

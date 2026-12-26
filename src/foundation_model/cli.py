@@ -521,6 +521,7 @@ def _eval_tasks_chat(args: argparse.Namespace) -> int:
 def cmd_eval_replies(args: argparse.Namespace) -> int:
     import torch
 
+    from foundation_model.architecture.cpu_math import math_environment
     from foundation_model.core.config import sha256_file
     from foundation_model.core.metadata import utc_now_iso
     from foundation_model.evaluation.reply_likelihood import load_conversations, reply_nll
@@ -536,7 +537,8 @@ def cmd_eval_replies(args: argparse.Namespace) -> int:
     report = {"report": "likelihood of recorded assistant replies (teacher forcing)", "created_at": utc_now_iso(),
               "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter,
                         "dtype": str(next(model.parameters()).dtype).replace("torch.", "")},
-              "records_file": {"path": args.records, "sha256": sha256_file(args.records)}, **result}
+              "records_file": {"path": args.records, "sha256": sha256_file(args.records)},
+              "environment": math_environment(), **result}
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"model: {status.model_name}: {result['records']} replies, {result['reply_tokens']} tokens, "

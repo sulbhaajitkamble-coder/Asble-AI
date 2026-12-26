@@ -41,7 +41,8 @@ def system_memory() -> tuple[int | None, int | None]:
         return None, None
 
 
-def _cpu_model() -> str:
+def cpu_model() -> str:
+    """The CPU's model name, as /proc/cpuinfo or the platform gives it."""
     cpuinfo = Path("/proc/cpuinfo")
     if cpuinfo.exists():
         for line in cpuinfo.read_text().splitlines():
@@ -57,7 +58,7 @@ def describe_system() -> dict[str, Any]:
         "platform": platform.platform(),
         "python": platform.python_version(),
         "machine": platform.machine(),
-        "cpu_model": _cpu_model(),
+        "cpu_model": cpu_model(),
         "logical_cpus": os.cpu_count(),
         "ram_total_bytes": total,
         "ram_available_bytes": available,
