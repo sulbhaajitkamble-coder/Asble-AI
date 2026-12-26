@@ -321,10 +321,13 @@ def _known_int4_layout() -> bool:
     return torch.backends.cpu.get_cpu_capability() in ("AVX2", "AVX512")
 
 
+@pytest.mark.parametrize("math", ["fp32", "native"])
 @pytest.mark.parametrize("group", [32, 64])
 @pytest.mark.parametrize("sizes", [(64 * 256, 24 * 256), (256 * 256, 128 * 256)],
                          ids=["blocks-of-64-rows", "two-steps-per-block"])
-def test_int4_block_products_read_only_the_packed_copy(group: int, sizes: tuple[int, int], monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_int4_block_products_read_only_the_packed_copy(group: int, sizes: tuple[int, int], math: str,  # type: ignore[no-untyped-def]
+                                                       monkeypatch) -> None:
+    monkeypatch.setenv("FM_BF16_MATH", math)  # float32 blocks, as on CPUs without native bf16, or bf16 ones
     monkeypatch.setattr(Q, "_BLOCK_WEIGHTS", sizes[0])
     monkeypatch.setattr(Q, "_INT4_STEP_WEIGHTS", sizes[1])
     layer = _quantized_linear(_weight(320, 256, seed=group), None, Q.QuantSpec("int4", group))
@@ -339,7 +342,11 @@ def test_int4_block_products_read_only_the_packed_copy(group: int, sizes: tuple[
     layer.qweight = torch.zeros_like(layer.qweight)  # the stored copy is no longer read at all
     assert torch.equal(layer.dequantized_weight(), reference_weight)
     assert torch.equal(layer._block_product(x), expected)
-    assert torch.equal(layer(x[:5]), layer(x)[:5])  # the kernel for few tokens, blocks for many
+    few, many = layer(x[:5]), layer(x)[:5]  # the kernel for few tokens, blocks for many
+    if math == "fp32":
+        assert torch.equal(few, many)  # both sum in float32 and round once
+    else:
+        assert _rel(few, many) < 0.01  # bf16 blocks round their own way (AMX, for one)
 
 
 def test_int4_layers_with_an_unknown_layout_keep_reading_the_stored_copy(monkeypatch) -> None:  # type: ignore[no-untyped-def]
