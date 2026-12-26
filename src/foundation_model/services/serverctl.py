@@ -12,19 +12,20 @@ import contextlib
 import json
 import os
 import re
+import signal
 import socket
 import sys
 import threading
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from foundation_model.services.paths import Home, PlatformError
 
-__all__ = ["BACKUP_CREDENTIAL", "BACKUP_UNIT", "SERVICE_NAME", "backup_timer_units", "health", "port_free", "preload_selected", "ready",
-           "run_server",
-           "systemd_unit", "uvicorn_config"]
+__all__ = ["BACKUP_CREDENTIAL", "BACKUP_UNIT", "SERVICE_NAME", "asble_server", "backup_timer_units", "health", "port_free",
+           "preload_selected", "ready", "run_server", "systemd_unit", "uvicorn_config"]
 
 SERVICE_NAME = "asble-server"
 BACKUP_UNIT = "asble-backup"
@@ -91,7 +92,10 @@ def preload_selected(ctx: Any) -> None:
         context = ctx.router.profiles.get(decision.profile).context
         ctx.manager.preload(decision.installed, adapter=decision.adapter, context=context)
     except Exception as exc:  # noqa: BLE001 - the server keeps running; the first request reports the problem
-        ctx.audit.event("preload_failed", error=str(exc)[:300])
+        from foundation_model.services.manager import Stopping
+
+        if not isinstance(exc, Stopping):  # stopping before the model was loaded is no failure
+            ctx.audit.event("preload_failed", error=str(exc)[:300])
 
 
 def uvicorn_config(app: Any, host: str, port: int, *, log_level: str = "warning") -> Any:
@@ -103,10 +107,28 @@ def uvicorn_config(app: Any, host: str, port: int, *, log_level: str = "warning"
                           date_header=True, access_log=False, timeout_keep_alive=10, timeout_graceful_shutdown=30)
 
 
-def run_server(home: Home, *, overrides: dict[str, Any] | None = None, log_level: str = "warning") -> int:
-    """Run the server until it is stopped.  Returns the process exit status."""
+def asble_server(config: Any, on_stop: Callable[[], None]) -> Any:
+    """A uvicorn server that tells the app as soon as it is asked to stop (SIGTERM from systemd, or
+    Ctrl-C), before uvicorn's own graceful shutdown starts waiting for open connections: answers
+    being written then end at once with a ``server_stopping`` error event (``on_stop``), instead of
+    running until uvicorn's timeout cuts the connection."""
     import uvicorn
 
+    class _AsbleServer(uvicorn.Server):  # type: ignore[misc]
+        def handle_exit(self, sig: int, frame: Any) -> None:
+            on_stop()
+            super().handle_exit(sig, frame)
+
+    return _AsbleServer(config)
+
+
+def run_server(home: Home, *, overrides: dict[str, Any] | None = None, log_level: str = "warning") -> int:
+    """Run the server until it is stopped.  Returns the process exit status.
+
+    On SIGTERM, answers being written end with a ``server_stopping`` error event, requests waiting
+    for the model are refused (503), uvicorn finishes the open connections (within 30 s, below the
+    unit's ``TimeoutStopSec`` of 40 s), and the process exits with status 0 after writing
+    ``server_stopped`` to the audit log."""
     from foundation_model.services.api import ServerContext, create_server_app, load_settings
 
     settings = load_settings(home, **(overrides or {}))
@@ -127,14 +149,26 @@ def run_server(home: Home, *, overrides: dict[str, Any] | None = None, log_level
                          daemon=True).start()
     print(f"Asble server on http://{settings.host}:{settings.port} (API keys required; /health is open)",
           file=sys.stderr, flush=True)
-    server = uvicorn.Server(uvicorn_config(app, settings.host, settings.port, log_level=log_level))
+    server = asble_server(uvicorn_config(app, settings.host, settings.port, log_level=log_level), ctx.begin_shutdown)
+
+    def stop_requested(_sig: int, _frame: Any) -> None:
+        ctx.begin_shutdown()
+        server.should_exit = True
+
+    # uvicorn sends SIGTERM to the handler it found once its graceful shutdown is over; left at the
+    # default, that would end the process before the lines below record the stop and free the model.
+    previous: Any = None
+    if threading.current_thread() is threading.main_thread():
+        previous = signal.signal(signal.SIGTERM, stop_requested)
     try:
         server.run()
     finally:
+        if threading.current_thread() is threading.main_thread():
+            signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
         stop_idle_watch.set()
         ctx.audit.event("server_stopped", pid=os.getpid())
-        with contextlib.suppress(Exception):
-            ctx.manager.unload()
+        with contextlib.suppress(Exception):  # an answer that ignored the stop must not hold the exit
+            ctx.manager.unload(timeout=5)
     return 0
 
 

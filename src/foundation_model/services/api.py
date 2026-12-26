@@ -51,7 +51,14 @@ from foundation_model.core.errors import FoundationModelError, ToolValidationErr
 from foundation_model.core.metadata import __version__
 from foundation_model.services.audit import AuditLog, parse_since
 from foundation_model.services.keys import KeyRecord, KeyStore
-from foundation_model.services.manager import Busy, ModelManager, NotEnoughMemory
+from foundation_model.services.manager import (
+    STOP_POLL_SECONDS,
+    STOPPING_MESSAGE,
+    Busy,
+    ModelManager,
+    NotEnoughMemory,
+    Stopping,
+)
 from foundation_model.services.monitor import CpuSampler, LatencyStats, headroom_report, snapshot, storage_report
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
 from foundation_model.services.prometheus import CONTENT_TYPE as PROMETHEUS_CONTENT_TYPE
@@ -84,6 +91,7 @@ __all__ = ["PlatformSettings", "ServerContext", "create_server_app", "load_setti
 LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 KEEPALIVE_SECONDS = 15.0
+STOPPING_RETRY_SECONDS = 30  # Retry-After of a request refused because the server stops (a restart takes about that)
 
 
 # ---------------------------------------------------------------------------------- settings
@@ -341,6 +349,13 @@ class ServerContext:
                                            "prompt_tokens": 0, "reading_seconds": 0.0, "external_requests": 0}
         self.error_responses: dict[int, int] = {}  # answers with a 4xx or 5xx status since the start, by status
         self.latency = LatencyStats()
+        self.stopping = self.manager.stopping  # set by begin_shutdown(): answers end, waiting requests give up
+
+    def begin_shutdown(self) -> None:
+        """The service is stopping (SIGTERM): answers being written end with a ``server_stopping``
+        error, requests that wait for the model give up, and no model is loaded any more.  Safe to call
+        from a signal handler: it only sets an event."""
+        self.stopping.set()
 
     def count_response(self, status: int) -> None:
         if status >= 400:
@@ -465,10 +480,17 @@ def _call_delta(index: int, call: Any) -> dict[str, Any]:
     return {"index": index, **call.to_dict()}
 
 
-def _stop_check(stop: threading.Event | None) -> Callable[..., None]:
-    """Raise once ``stop`` is set (the client of a stream went away): checked after the model is
-    acquired and after each chunk of the prompt, so a long prompt is not read to the end for nobody."""
+def _stopping_error() -> APIError:
+    return APIError(503, STOPPING_MESSAGE, "server_error", "server_stopping")
+
+
+def _stop_check(stop: threading.Event | None, stopping: threading.Event | None = None) -> Callable[..., None]:
+    """Raise once ``stop`` is set (the client of a stream went away) or ``stopping`` (the server
+    stops): checked after the model is acquired and after each chunk of the prompt, so a long
+    prompt is not read to the end for nobody."""
     def check(*_progress: int) -> None:
+        if stopping is not None and stopping.is_set():
+            raise _stopping_error()
         if stop is not None and stop.is_set():
             raise APIError(499, "the client went away before the answer began", "client_closed")
     return check
@@ -479,8 +501,10 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
     """Generate with a model on this server: ``("start", info)``, then ``("reasoning"|"answer",
     text)`` pieces, then ``("done", info)``.  Holds the model for the whole reply.  ``stop`` (set
     when a streaming client goes away) ends it before or while the prompt is read; between pieces
-    of the answer, the caller stops asking for more."""
-    check = _stop_check(stop)
+    of the answer, the caller stops asking for more.  When the server stops (``ctx.stopping``), the
+    reply ends with a ``server_stopping`` error between two chunks of the prompt or two pieces of the
+    answer."""
+    check = _stop_check(stop, ctx.stopping)
     from foundation_model.app.chat import ChatOptions, default_system_prompt, generation_config
     from foundation_model.app.session import ThinkSplitter
     from foundation_model.conversation.chatml import THINK_START
@@ -530,6 +554,8 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
         stream = runtime.stream_prepared(ids, chat_config, prompt_cache=cache, prefill_chunk=256, on_prefill=check)
         try:
             for chunk in stream:
+                if ctx.stopping.is_set():
+                    raise _stopping_error()
                 if first is None:
                     first = time.monotonic()
                 for kind, piece in splitter.feed(chunk.text):
@@ -604,6 +630,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         if exc.status == 429 and exc.code and exc.code.startswith("retry:"):
             headers["Retry-After"] = exc.code.split(":", 1)[1]
             exc.code = "rate_limited"
+        if exc.code == "server_stopping":
+            headers["Retry-After"] = str(STOPPING_RETRY_SECONDS)
         return JSONResponse(_error_body(exc.message, exc.kind, exc.code), status_code=exc.status, headers=headers)
 
     @app.exception_handler(RequestValidationError)
@@ -616,8 +644,11 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     @app.exception_handler(Exception)
     async def _unexpected(_request: Request, exc: Exception) -> JSONResponse:
         status, message, kind = _platform_error(exc)
+        code = _error_code(exc)
+        headers = {**SECURITY_HEADERS, **({"Retry-After": str(STOPPING_RETRY_SECONDS)}
+                                          if code == "server_stopping" else {})}
         # Starlette sends this answer outside the middleware, so it carries the headers itself.
-        return JSONResponse(_error_body(message, kind), status_code=status, headers=SECURITY_HEADERS)
+        return JSONResponse(_error_body(message, kind, code), status_code=status, headers=headers)
 
     # ---------------------------------------------------------------- auth
     def client_address(request: Request) -> str:
@@ -797,7 +828,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         except Exception as exc:
             status, error_text, error_kind = _platform_error(exc)
             record_usage(rid, key, decision, status, endpoint="chat", started=started)
-            raise APIError(status, error_text, error_kind, exc.code if isinstance(exc, APIError) else None) from exc
+            raise APIError(status, error_text, error_kind, _error_code(exc)) from exc
         from foundation_model.conversation.chatml import parse_tool_calls_text
         from foundation_model.safety.json_output import redact_json_text
         from foundation_model.safety.validators import OutputPolicy, validate_output_text
@@ -907,7 +938,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                    done["first_token_at"] - started)
 
         return StreamingResponse(_relay(lambda stop: _local_chat_events(ctx, decision, messages, options, stop=stop),
-                                        render, on_close),
+                                        render, on_close, stopping=ctx.stopping),
                                  media_type="text/event-stream", headers={"x-asble-location": ctx.here()})
 
     async def _external_chat(req: PlatformChatRequest, rid: str, key: KeyRecord, decision: RouteDecision,
@@ -1005,7 +1036,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             record_usage(rid, key, decision, status, prompt=state["prompt"], completion=state["completion"],
                          cost=float(state.get("cost") or 0.0), endpoint="chat-stream", started=started)
 
-        return StreamingResponse(_relay(lambda _stop: provider_events(), render, on_close),
+        return StreamingResponse(_relay(lambda _stop: provider_events(), render, on_close, stopping=ctx.stopping),
                                  media_type="text/event-stream",
                                  headers={"x-asble-location": "external"})
 
@@ -1049,7 +1080,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         except Exception as exc:
             status, message, kind = _platform_error(exc)
             record_usage(rid, key, decision, status, endpoint="completions", started=started)
-            raise APIError(status, message, kind) from exc
+            raise APIError(status, message, kind, _error_code(exc)) from exc
         record_usage(rid, key, decision, 200, prompt=prompt_tokens, completion=completion_tokens, endpoint="completions",
                      started=started)
         ctx.latency.record(decision.profile, decision.model, time.monotonic() - started)  # no first-token time here
@@ -1263,6 +1294,8 @@ def _platform_error(exc: BaseException | None) -> tuple[int, str, str]:
         return 500, "internal server error", "server_error"
     if isinstance(exc, APIError):
         return exc.status, exc.message, exc.kind
+    if isinstance(exc, Stopping):
+        return 503, str(exc), "server_error"
     if isinstance(exc, Busy):
         return 429, str(exc), "rate_limit_error"
     if isinstance(exc, NotEnoughMemory):
@@ -1274,13 +1307,28 @@ def _platform_error(exc: BaseException | None) -> tuple[int, str, str]:
     return _classify(exc)
 
 
+def _error_code(exc: BaseException | None) -> str | None:
+    """The ``code`` an error keeps on its way to the client."""
+    if isinstance(exc, APIError):
+        return exc.code
+    if isinstance(exc, Stopping):
+        return "server_stopping"
+    return None
+
+
 def _relay(factory: Callable[[threading.Event], Iterator[Any]], render: Callable[[Any], list[dict[str, Any]]],
-           on_close: Callable[[BaseException | None], None]) -> AsyncIterator[str]:
+           on_close: Callable[[BaseException | None], None], *,
+           stopping: threading.Event | None = None) -> AsyncIterator[str]:
     """Run a blocking generator in a worker thread and relay it as server-sent events, with a
     comment every 15 s while nothing is ready (so proxies keep the connection open).  When the
     client goes away (Starlette cancels this generator on ``http.disconnect``), the stop event is
     set: the worker stops after the piece it is writing, ``factory``'s generator can stop while
-    the prompt is read, and the model is released (tests/app/test_stream_disconnect.py)."""
+    the prompt is read, and the model is released (tests/app/test_stream_disconnect.py).
+
+    When the server stops (``stopping``), the stream ends with a ``server_stopping`` error event and
+    ``[DONE]`` within about a quarter of a second, even while the worker still waits for the model or
+    for a provider, and the worker is stopped as for a client that left
+    (tests/app/test_graceful_shutdown.py)."""
     import json
 
     async def events() -> AsyncIterator[str]:
@@ -1303,6 +1351,8 @@ def _relay(factory: Callable[[threading.Event], Iterator[Any]], render: Callable
                         put(("item", item))
                         if stop.is_set():
                             break
+                        if stopping is not None and stopping.is_set():
+                            raise _stopping_error()
                 finally:
                     close = getattr(gen, "close", None)
                     if callable(close):
@@ -1315,19 +1365,28 @@ def _relay(factory: Callable[[threading.Event], Iterator[Any]], render: Callable
 
         thread = threading.Thread(target=worker, name="asble-stream", daemon=True)
         thread.start()
+        poll = min(STOP_POLL_SECONDS, KEEPALIVE_SECONDS) if stopping is not None else KEEPALIVE_SECONDS
+        quiet_since = loop.time()
         try:
             while True:
                 try:
-                    kind, payload = await asyncio.wait_for(queue.get(), timeout=KEEPALIVE_SECONDS)
+                    kind, payload = await asyncio.wait_for(queue.get(), timeout=poll)
                 except TimeoutError:
-                    yield ": waiting for the model\n\n"
-                    continue
+                    if stopping is not None and stopping.is_set():  # the worker may wait long: end here
+                        kind, payload = "error", _stopping_error()
+                        failure.append(payload)
+                    else:
+                        if loop.time() - quiet_since >= KEEPALIVE_SECONDS:
+                            yield ": waiting for the model\n\n"
+                            quiet_since = loop.time()
+                        continue
+                quiet_since = loop.time()
                 if kind == "item":
                     for event in render(payload):
                         yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
                 elif kind == "error":
                     _status, message, etype = _platform_error(payload)
-                    yield f"data: {json.dumps(_error_body(message, etype))}\n\n"
+                    yield f"data: {json.dumps(_error_body(message, etype, _error_code(payload)))}\n\n"
                     break
                 else:
                     break

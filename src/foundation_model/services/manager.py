@@ -25,7 +25,8 @@ from foundation_model.app.store import InstalledModel, Store
 from foundation_model.app.system import RUNTIME_OVERHEAD_BYTES, Machine, machine, memory_needed
 from foundation_model.services.paths import PlatformError
 
-__all__ = ["LOAD_LIMIT", "Busy", "ModelManager", "NotEnoughMemory", "NullScreen", "model_memory_needed"]
+__all__ = ["LOAD_LIMIT", "STOPPING_MESSAGE", "Busy", "ModelManager", "NotEnoughMemory", "NullScreen", "Stopping",
+           "model_memory_needed"]
 
 GIB = 1024**3
 LOAD_LIMIT = 0.9  # a model is loaded only if it needs at most this share of the memory that is free
@@ -49,6 +50,18 @@ class Busy(PlatformError):
 
 class NotEnoughMemory(PlatformError):
     """The model does not fit in the memory that is free now (HTTP 503)."""
+
+
+STOPPING_MESSAGE = ("the server is stopping (a restart or an update), so this request was ended; send it again "
+                    "in a minute")
+STOP_POLL_SECONDS = 0.25  # how often a waiting request looks whether the server is stopping
+
+
+class Stopping(PlatformError):
+    """The server is stopping: no model is lent or loaded any more (HTTP 503, ``server_stopping``)."""
+
+    def __init__(self, message: str = STOPPING_MESSAGE) -> None:
+        super().__init__(message)
 
 
 class NullScreen:
@@ -94,6 +107,7 @@ class ModelManager:
         self.max_waiting = 16
         self.requests_served = 0
         self.last_load: dict[str, Any] | None = None  # kept after an unload: how long the last load took
+        self.stopping = threading.Event()  # set when the server stops: requests give up, nothing more is loaded
 
     # ------------------------------------------------------------------ state
     @property
@@ -184,7 +198,11 @@ class ModelManager:
     @contextlib.contextmanager
     def use(self, installed: InstalledModel, *, adapter: bool, context: int) -> Iterator[Any]:
         """Hold the model (loading it first if needed) for one request.  A request that finds it in
-        use waits, and is counted in ``waiting``, for up to ``wait_seconds``."""
+        use waits, and is counted in ``waiting``, for up to ``wait_seconds``.  Once the server is
+        stopping (``stopping``), requests that wait give up and none is lent the model any more:
+        :class:`Stopping`."""
+        if self.stopping.is_set():
+            raise Stopping()
         if not self._lock.acquire(blocking=False):
             with self._state:
                 if self.waiting >= self.max_waiting:
@@ -192,12 +210,23 @@ class ModelManager:
                 self.waiting += 1
                 self.peak_waiting = max(self.peak_waiting, self.waiting)
             try:
-                acquired = self._lock.acquire(timeout=self.wait_seconds)
+                deadline = time.monotonic() + self.wait_seconds
+                acquired = False
+                while not acquired and not self.stopping.is_set():
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        break
+                    acquired = self._lock.acquire(timeout=min(left, STOP_POLL_SECONDS))
             finally:
                 with self._state:
                     self.waiting -= 1
             if not acquired:
+                if self.stopping.is_set():
+                    raise Stopping()
                 raise Busy(f"the model was busy for {self.wait_seconds:.0f} s; try again shortly")
+        if self.stopping.is_set():  # it may have come while this request waited: lend nothing, load nothing
+            self._lock.release()
+            raise Stopping()
         try:
             current = self._current
             if current is None or current.path != str(installed.path) or current.adapter != adapter:
@@ -219,8 +248,10 @@ class ModelManager:
             pass
         return self.status()
 
-    def unload(self) -> bool:
-        if not self._lock.acquire(timeout=self.wait_seconds):
+    def unload(self, *, timeout: float | None = None) -> bool:
+        """Unload the model, waiting for the request that uses it for up to ``timeout`` (default
+        ``wait_seconds``)."""
+        if not self._lock.acquire(timeout=self.wait_seconds if timeout is None else timeout):
             raise Busy("the model is in use; try again when the current answer is finished")
         try:
             had = self._current is not None

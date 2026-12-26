@@ -117,7 +117,8 @@ a streamed answer has it in its first event. Answers, external ones included, ar
 before they are returned, and `asble.output_findings` counts what was found.
 
 Streaming sends `data: {...}` events and ends with `data: [DONE]`. A comment line keeps the connection
-open while a long prompt is read. If the server fails mid-answer, the error comes as a last event.
+open while a long prompt is read. If the server fails mid-answer, or stops (see
+[When the server stops](#when-the-server-stops)), the error comes as a last event.
 
 ### Tools
 
@@ -206,6 +207,25 @@ request is recorded in the usage log with status 499. `asble remote chat` closes
 you press Ctrl-C. A request without `"stream": true` is answered to the end even if its client
 leaves, so use streaming for long answers.
 
+### When the server stops
+
+When the service stops or restarts (`systemctl stop` or `restart`, an update, a reboot), the server
+does not leave answers to be cut off:
+
+* An answer being written ends at once, within the piece the model is working on. A streamed answer
+  gets a last event, `data: {"error": {"message": "the server is stopping (a restart or an update), so
+  this request was ended; send it again in a minute", "type": "server_error", "code": "server_stopping"}}`,
+  then `data: [DONE]`; one without streaming gets that error as a 503 answer.
+* A request waiting for the model gets 503 `server_stopping` with `Retry-After: 30`, and nothing is
+  loaded for it. New connections are refused from the start of the stop.
+* A stream from an external provider ends the same way, even while the provider is silent.
+* A raw completion (`/v1/completions`) is not cut short: the server waits up to 30 seconds for open
+  connections, then closes them.
+
+The usage log records these requests with status 503. The process then exits with status 0 and
+writes `server_stopped` to the audit log, within the 40 seconds that systemd allows
+(`TimeoutStopSec`). Send the request again once the server answers `/ready`.
+
 ## Prometheus
 
 `GET /metrics` answers in the Prometheus text format (version 0.0.4): requests, errors by status
@@ -252,7 +272,7 @@ Errors use the OpenAI shape, `{"error": {"message", "type", "code"}}`:
 | 404 | no such model (`model_not_found`) |
 | 413 | the request body is larger than `max_request_bytes` (1 MiB) |
 | 429 | rate limit for this key or this address, or the server is busy; see `Retry-After` |
-| 503 | the model does not fit in free memory (`out_of_memory`), or no route could take the request |
+| 503 | the model does not fit in free memory (`out_of_memory`), no route could take the request, or the server is stopping (`server_stopping`, with `Retry-After: 30`) |
 
 ## Limits
 

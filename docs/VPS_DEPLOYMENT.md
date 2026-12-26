@@ -103,6 +103,11 @@ home, after a key was rotated:
 An event written while the server answered a request carries that request's id, the same value as
 the response's `X-Request-ID` header, so a client's error can be matched to its log entry.
 
+Stopping or restarting the service ends the answers being written with an error that says so
+(`server_stopping`), rather than a cut connection, and refuses requests that wait for the model; the
+process then exits within the 40 seconds systemd allows. Clients send the question again once the
+server is back ([API_GUIDE.md](API_GUIDE.md#when-the-server-stops)).
+
 The service starts again by itself after a crash or a reboot. `asble server status` shows whether the
 server answers, the selected profile, the installed models, how many keys are active, whether external
 routing is on, and this month's usage.

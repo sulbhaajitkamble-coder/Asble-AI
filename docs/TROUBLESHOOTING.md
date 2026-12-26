@@ -93,6 +93,13 @@ sudo asble server config --set 'allowed_hosts=["asble.example.org"]'
 Choose a smaller profile (`asble-light`), a smaller precision, or a shorter context. On an 8 GB VPS, MAX
 needs int8 or int4 ([PRODUCT_PROFILES.md](PRODUCT_PROFILES.md)).
 
+**`the server stopped the answer: the server is stopping (a restart or an update)`**, or a `503`
+answer with the code `server_stopping`. The service was stopped or restarted while the answer was
+written or waited for the model: `systemctl restart`, an update, a reboot. Nothing is wrong with
+the question. Send it again once the server is back (`asble remote status`); a model is loaded again
+first, which takes a while for a large one. `sudo asble server logs --kind server_stopped --since 1h`
+shows when the server stopped.
+
 **`429 ... the server is busy`.** Answers take turns on a CPU. A request waits up to `wait_seconds`
 (300 by default) and is then refused; so is a request that finds 16 already waiting. Try again, or
 keep answers short (`--max-tokens`). The `queue` line of `asble monitor` shows how many wait now and
