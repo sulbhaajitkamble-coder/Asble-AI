@@ -1505,7 +1505,23 @@ def _remote_chat(args: argparse.Namespace) -> int:
             print("/new  start over · /model NAME  use a profile or model (asble-light, asble-pro, asble-max, ...) · "
                   "/think on|off · /private  never send this conversation outside the server · "
                   "/file PATH  attach a text file to the next message · "
-                  "/memory [all|off|NAME ...]  which of your documents (asble memory) this conversation uses · /exit")
+                  "/memory [all|off|NAME ...]  which of your documents (asble memory) this conversation uses · "
+                  "/title [TEXT]  show or set this conversation's title · /exit")
+            continue
+        if command == "/title" or command.startswith("/title "):
+            value = command[len("/title"):].strip()
+            if value:
+                from foundation_model.services.sessions import clean_title
+
+                try:
+                    conversation.title = clean_title(value)
+                except PlatformError as exc:
+                    print(f"(the title was not changed: {exc})")
+                    continue
+                if conversation.messages:
+                    store.save(conversation)
+            print(f"(title: {conversation.title})" if conversation.title != "Conversation" else
+                  "(no title yet: the first question gives one, or /title TEXT)")
             continue
         if command == "/new":
             conversation = store.new(client.config.name)
@@ -2409,15 +2425,57 @@ def _conv_store(args: argparse.Namespace) -> Any:
 
 
 def _conv_list(args: argparse.Namespace) -> int:
-    rows = _conv_store(args).list(args.limit)
+    rows = _conv_store(args).list(args.limit, tag=args.tag)
     if args.json:
         _json(rows)
-    else:
-        print(_table([[r["id"], r["updated_at"], r["server"], r["messages"], r["title"]] for r in rows],
-                     ["id", "updated", "server", "messages", "title"]) if rows else
-              "no saved conversations (asble remote chat saves them)")
-        if rows:
-            print("\nasble remote chat --resume lists them by number and continues the one you choose.")
+        return 0
+    if not rows:
+        print(f"no saved conversation has the tag {args.tag} (asble conversations tag ID TAG gives one)" if args.tag
+              else "no saved conversations (asble remote chat saves them)")
+        return 0
+    tagged = any(r["tags"] for r in rows)
+    print(_table([[r["id"], r["updated_at"], r["server"], r["messages"], r["title"]]
+                  + ([", ".join(r["tags"])] if tagged else []) for r in rows],
+                 ["id", "updated", "server", "messages", "title"] + (["tags"] if tagged else [])))
+    print("\nasble remote chat --resume lists them by number and continues the one you choose; asble conversations "
+          "search WORDS finds one by what was said.")
+    return 0
+
+
+def _conv_search(args: argparse.Namespace) -> int:
+    rows = _conv_store(args).search(args.words, tag=args.tag, limit=args.limit)
+    if args.json:
+        _json(rows)
+        return 0
+    if not rows:
+        print("no saved conversation holds all of that" + (f" and has the tag {args.tag}" if args.tag else "")
+              + " (case does not matter; quotes keep a phrase together)")
+        return 0
+    for row in rows:
+        place = row["where"] if row["message"] is None else f"{row['where']}, message {row['message']}"
+        print(f"{row['id']}  {row['updated_at']}  {row['title']}  ({_matches(row['matches'])})")
+        print(f"    {place}: {row['snippet']}")
+    print("\nasble conversations show ID prints one; asble remote chat --resume ID continues it.")
+    return 0
+
+
+def _matches(count: int) -> str:
+    return f"{count} match" if count == 1 else f"{count} matches"
+
+
+def _conv_title(args: argparse.Namespace) -> int:
+    store = _conv_store(args)
+    if not args.title:
+        print(store.get(args.id).title)
+        return 0
+    conversation = store.set_title(args.id, " ".join(args.title))
+    print(f"{conversation.id} is now titled: {conversation.title}")
+    return 0
+
+
+def _conv_tag(args: argparse.Namespace) -> int:
+    conversation = _conv_store(args).tag(args.id, args.tags, remove=args.remove)
+    print(f"tags of {conversation.id}: {', '.join(conversation.tags) if conversation.tags else '(none)'}")
     return 0
 
 
@@ -2552,6 +2610,26 @@ def build_conversations(parser: argparse.ArgumentParser, group: Group) -> None:
     sub = _sub(parser, group)
     listing = _cmd(sub, group, "list", "Saved conversations (on this computer).", _conv_list, json_output=True)
     listing.add_argument("--limit", type=int, default=50)
+    listing.add_argument("--tag", help="only the conversations with this tag")
+    search = _cmd(sub, group, "search", "Find saved conversations that hold all the words (in the title, your "
+                  "messages or the answers; case does not matter, quotes keep a phrase). Runs on this computer.",
+                  _conv_search, json_output=True)
+    search.add_argument("words", nargs="+")
+    search.add_argument("--tag", help="only the conversations with this tag")
+    search.add_argument("--limit", type=int, default=20)
+    title = _cmd(sub, group, "title", "Show a conversation's title, or give it one by hand (it then stays, "
+                 "whatever the first question was).", _conv_title)
+    title.add_argument("id")
+    title.add_argument("title", nargs="*", help="the new title")
+    tag = _cmd(sub, group, "tag", "Give a conversation tags (asble conversations list --tag TAG lists them).",
+               _conv_tag)
+    tag.add_argument("id")
+    tag.add_argument("tags", nargs="+", metavar="TAG")
+    tag.set_defaults(remove=False)
+    untag = _cmd(sub, group, "untag", "Take tags off a conversation.", _conv_tag)
+    untag.add_argument("id")
+    untag.add_argument("tags", nargs="+", metavar="TAG")
+    untag.set_defaults(remove=True)
     show = _cmd(sub, group, "show", "One conversation, with which model wrote each answer.", _conv_show,
                 json_output=True)
     show.add_argument("id")
@@ -3216,7 +3294,8 @@ GROUPS: list[Group] = [
     Group("J", "datasets", "DATASETS", NOT_IMPLEMENTED, "dataset tools are in `fm data` (validate, inspect manifests)"),
     Group("K", "checkpoints", "CHECKPOINTS", IMPLEMENTED, "training checkpoints: list and verify",
           aliases=("checkpoint",), build=build_checkpoints),
-    Group("L", "conversations", "CONVERSATIONS", IMPLEMENTED, "saved remote conversations: list, show, export",
+    Group("L", "conversations", "CONVERSATIONS", IMPLEMENTED, "saved remote conversations: list, search, show, "
+          "title, tag, export",
           aliases=("conversation", "sessions"), build=build_conversations),
     Group("M", "tools", "TOOLS", PARTIAL, "built-in tools you run yourself; no tool calling by models yet",
           aliases=("tool",), build=build_tools),
@@ -3271,6 +3350,7 @@ EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
               ("asble train compare", "each run's measured results side by side")),
     "checkpoints": (("asble checkpoints list", "training checkpoints and their steps"),),
     "conversations": (("asble conversations list", "conversations saved by asble remote chat"),
+                      ('asble conversations search "blue pot"', "find the conversations that mention it"),
                       ("asble conversations export ID -o chat.md", "write one as a Markdown file"),
                       ("asble conversations export --all", "every conversation and your settings in one zip file"),
                       ("asble conversations keep 90", "delete conversations not saved for 90 days (off by default)")),

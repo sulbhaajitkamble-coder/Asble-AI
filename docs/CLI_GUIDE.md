@@ -154,7 +154,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | I | TRAINING (`train`) | `train status`, `monitor`, `logs`, `compare`, `report`; `train start` stays locked | PARTIALLY IMPLEMENTED |
 | J | DATASETS | none here; dataset tools are in `fm data` | NOT IMPLEMENTED |
 | K | CHECKPOINTS | `checkpoints list`, `verify` | IMPLEMENTED |
-| L | CONVERSATIONS (alias `sessions`) | `conversations list`, `show`, `export`, `export --all` (every conversation and your settings in one zip file), `delete` | IMPLEMENTED |
+| L | CONVERSATIONS (alias `sessions`) | `conversations list` (`--tag TAG`), `search WORDS` (every word, in titles, messages and answers, on this computer; `--tag`), `show`, `title ID [TEXT]`, `tag ID TAG...`, `untag ID TAG...`, `export`, `export --all` (every conversation and your settings in one zip file), `delete`, `keep`, `clean` | IMPLEMENTED |
 | M | TOOLS | `tools list`, `run`, `log` (calculator, time, text statistics; in the chat a model asks for them with `/tools on`, each call after a yes) | IMPLEMENTED |
 | M | CODING MODE (`workspace`) | `code`, `workspace list`, `trust`, `untrust` | IMPLEMENTED |
 | N | MEMORY | `memory add`, `list`, `search` (`--doc NAME` keeps to some documents), `refresh` (`--forget-missing`), `forget` (your documents, BM25 search, cited; a remote conversation uses all, some or none of them: `--memory`, `--memory-doc`, `/memory`; edited files are read again before each search; files over 20 MB are refused) | IMPLEMENTED |

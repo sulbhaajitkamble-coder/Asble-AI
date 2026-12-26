@@ -59,8 +59,21 @@ MODEL qwen3-0.6b (light) | RUNTIME Asble engine · server | SPEED 11.6 tok/s | T
   | CONTEXT | conversation length / limit |
   | SERVER | which server, marked `(remote)` |
 * Remote chat commands: `/new`, `/model NAME` (for example `/model asble-max`), `/think on|off`,
-  `/private`, `/file PATH`, `/memory` and `/exit`. Conversations are saved on this computer: see
-  `asble conversations list`.
+  `/private`, `/file PATH`, `/memory`, `/title [TEXT]` and `/exit`. Conversations are saved on this
+  computer: see `asble conversations list`.
+* **Finding a conversation again.** `asble conversations search blue pot` lists the saved
+  conversations that hold every word (in the title, your messages or the answers; case does not
+  matter, and quotes keep a phrase together: `"blue pot"`), the most matches first, each with the
+  place and a few words around it. It runs on this computer; nothing is sent anywhere.
+  * A conversation is titled after its first question. `asble conversations title ID Garden plans`
+    (or `/title Garden plans` in the chat, also before the first question) gives it a title by hand,
+    which then stays.
+  * `asble conversations tag ID garden 2027` gives it tags, `asble conversations untag ID 2027` takes
+    one off, and `asble conversations list --tag garden` or `search WORDS --tag garden` keeps to the
+    conversations with that tag. A tag is one word of letters (of any script) and digits, with `.`,
+    `_` or `-` inside it; it is kept in lower case.
+  * A new title or tag does not count as a save: `--resume last` still continues the conversation
+    you used last, and the automatic clean-up still goes by when it was last saved.
 * **Your documents.** `asble memory add notes/` reads text, Markdown and JSONL files on this computer
   into your document memory (`asble memory list` shows what is there). With `--memory`, passages
   from them that share words with your question go with it, marked as text to use as data, not as
