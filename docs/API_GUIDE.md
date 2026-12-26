@@ -291,6 +291,8 @@ Set on the server with `sudo asble server config --set NAME=VALUE`:
 | `generation_time_limit_seconds` | 900 |
 | `wait_seconds` (for a busy model) | 300 |
 | `idle_unload_minutes` (unload the model after this long without requests; 0 keeps it loaded) | 0 |
+| `usage_retention_months` (months of usage records kept, this one counted; older months are deleted; 0 keeps them all) | 0 |
+| `audit_retention_days` (days of audit events kept; older ones are deleted; 0 keeps them) | 0 |
 
 Browser access (CORS) is off unless you list a web app's origin in `cors_origins`; `*` is refused. The
 interactive documentation page (`/docs`) is off unless `enable_docs` is set.

@@ -24,19 +24,18 @@ key in one write, so there is no moment with neither or both.
 from __future__ import annotations
 
 import calendar
-import contextlib
 import hashlib
 import hmac
 import re
 import secrets
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from foundation_model.services.paths import PlatformError, read_json, write_json
+from foundation_model.services.paths import PlatformError, file_lock, read_json, write_json
 
 __all__ = ["KEY_PREFIX", "SCOPES", "KeyRecord", "KeyStore", "hash_key", "looks_like_key", "parse_expiry",
            "utc_seconds"]
@@ -126,24 +125,6 @@ def parse_expiry(text: str, *, now: float | None = None) -> str:
     if when <= current:
         raise PlatformError(f"end date {text!r} has passed; give a later one")
     return time.strftime(_UTC, time.gmtime(when))
-
-
-@contextlib.contextmanager
-def _file_lock(path: Path) -> Iterator[None]:
-    """Serialise read-modify-write of ``keys.json`` between processes (POSIX; elsewhere the
-    in-process lock alone applies)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        import fcntl
-    except ImportError:  # Windows: the server runs on Linux; key management there is local only
-        yield
-        return
-    with open(path.with_suffix(".lock"), "a+") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 class KeyStore:
@@ -242,7 +223,7 @@ class KeyStore:
         if bad or not wanted:
             raise PlatformError(f"scopes must be among {', '.join(SCOPES)}")
         self._check_expiry(expires_at)
-        with _file_lock(self.path):
+        with file_lock(self.path):
             records = self._read() if self.path.exists() else []
             if any(r.name == name and r.active for r in records):
                 raise PlatformError(f"an active key named {name!r} exists; revoke it first or pick another name")
@@ -260,7 +241,7 @@ class KeyStore:
         old one's name, scopes, note and end date (``expires_at`` gives another), and the old key is
         revoked in the same write."""
         self._check_expiry(expires_at)
-        with _file_lock(self.path):
+        with file_lock(self.path):
             records = self._read()
             old = next((r for r in records if r.active and r.id == name_or_id), None) or \
                 next((r for r in records if r.active and r.name == name_or_id), None)
@@ -286,7 +267,7 @@ class KeyStore:
     def revoke(self, name_or_id: str) -> KeyRecord:
         """Revoke a key by id, or every key not yet revoked with that name (the active one and any whose end
         date passed).  Returns the one that was in use, if any."""
-        with _file_lock(self.path):
+        with file_lock(self.path):
             records = self._read()
             matches = [r for r in records if r.revoked_at is None and r.id == name_or_id] or \
                 [r for r in records if r.revoked_at is None and r.name == name_or_id]

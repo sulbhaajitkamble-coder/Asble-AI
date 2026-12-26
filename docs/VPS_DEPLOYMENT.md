@@ -301,6 +301,21 @@ logs` then says why. Liveness is `/health`: with `idle_unload_minutes` set, `/re
 after an idle unload until the next question loads the model, so it is no check for a proxy then.
 Details: [PRODUCT_PROFILES.md](PRODUCT_PROFILES.md), [MODEL_ROUTING.md](MODEL_ROUTING.md).
 
+The usage records (one file per month, counts and costs only) and the audit log are kept until you
+say otherwise. To keep less, set how long:
+
+```bash
+sudo asble server config --set usage_retention_months=12 --set audit_retention_days=90
+```
+
+Then `sudo systemctl restart asble-server`. The server deletes older usage months and older audit
+events when it starts and every six hours after, and writes a `retention_applied` audit event saying
+how many it deleted. `usage_retention_months=12` keeps this month and the 11 before it; the current
+month is never deleted, because the spending limit for external providers is counted from it. Keys
+not used within the kept months show no last use in `asble server keys list`. Backups made earlier
+still hold what was deleted. Without these settings, the audit log takes at most about 30 MB anyway:
+the current file and five rotated ones of 5 MB each.
+
 ## Update, roll back, remove
 
 | Do | Command |

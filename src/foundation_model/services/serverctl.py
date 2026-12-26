@@ -24,8 +24,8 @@ from typing import Any
 
 from foundation_model.services.paths import Home, PlatformError
 
-__all__ = ["BACKUP_CREDENTIAL", "BACKUP_UNIT", "SERVICE_NAME", "asble_server", "backup_timer_units", "health", "port_free",
-           "preload_selected", "ready", "run_server", "systemd_unit", "uvicorn_config"]
+__all__ = ["BACKUP_CREDENTIAL", "BACKUP_UNIT", "SERVICE_NAME", "apply_retention", "asble_server", "backup_timer_units",
+           "health", "port_free", "preload_selected", "ready", "run_server", "systemd_unit", "uvicorn_config"]
 
 SERVICE_NAME = "asble-server"
 BACKUP_UNIT = "asble-backup"
@@ -122,6 +122,32 @@ def asble_server(config: Any, on_stop: Callable[[], None]) -> Any:
     return _AsbleServer(config)
 
 
+RETENTION_EVERY_SECONDS = 6 * 3600
+
+
+def apply_retention(ctx: Any) -> dict[str, Any]:
+    """Delete the usage months and audit events older than the server's ``usage_retention_months``
+    and ``audit_retention_days`` (both 0, keep everything, by default), and record in the audit log
+    what went (``retention_applied``, counts and month names only)."""
+    settings = ctx.settings
+    months = ctx.usage.prune(settings.usage_retention_months)
+    audit = ctx.audit.prune(settings.audit_retention_days)
+    result = {"usage_months_removed": months, "audit_files_removed": audit["files"],
+              "audit_events_removed": audit["events"]}
+    if months or audit["files"] or audit["events"]:
+        ctx.audit.event("retention_applied", **result)
+    return result
+
+
+def watch_retention(ctx: Any, stop: threading.Event, every: float = RETENTION_EVERY_SECONDS) -> None:
+    """Apply the retention settings every ``every`` seconds until ``stop`` is set."""
+    while not stop.wait(every):
+        try:
+            apply_retention(ctx)
+        except (OSError, PlatformError) as exc:  # a full or read-only disk must not stop the server
+            print(f"asble-server: retention not applied: {exc}", file=sys.stderr, flush=True)
+
+
 def run_server(home: Home, *, overrides: dict[str, Any] | None = None, log_level: str = "warning") -> int:
     """Run the server until it is stopped.  Returns the process exit status.
 
@@ -143,9 +169,16 @@ def run_server(home: Home, *, overrides: dict[str, Any] | None = None, log_level
     ctx.audit.event("server_started", host=settings.host, port=settings.port, pid=os.getpid())
     if settings.preload:
         threading.Thread(target=preload_selected, args=(ctx,), name="asble-preload", daemon=True).start()
-    stop_idle_watch = threading.Event()
+    stop_watchers = threading.Event()
     if settings.idle_unload_minutes > 0:
-        threading.Thread(target=ctx.manager.watch_idle, args=(stop_idle_watch,), name="asble-idle-unload",
+        threading.Thread(target=ctx.manager.watch_idle, args=(stop_watchers,), name="asble-idle-unload",
+                         daemon=True).start()
+    if settings.usage_retention_months > 0 or settings.audit_retention_days > 0:
+        try:
+            apply_retention(ctx)
+        except (OSError, PlatformError) as exc:
+            print(f"asble-server: retention not applied: {exc}", file=sys.stderr, flush=True)
+        threading.Thread(target=watch_retention, args=(ctx, stop_watchers), name="asble-retention",
                          daemon=True).start()
     print(f"Asble server on http://{settings.host}:{settings.port} (API keys required; /health is open)",
           file=sys.stderr, flush=True)
@@ -165,7 +198,7 @@ def run_server(home: Home, *, overrides: dict[str, Any] | None = None, log_level
     finally:
         if threading.current_thread() is threading.main_thread():
             signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
-        stop_idle_watch.set()
+        stop_watchers.set()
         ctx.audit.event("server_stopped", pid=os.getpid())
         with contextlib.suppress(Exception):  # an answer that ignored the stop must not hold the exit
             ctx.manager.unload(timeout=5)

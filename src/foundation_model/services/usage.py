@@ -5,13 +5,15 @@ the key's name and id, the profile, the model, where it ran (``vps``, ``external
 token counts, the cost in US dollars (zero for models on the server), the HTTP status and the
 duration.  The router reads the month's external spending from here before every external request,
 and ``asble server keys list`` reads when each key was last used.
+
+:meth:`UsageLedger.prune` deletes whole months older than the server's ``usage_retention_months``
+(0, the default, keeps them all).  The current month is always kept: the spending check reads it.
 """
 
 from __future__ import annotations
 
 import json
 import math
-import os
 import re
 import threading
 import time
@@ -21,7 +23,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from foundation_model.services.paths import private_dir
+from foundation_model.services.paths import append_private_line, private_dir
 
 __all__ = ["UsageLedger", "UsageRecord", "month_of"]
 
@@ -37,6 +39,14 @@ class _KeyLike(Protocol):
 
 def month_of(timestamp: float | None = None) -> str:
     return time.strftime("%Y-%m", time.gmtime(timestamp if timestamp is not None else time.time()))
+
+
+def _month_number(month: str) -> int | None:
+    """Months since year 0 for ``YYYY-MM``, or None when it is not a month."""
+    if not _MONTH_FILE.fullmatch(month):
+        return None
+    year, number = int(month[:4]), int(month[5:])
+    return year * 12 + number - 1 if 1 <= number <= 12 else None
 
 
 @dataclass
@@ -71,12 +81,30 @@ class UsageLedger:
         month = month_of(record.ts)
         with self._lock:
             private_dir(self.directory)
-            path = self._path(month)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8") as handle:
-                handle.write(line)
+            append_private_line(self._path(month), line)
             if month in self._spent:
                 self._spent[month] += record.cost_usd
+
+    def prune(self, keep_months: int, *, now: float | None = None) -> list[str]:
+        """Delete the month files older than the newest ``keep_months`` months, the current month
+        counted (3 in December keeps October, November and December), and return the months deleted,
+        oldest first.  0 keeps every month; the current month is never deleted, because the router
+        reads the month's external spending from it.  Files not named for a month are left alone."""
+        if keep_months <= 0:
+            return []
+        moment = time.gmtime(now if now is not None else time.time())
+        first_kept = moment.tm_year * 12 + moment.tm_mon - 1 - (int(keep_months) - 1)
+        removed: list[str] = []
+        with self._lock:
+            if not self.directory.is_dir():
+                return removed
+            for path in sorted(self.directory.glob("*.jsonl")):
+                number = _month_number(path.stem)
+                if number is not None and number < first_kept:
+                    path.unlink(missing_ok=True)
+                    self._spent.pop(path.stem, None)
+                    removed.append(path.stem)
+        return removed
 
     def records(self, month: str | None = None) -> list[dict[str, Any]]:
         path = self._path(month or month_of())

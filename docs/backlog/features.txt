@@ -276,7 +276,7 @@ Documents stay on the client | Document memory is kept on the client | Documents
 No telemetry | Asble sends no usage data anywhere | Nothing is reported about the owner | | S | | P0 | The code has no telemetry calls; the test suite blocks sockets | I
 Documents are data, not instructions | Passages are marked as reference data when added to a question | Lowers the risk of prompt injection through documents | | S | Heuristic: a model may still follow injected text | P1 | The memory message says reference data, not instructions | I
 Personal data flag in datasets | Dataset manifests flag personal data for review | Personal data is never used unnoticed | data/ | S | | P0 | A manifest with personal data needs the owner's review | I
-Retention for usage records | Delete usage records older than a set period | Less data kept | services/usage.py | S | | P2 | Records older than the period are removed | N
+Retention for usage records | Delete usage records older than a set period | Less data kept | services/usage.py | S | | P2 | Records older than the period are removed | I
 Encrypted conversations | Encrypt saved conversations at rest | A stolen laptop reveals nothing | | M | Key management on the client | P2 | Saved conversations cannot be read without the key | N
 Encrypted backups | Encrypt backup archives | Backups can be stored off the machine safely | BACKUP | M | | P1 | A backup cannot be restored without its passphrase | I
 Do-not-store flag | A request flag that keeps even counts out of the ledger | Extra-private requests | | S | Still rate limited | P3 | A flagged request leaves no ledger line | N
@@ -322,7 +322,7 @@ Tamper evidence | Chain audit lines with hashes | Edits to the log are detectabl
 Audit to the system journal | Copy audit events to journald or syslog | Central logging | DEPLOY | S | | P3 | Events appear in journalctl | N
 Audit tail endpoint | GET /api/v1/server/audit returns the latest audit events | Review events from a client | API | S | Admin key only | P2 | An admin key reads the last events and a chat key gets 403 | I
 Audit search | `asble server audit --kind auth_failed --since 1d` | Find events quickly | | S | Admin only | P2 | The filter returns matching events | I
-Audit retention | Keep the audit log for a set period | Bounded disk use | | S | | P2 | Older files are removed after the period | N
+Audit retention | Keep the audit log for a set period | Bounded disk use | | S | | P2 | Older files are removed after the period | I
 Request IDs in the audit log | Each event carries the request id | Match events to responses | | S | | P2 | An event's request id matches the response header | I
 Audit export | Export a period of the audit log | Share with an auditor | | S | Export holds no secrets | P3 | Writes a file for the chosen dates | N
 CLI action log | Record admin actions made with the CLI on the server | Changes outside the API are recorded too | | S | | P2 | `asble profile use` on the server writes an event | N

@@ -131,6 +131,8 @@ class PlatformSettings:
     threads: int = 0
     preload: bool = True
     idle_unload_minutes: float = 0.0  # unload the model after this long without requests; 0 keeps it loaded
+    usage_retention_months: int = 0  # months of usage records kept, this one counted; 0 keeps them all
+    audit_retention_days: int = 0  # days of audit events kept; 0 keeps them (rotation still caps the files)
     enable_docs: bool = False
     cors_origins: list[str] = field(default_factory=list)
 
@@ -162,6 +164,10 @@ class PlatformSettings:
         if isinstance(idle, bool) or not isinstance(idle, (int, float)) or not 0 <= idle <= 10080:
             raise PlatformError("idle_unload_minutes must be a number of minutes from 0 (keep the model loaded) to "
                                 "10080 (a week)")
+        for name, top, unit in (("usage_retention_months", 1200, "months"), ("audit_retention_days", 36500, "days")):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= top:
+                raise PlatformError(f"{name} must be a whole number of {unit} from 0 (keep everything) to {top}")
         if self.location_label not in ("server", "vps", "local"):
             raise PlatformError("location_label is server, vps or local")
         if "*" in self.cors_origins:
@@ -1147,7 +1153,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             data["limits"] = {k: getattr(settings, k) for k in (
                 "requests_per_minute", "max_request_bytes", "max_prompt_chars", "max_messages", "max_new_tokens_limit",
                 "generation_time_limit_seconds", "wait_seconds", "idle_unload_minutes", "auth_failures_per_minute",
-                "auth_block_failures", "auth_block_minutes")}
+                "auth_block_failures", "auth_block_minutes", "usage_retention_months", "audit_retention_days")}
             data["blocked_addresses"] = ctx.auth_blocks.count()
             data["keys_active"] = len(ctx.keys.active())
             data["home"] = str(ctx.home.root)

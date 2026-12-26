@@ -12,11 +12,17 @@ answers a request carry its ``request_id``, the value of the response's ``X-Requ
 
 :meth:`AuditLog.search` reads the current file and the rotated ones, newest first, and filters by
 event kind, time (``since``) and key name; ``asble server logs`` and the admin API use it.
+
+:meth:`AuditLog.prune` removes events older than a number of days (the server's
+``audit_retention_days``; 0, the default, keeps them).  Writing, rotating and pruning hold a lock on
+``audit.lock`` as well as the in-process one, because the ``asble server keys`` commands write here
+from another process while the server runs.
 """
 
 from __future__ import annotations
 
 import calendar
+import contextlib
 import json
 import os
 import re
@@ -26,7 +32,13 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from foundation_model.services.paths import PlatformError, private_dir
+from foundation_model.services.paths import (
+    PlatformError,
+    append_private_line,
+    file_lock,
+    private_dir,
+    write_private_text,
+)
 
 __all__ = ["AuditLog", "check_kinds", "parse_since", "redact"]
 
@@ -72,6 +84,30 @@ def check_kinds(kinds: Iterable[str] | None) -> set[str] | None:
     return wanted or None
 
 
+def _line_time(line: str) -> float | None:
+    """The Unix time of one log line, or None when it has none that can be read."""
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    return _seconds(event.get("ts")) if isinstance(event, dict) else None
+
+
+def _newest_time(path: Path) -> float | None:
+    """The time of a log file's newest readable event, else its modification time; None if it does
+    not exist."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        modified = path.stat().st_mtime
+    except FileNotFoundError:
+        return None
+    for line in reversed(lines):
+        when = _line_time(line)
+        if when is not None:
+            return when
+    return modified
+
+
 def redact(fields: dict[str, Any]) -> dict[str, Any]:
     """Drop every field whose name says it could hold a secret or a conversation."""
     return {k: v for k, v in fields.items() if k.lower() not in _SECRET_FIELDS}
@@ -88,10 +124,9 @@ class AuditLog:
         line = json.dumps(entry, sort_keys=True, default=str) + "\n"
         with self._lock:
             private_dir(self.directory)
-            self._rotate()
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8") as handle:
-                handle.write(line)
+            with file_lock(self.path):
+                self._rotate()
+                append_private_line(self.path, line)
 
     def _rotate(self) -> None:
         try:
@@ -104,6 +139,44 @@ class AuditLog:
             if older.exists():
                 os.replace(older, self.directory / f"audit.{index + 1}.jsonl")
         os.replace(self.path, self.directory / "audit.1.jsonl")
+
+    def prune(self, keep_days: float, *, now: float | None = None) -> dict[str, int]:
+        """Remove the events older than ``keep_days`` days, and return how many rotated files were
+        deleted and how many events were dropped from the current file.
+
+        A rotated file is deleted once its newest event is older (a file without a readable time, once
+        its modification time is).  In the current file, the older events at its start are dropped: the
+        file is rewritten, mode 0600, and replaces the old one in one step.  A line without a readable
+        time ends that run of older events, so it is kept.  0 keeps everything (rotation still keeps at
+        most five rotated files)."""
+        removed = {"files": 0, "events": 0}
+        if keep_days <= 0:
+            return removed
+        cutoff = (time.time() if now is None else now) - float(keep_days) * 86400
+        with self._lock:
+            if not self.directory.is_dir():
+                return removed
+            with file_lock(self.path):
+                for path in self.files()[1:]:
+                    newest = _newest_time(path)
+                    if newest is not None and newest < cutoff:
+                        with contextlib.suppress(FileNotFoundError):
+                            path.unlink()
+                        removed["files"] += 1
+                try:
+                    lines = self.path.read_text(encoding="utf-8").splitlines(keepends=True)
+                except FileNotFoundError:
+                    lines = []
+                older = 0
+                for line in lines:
+                    when = _line_time(line)
+                    if when is None or when >= cutoff:
+                        break
+                    older += 1
+                if older:
+                    write_private_text(self.path, "".join(lines[older:]))
+                    removed["events"] = older
+        return removed
 
     def tail(self, count: int = 50) -> list[dict[str, Any]]:
         """The latest ``count`` events, oldest first (reading on into the rotated files when needed)."""
