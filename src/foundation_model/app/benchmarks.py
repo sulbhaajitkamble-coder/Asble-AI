@@ -59,6 +59,7 @@ def record(measured: dict[str, Any], *, model: Any, host: Any, threads: int, lab
         **{key: measured[key] for key in ("prompt_tokens", "new_tokens", "written_tokens", "reading_seconds",
                                           "writing_seconds", "reading_tokens_per_second",
                                           "writing_tokens_per_second")},
+        "peak_memory_bytes": measured.get("peak_memory_bytes"),  # the process's most, model loaded (None: unknown)
     }
 
 

@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import torch
 
+    from foundation_model.architecture.cpu_math import math_environment
     from foundation_model.conversation.chatml import apply_think_option, thinking_state
     from foundation_model.core.config import sha256_file
     from foundation_model.core.identity import system_prompt
@@ -117,8 +118,10 @@ def main(argv: list[str] | None = None) -> int:
                   "it: read those replies); answered: the reply holds an answer from the document."),
         "summary": summary,
         "generation": {"seconds": round(seconds, 1), "generated_tokens": generated,
+                       "tokens_per_second": round(generated / seconds, 2) if seconds else 0.0,
                        "replies_cut_at_max_new_tokens": cut, "max_new_tokens": args.max_new_tokens,
                        "batch_size": args.batch_size},
+        "environment": math_environment(),
         "replies": results,
     }
     Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -514,8 +515,14 @@ def _eval_tasks_chat(args: argparse.Namespace) -> int:
     print(f"{'overall':<20}{o['n']:>6}{o['accuracy']:>10.3f}{o['strict_accuracy']:>8.3f}   macro {o['macro_accuracy']:.3f} "
           f"(majority baseline macro {o['macro_majority_baseline']:.3f})")
     print(f"generated {g['generated_tokens']} tokens in {g['seconds']} s ({g['tokens_per_second']} tok/s); "
-          f"{g['replies_cut_at_max_new_tokens']} replies hit the length limit")
+          f"{g['replies_cut_at_max_new_tokens']} replies hit the length limit{_peak_memory_note(report)}")
     return 0
+
+
+def _peak_memory_note(report: dict[str, Any]) -> str:
+    """"; peak memory 9.1 GiB" from a report's environment, or "" where it was not recorded."""
+    peak = report.get("environment", {}).get("peak_memory_bytes") if isinstance(report.get("environment"), dict) else None
+    return f"; peak memory {peak / 2**30:.1f} GiB" if isinstance(peak, int) and peak > 0 else ""
 
 
 def cmd_eval_replies(args: argparse.Namespace) -> int:
@@ -533,16 +540,22 @@ def cmd_eval_replies(args: argparse.Namespace) -> int:
                                                allow_large_allocation=args.allow_large_model)
     status = runtime.status()
     model = runtime.backend.model  # type: ignore[union-attr]
+    started = time.monotonic()
     result = reply_nll(model, runtime.template, load_conversations(args.records))
+    seconds = time.monotonic() - started
     report = {"report": "likelihood of recorded assistant replies (teacher forcing)", "created_at": utc_now_iso(),
               "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter,
                         "dtype": str(next(model.parameters()).dtype).replace("torch.", "")},
               "records_file": {"path": args.records, "sha256": sha256_file(args.records)},
-              "environment": math_environment(), **result}
+              "environment": math_environment(),
+              "speed": {"seconds": round(seconds, 2),
+                        "reply_tokens_per_second": round(int(result["reply_tokens"]) / max(seconds, 1e-9), 1)},
+              **result}
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"model: {status.model_name}: {result['records']} replies, {result['reply_tokens']} tokens, "
-          f"NLL {result['nll_per_token']} nats/token (perplexity {result['perplexity']})")
+          f"NLL {result['nll_per_token']} nats/token (perplexity {result['perplexity']}); scored in "
+          f"{seconds:.1f} s{_peak_memory_note(report)}")
     return 0
 
 

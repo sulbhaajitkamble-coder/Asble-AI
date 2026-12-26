@@ -86,3 +86,6 @@ def test_the_cli_saves_lists_and_compares_results(tiny_store: Any, capsys: pytes
     assert main([*bench, "--json"]) == 0
     measured = json.loads(capsys.readouterr().out)
     assert measured["machine_name"] == "testbox" and measured["writing_tokens_per_second"] > 0
+    assert os.name != "posix" or measured["peak_memory_bytes"] > 0  # memory next to speed
+    assert main([*bench]) == 0
+    assert "GiB at most for this process (model loaded)" in capsys.readouterr().out or os.name != "posix"

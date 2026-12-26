@@ -470,7 +470,10 @@ def measure(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens:
             written = chunk.completion_tokens or written
         ended = time.monotonic()
     read_at = marks.get("read", ended)
-    return {"prompt_tokens": len(ids), "new_tokens": new_tokens, "written_tokens": written,
+    from foundation_model.core.device import peak_memory_bytes
+
+    return {"peak_memory_bytes": peak_memory_bytes(),
+            "prompt_tokens": len(ids), "new_tokens": new_tokens, "written_tokens": written,
             "reading_seconds": round(read_at - started, 4), "writing_seconds": round(ended - read_at, 4),
             "reading_tokens_per_second": round(len(ids) / max(read_at - started, 1e-9), 2),
             "writing_tokens_per_second": round(written / max(ended - read_at, 1e-9), 3)}
@@ -508,6 +511,8 @@ def bench(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens: i
                     f"{measured['reading_seconds']:.2f} s)"),
         ("writing", f"{measured['writing_tokens_per_second']:,.1f} tokens/s ({measured['written_tokens']} tokens in "
                     f"{measured['writing_seconds']:.2f} s, greedy)"),
+        ("memory", f"{measured['peak_memory_bytes'] / 2**30:.1f} GiB at most for this process (model loaded)"
+                   if measured.get("peak_memory_bytes") else "not reported by this system"),
         ("threads", str(entry["threads"]))], notes=notes)
     return 0
 

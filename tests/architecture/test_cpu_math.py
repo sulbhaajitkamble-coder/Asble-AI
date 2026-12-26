@@ -6,6 +6,7 @@ cross several blocks and chunks with small tensors."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 
@@ -93,6 +94,8 @@ def test_reports_record_how_bf16_products_are_computed(monkeypatch: pytest.Monke
         assert env["bf16_math"] == math and env["bf16_math_reason"] == f"FM_BF16_MATH={choice}"
     assert env["threads"] == torch.get_num_threads() and env["torch"] == torch.__version__
     assert env["cpu"] and env["cpu_capability"] == torch.backends.cpu.get_cpu_capability()
+    if os.name == "posix":  # the process's peak memory so far, next to the results; at least what torch holds
+        assert isinstance(env["peak_memory_bytes"], int) and env["peak_memory_bytes"] > 50 * 2**20
     monkeypatch.delenv("FM_BF16_MATH")
     for native, reason in ((False, "this CPU has neither AMX nor AVX-512 BF16"), (True, "this CPU has AMX")):
         monkeypatch.setattr(M, "_cpu_bf16", lambda native=native, reason=reason: (native, reason))
@@ -209,3 +212,12 @@ def test_quantized_blocks_are_float32_where_bf16_is_slow(monkeypatch: pytest.Mon
             got = layer(x)
         assert M.SCRATCH.buffers["block"].dtype == dtype
         assert ((got.float() - exact).norm() / exact.norm()).item() < 0.01
+
+
+def test_peak_memory_is_none_where_the_system_does_not_say(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from foundation_model.core.device import peak_memory_bytes
+
+    monkeypatch.setitem(sys.modules, "resource", None)  # as on Windows: import resource fails
+    assert peak_memory_bytes() is None

@@ -113,15 +113,18 @@ def math_environment() -> dict[str, object]:
     """How this process computes, for a report to keep next to its results: the same model and data
     give slightly different numbers with native bf16 products than with float32 blocks, and a
     machine can move to another CPU between two measurements.  ``bf16_math`` is ``native`` or
-    ``fp32``, and ``bf16_math_reason`` says why (the CPU, or ``FM_BF16_MATH``)."""
-    from foundation_model.core.device import cpu_model
+    ``fp32``, and ``bf16_math_reason`` says why (the CPU, or ``FM_BF16_MATH``).  It also keeps
+    ``peak_memory_bytes``, the most memory the process has held so far, so that a report built at
+    the end of a run says how much memory its results took (None where the system does not say)."""
+    from foundation_model.core.device import cpu_model, peak_memory_bytes
 
     choice = os.environ.get("FM_BF16_MATH", "auto").strip().lower() or "auto"
     native = native_bf16_math()
     return {"torch": torch.__version__, "python": platform.python_version(), "threads": torch.get_num_threads(),
             "cpu": cpu_model(), "cpu_capability": torch.backends.cpu.get_cpu_capability(),
             "bf16_math": "native" if native else "fp32",
-            "bf16_math_reason": _cpu_bf16()[1] if choice == "auto" else f"FM_BF16_MATH={choice}"}
+            "bf16_math_reason": _cpu_bf16()[1] if choice == "auto" else f"FM_BF16_MATH={choice}",
+            "peak_memory_bytes": peak_memory_bytes()}
 
 
 def work_dtype(dtype: torch.dtype) -> torch.dtype:

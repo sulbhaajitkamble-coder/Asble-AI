@@ -621,7 +621,7 @@ Evaluation on the VPS | Run the quick checks on the VPS itself | Figures for the
 Release regression suite | A fixed set of checks before each release | No silent quality loss | | M | | P2 | A release is blocked on a drop beyond a set margin | N
 Human ratings | Collect the owner's ratings of answers | Measure what matters to the owner | | M | Ratings stay local | P3 | Ratings are saved and summarised | N
 Saved report per checkpoint | Save an evaluation report for every checkpoint | Compare checkpoints later | TRAINING | S | | P2 | Every checkpoint has a report | N
-Speed and memory in reports | Report speed and memory next to quality | Honest trade-offs | PERF | S | | P2 | Every report lists both | P
+Speed and memory in reports | Report speed and memory next to quality | Honest trade-offs | PERF | S | | P2 | Every report lists both | I
 
 == WEB: Web application and integrations
 deps: services/api.py

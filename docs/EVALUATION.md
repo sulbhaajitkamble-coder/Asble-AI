@@ -97,7 +97,7 @@ bfloat16, about 2 GB per billion parameters). Even with the option, a model whos
 not fit in the free memory is still refused. A training run asks for such a base model in its own
 configuration instead (`allow_large_model: true`, see [TRAINING_GUIDE.md](TRAINING_GUIDE.md)).
 
-The reports of `fm eval tasks`, `fm eval replies` and `scripts/eval_chat_checks.py` record how they
+The reports of `fm eval tasks`, `fm eval replies`, `scripts/eval_chat_checks.py` and `scripts/eval_injection.py` record how they
 were computed, in `environment`: PyTorch, Python, the threads, the CPU (`cpu`, `cpu_capability`)
 and `bf16_math`, which is `native` (PyTorch's own bf16 products) or `fp32` (float32 blocks, on CPUs
 without native bf16 math; see [CLI_DESIGN.md](CLI_DESIGN.md)), with `bf16_math_reason`. The same
@@ -107,6 +107,15 @@ and its base model the same way: when the machine has moved, set `FM_BF16_MATH` 
 base report records. `asble train compare` prefers a base measurement computed the same way, and
 says so in a note when only one computed the other way exists. Reports made before 26 December
 2026 do not record it.
+
+Each report also says what its results cost. `environment.peak_memory_bytes` is the most memory
+the process held up to the moment the report was written (model, cache and all; `null` where the
+system does not say, as on Windows), and the printed summary ends with it (`peak memory 9.1 GiB`).
+The speed is in `generation` (`fm eval tasks`, the chat checks and `scripts/eval_injection.py`:
+seconds, tokens written, tokens per second) and in `speed` for `fm eval replies` (seconds, reply
+tokens scored per second). `asble bench` records the peak memory next to its speeds, and the
+training preflight its `peak_rss_gib_during_preflight`. Other programs running at the same time
+slow a measurement down, so a speed is read next to the machine it was measured on, not alone.
 
 ```bash
 fm eval perplexity --checkpoint artifacts/checkpoints/<run> --data local.jsonl --max-docs 100 --window 1024 --out report.json

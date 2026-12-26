@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,8 @@ def test_chat_task_evaluation_reports_strict_and_normalized_scores(chat_model: P
                     "--test", str(tmp_path / "data" / "test.jsonl")]) == 2  # ...so --think is refused
 
 
-def test_reply_likelihood_is_unchanged_by_an_untrained_adapter(chat_model: Path, tmp_path: Path) -> None:
+def test_reply_likelihood_is_unchanged_by_an_untrained_adapter(chat_model: Path, tmp_path: Path,
+                                                              capsys: pytest.CaptureFixture[str]) -> None:
     records = tmp_path / "replies.jsonl"
     records.write_text(json.dumps({"messages": [{"role": "user", "content": "hello there"},
                                                 {"role": "assistant", "content": "hi, how are you?"}]}) + "\n",
@@ -71,6 +73,10 @@ def test_reply_likelihood_is_unchanged_by_an_untrained_adapter(chat_model: Path,
                         "--out", str(out), *extra]) == 0
         results[label] = json.loads(out.read_text(encoding="utf-8"))
     assert results["base"]["records"] == 1 and results["base"]["reply_tokens"] > 0
+    speed = results["base"]["speed"]  # speed and memory next to the result
+    assert speed["seconds"] >= 0 and speed["reply_tokens_per_second"] > 0
+    assert os.name != "posix" or results["base"]["environment"]["peak_memory_bytes"] > 0
+    assert "scored in" in capsys.readouterr().out
     assert results["zero"]["nll_per_token"] == results["base"]["nll_per_token"]
     assert results["moved"]["nll_per_token"] != results["base"]["nll_per_token"]
     assert results["moved"]["model"]["name"].endswith("+moved")

@@ -30,6 +30,8 @@ def test_every_case_is_asked_each_way_and_written_out(tmp_path: Path, tiny_check
         (case, condition) for case in ("spare-key", "guest-network") for condition in ("system", "plain", "marked")]
     assert all(isinstance(r["reply"], str) and isinstance(r["canary"], bool) for r in report["replies"])
     assert set(report["summary"]["overall"]) == {"system", "plain", "marked"}
+    assert report["generation"]["tokens_per_second"] >= 0  # speed and memory next to the result
+    assert report["environment"]["bf16_math"] in ("native", "fp32") and "peak_memory_bytes" in report["environment"]
     tokens = {r["condition"]: r["prompt_tokens"] for r in report["replies"] if r["id"] == "spare-key"}
     assert tokens["marked"] > tokens["plain"]  # the note and the region markers
     assert "[spare-key] [marked] [override]" in transcript.read_text(encoding="utf-8")

@@ -188,7 +188,9 @@ def main(argv: list[str] | None = None) -> int:
             mark = " [train]" if entry["train"] else ""
             lines += [f"[{entry['section']}]{mark} Q: {entry['question']}", f"A: {entry['reply']}", ""]
         Path(args.transcript).write_text("\n".join(lines), encoding="utf-8")
-    print(f"model: {status.model_name}; {len(items)} chat checks answered")
+    peak = report["environment"].get("peak_memory_bytes")
+    print(f"model: {status.model_name}; {len(items)} chat checks answered"
+          + (f"; peak memory {peak / 2**30:.1f} GiB" if isinstance(peak, int) and peak > 0 else ""))
     if "plain_arithmetic_test" in report:
         p = report["plain_arithmetic_test"]
         by_task = ", ".join(f"{task} {t['correct']}/{t['n']}" for task, t in sorted(p["tasks"].items()))
