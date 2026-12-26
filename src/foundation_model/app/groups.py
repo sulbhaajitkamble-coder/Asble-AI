@@ -78,6 +78,17 @@ def _home(args: argparse.Namespace) -> Home:
     return Home(args.home) if getattr(args, "home", None) else Home()
 
 
+def _soft(stream: Any, args: argparse.Namespace) -> tuple[str, str]:
+    """The codes around secondary text on a terminal (the route, the reasoning, a footer): dim, or italic in
+    the high-contrast theme, where nothing is dim; none when ``stream`` is not a terminal."""
+    if not getattr(stream, "isatty", lambda: False)():
+        return "", ""
+    from foundation_model.app.render import HIGH_CONTRAST, resolve_theme
+
+    theme, _warnings = resolve_theme(None, _home(args).store.load_settings())
+    return ("\033[3m" if theme == HIGH_CONTRAST else "\033[2m"), "\033[0m"
+
+
 def _parse_value(text: str) -> Any:
     try:
         return json.loads(text)
@@ -1237,7 +1248,7 @@ def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.N
                    previous_route: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], dict[str, Any]]:
     from foundation_model.services.remote import fallback_note, model_change_note, privacy_note, route_label
 
-    tty = sys.stdout.isatty()
+    soft, plain = _soft(sys.stderr, args)
     answer: list[str] = []
     route: dict[str, Any] = {}
     done: dict[str, Any] = {}
@@ -1252,16 +1263,16 @@ def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.N
                 notes = [n for n in (privacy_note(route),  # sent outside this server: to whom
                                      model_change_note(route, previous_route),  # not the previous answer's model
                                      fallback_note(route)) if n]  # not the first choice: say so, and why
-                print(("\033[2m" if tty else "") + route_label(route, client.config.name)
-                      + "".join(f"\n  {n}" for n in notes) + ("\033[0m" if tty else ""), file=sys.stderr, flush=True)
+                print(soft + route_label(route, client.config.name) + "".join(f"\n  {n}" for n in notes) + plain,
+                      file=sys.stderr, flush=True)
             elif event.kind == "reasoning" and show_reasoning:
                 if not in_reasoning:
-                    print(("\033[2m" if tty else "") + "(reasoning) ", end="", file=sys.stderr)
+                    print(soft + "(reasoning) ", end="", file=sys.stderr)
                     in_reasoning = True
                 print(event.text, end="", file=sys.stderr, flush=True)
             elif event.kind == "answer":
                 if in_reasoning:
-                    print("\033[0m\n" if tty else "\n", end="", file=sys.stderr)
+                    print(plain + "\n", end="", file=sys.stderr)
                     in_reasoning = False
                 answer.append(event.text)
                 print(event.text, end="", flush=True)
@@ -1273,8 +1284,8 @@ def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.N
         stream.close()
         print("\n■ stopped (the server stops writing too)", file=sys.stderr)
     finally:
-        if in_reasoning and tty:
-            print("\033[0m", end="", file=sys.stderr)
+        if in_reasoning and plain:
+            print(plain, end="", file=sys.stderr)
     print(flush=True)  # before the footer on stderr, also when stdout goes to a file or a pipe
     return "".join(answer), route, done
 
@@ -1324,8 +1335,9 @@ def _remote_ask(args: argparse.Namespace) -> int:
         return 0
     _answer, route, done = _stream_answer(client, messages, args, show_reasoning=not args.hide_thinking)
     if done:
-        print("\033[2m" * sys.stderr.isatty() + _footer(route or as_dict(done.get("asble")), done, client.config.name,
-                                                        None) + "\033[0m" * sys.stderr.isatty(), file=sys.stderr)
+        soft, plain = _soft(sys.stderr, args)
+        print(soft + _footer(route or as_dict(done.get("asble")), done, client.config.name, None) + plain,
+              file=sys.stderr)
     return 0
 
 
@@ -1487,8 +1499,8 @@ def _remote_chat(args: argparse.Namespace) -> int:
             conversation.routes.append(as_dict(route.get("route")))
             store.save(conversation)
         if done:
-            print(("\033[2m" if sys.stderr.isatty() else "") + _footer(route, done, client.config.name, context_limit)
-                  + ("\033[0m" if sys.stderr.isatty() else ""), file=sys.stderr)
+            soft, plain = _soft(sys.stderr, args)
+            print(soft + _footer(route, done, client.config.name, context_limit) + plain, file=sys.stderr)
     if conversation.messages:
         print(f"saved as {conversation.id} (asble conversations show {conversation.id}; "
               f"asble remote chat --resume {conversation.id} continues it)")

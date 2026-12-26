@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-__all__ = ["COMMANDS", "SlashCompleter", "make_prompt"]
+__all__ = ["COMMANDS", "SlashCompleter", "make_prompt", "prompt_color_depth", "prompt_style", "style_prompt"]
 
 COMMANDS: dict[str, str] = {
     "/help": "list the commands",
@@ -36,6 +36,7 @@ COMMANDS: dict[str, str] = {
     "/ls": "/ls [FOLDER]  list the workspace's files (coding mode: asble code FOLDER)",
     "/copy": "/copy [N]  copy the last answer, or its code block N, to the clipboard",
     "/tools": "/tools on|off  let the model ask for the calculator, clock or text statistics (each call asks you)",
+    "/theme": "/theme [default|high-contrast]  colours; high-contrast: only your terminal's own, never dim (saved)",
     "/retry": "ask the last question again",
     "/undo": "forget the last exchange",
     "/stats": "speed and token counts",
@@ -95,7 +96,46 @@ class SlashCompleter(Completer):  # type: ignore[misc,valid-type]
             yield from self.paths.get_completions(sub, complete_event)
 
 
-def make_prompt(app: Any) -> Any:
+def prompt_style(theme: str = "default") -> Any:
+    """The input line's colours.  The high-contrast one has none: it uses bold, italic, underline and
+    reverse video, and :func:`prompt_color_depth` makes prompt_toolkit write no colour at all."""
+    from prompt_toolkit.styles import Style
+
+    from foundation_model.app.render import ACCENT, HIGH_CONTRAST
+
+    if theme == HIGH_CONTRAST:
+        return Style.from_dict({
+            "prompt": "bold", "continuation": "", "bottom-toolbar": "reverse", "bottom-toolbar.accent": "bold",
+            "placeholder": "italic", "auto-suggestion": "underline", "completion-menu.completion": "noreverse",
+            "completion-menu.completion.current": "reverse bold", "completion-menu.meta.completion": "noreverse",
+            "completion-menu.meta.completion.current": "reverse", "scrollbar.background": "",
+            "scrollbar.button": "reverse",
+        })
+    return Style.from_dict({
+        "prompt": f"bold {ACCENT}", "continuation": "#8a8a8a", "bottom-toolbar": "noreverse #8a8a8a",
+        "bottom-toolbar.accent": f"bold {ACCENT}", "placeholder": "#8a8a8a",
+        "completion-menu.completion": "bg:#1e1e2e #cdd6f4", "completion-menu.completion.current": f"bg:{ACCENT} #11111b bold",
+        "completion-menu.meta.completion": "bg:#181825 #9399b2", "completion-menu.meta.completion.current": "bg:#313244 #cdd6f4",
+        "scrollbar.background": "bg:#313244", "scrollbar.button": "bg:#7f849c", "auto-suggestion": "#8a8a8a italic",
+    })
+
+
+def prompt_color_depth(theme: str = "default") -> Any:
+    """None (the terminal's own depth) for the default theme; one bit, no colours, for high contrast."""
+    from prompt_toolkit.output import ColorDepth
+
+    from foundation_model.app.render import HIGH_CONTRAST
+
+    return ColorDepth.DEPTH_1_BIT if theme == HIGH_CONTRAST else None
+
+
+def style_prompt(session: Any, theme: str) -> None:
+    """Give an input line made by :func:`make_prompt` another theme (it takes effect at once)."""
+    session.style = prompt_style(theme)
+    session.color_depth = prompt_color_depth(theme)
+
+
+def make_prompt(app: Any, *, theme: str = "default") -> Any:
     """A prompt_toolkit session for ``app`` (a :class:`~foundation_model.app.chat.ChatApp`)."""
     from prompt_toolkit import PromptSession
     from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
@@ -103,9 +143,6 @@ def make_prompt(app: Any) -> Any:
     from prompt_toolkit.formatted_text import FormattedText
     from prompt_toolkit.history import FileHistory, InMemoryHistory
     from prompt_toolkit.key_binding import KeyBindings
-    from prompt_toolkit.styles import Style
-
-    from foundation_model.app.render import ACCENT
 
     bindings = KeyBindings()
 
@@ -123,17 +160,11 @@ def make_prompt(app: Any) -> Any:
         return FormattedText(app.toolbar_parts())
 
     history = InMemoryHistory() if app.no_history else FileHistory(str(app.store.ensure_private_history()))
-    style = Style.from_dict({
-        "prompt": f"bold {ACCENT}", "continuation": "#666666", "bottom-toolbar": "noreverse #8a8a8a",
-        "bottom-toolbar.accent": f"bold {ACCENT}", "placeholder": "#6b6b6b",
-        "completion-menu.completion": "bg:#1e1e2e #cdd6f4", "completion-menu.completion.current": f"bg:{ACCENT} #11111b bold",
-        "completion-menu.meta.completion": "bg:#181825 #9399b2", "completion-menu.meta.completion.current": "bg:#313244 #cdd6f4",
-        "scrollbar.background": "bg:#313244", "scrollbar.button": "bg:#7f849c", "auto-suggestion": "#5c5f77",
-    })
     session: Any = PromptSession(
         message=FormattedText([("class:prompt", "› ")]),
         multiline=False, history=history, auto_suggest=AutoSuggestFromHistory(), completer=SlashCompleter(app),
-        complete_while_typing=True, key_bindings=bindings, bottom_toolbar=toolbar, style=style,
+        complete_while_typing=True, key_bindings=bindings, bottom_toolbar=toolbar, style=prompt_style(theme),
+        color_depth=prompt_color_depth(theme),
         prompt_continuation=lambda width, line, wrap: FormattedText([("class:continuation", "· ".rjust(width))]),
         placeholder=FormattedText([("class:placeholder", "Ask anything · /help for commands · Alt+Enter for a new line")]),
         enable_open_in_editor=True, mouse_support=False, reserve_space_for_menu=6,

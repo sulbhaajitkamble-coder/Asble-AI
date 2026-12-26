@@ -149,6 +149,42 @@ chat and completion requests, including those refused before a model was chosen 
 could take them), which also count as errors. Nothing is estimated or made up. A figure the server
 cannot measure is shown as `-`.
 
+## Colours and the high-contrast theme
+
+There are two themes.
+
+* **default**: purple and grey accents, made for dark terminal backgrounds. Each of its fixed colours
+  has a contrast of at least 4.5:1, what WCAG asks of normal text, on black and on a dark grey
+  (#1e1e1e). The lowest, the grey of the reasoning and of the input line's hints, has 4.83:1 on
+  #1e1e1e (the hints had 2.7:1 to 3.1:1 before; they were made lighter). On a white background these
+  colours have only 2.7:1 to 3.5:1, so on a light background use the high-contrast theme.
+* **high-contrast**: no colour at all. Text is drawn in your terminal's own text and background
+  colours, so it has the contrast you set there; emphasis is bold, italic, underline and reverse video
+  (an error's `✗` is in reverse video), and nothing is ever dim. Code blocks have bold keywords and
+  italic comments and strings, with no background of their own. The input line has no colours either:
+  the chosen completion and the bottom toolbar are in reverse video, a suggestion from your history is
+  underlined. In `asble remote chat` and `asble remote ask`, the route, the reasoning and the footer
+  are in italic instead of dim.
+
+In both themes a symbol or a word says what a line is (`✓`, `!`, `✗`; "yes", "tight", "no"), never a
+colour alone, so neither theme needs colour vision.
+
+To choose one:
+
+* in a chat: `/theme high-contrast`, now and in later chats (`/theme default` goes back; `/theme` shows
+  the current one);
+* for one run: `asble --theme high-contrast` (`asble code`, `asble run`, `asble models` and the other
+  commands of the local chat take it too);
+* in your shell's settings: `ASBLE_THEME=high-contrast`.
+
+`--theme` comes first, then `ASBLE_THEME`, then the theme `/theme` saved. `--plain` and the `NO_COLOR`
+convention still turn colours off as before; `--plain` also turns the panels off.
+
+The tests draw every kind of output (the welcome panel, Markdown with a code block and a table,
+tables, panels, a progress bar, each kind of line, the input line) in the high-contrast theme and
+check that it writes no colour and no dim codes; they also check the default theme's contrast figures
+above.
+
 ## On Windows
 
 The screens use box-drawing characters and `→`, `·`, `✓`, which Windows Terminal displays. An old

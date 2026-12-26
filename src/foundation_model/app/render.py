@@ -1,7 +1,14 @@
-"""Terminal rendering: the theme, streamed Markdown replies with live reasoning, tables.
+"""Terminal rendering: the themes, streamed Markdown replies with live reasoning, tables.
 
-:class:`MarkdownBlocks` is plain logic (tested on its own).  The rest needs ``rich``, which is
-imported only when a terminal interface is used.
+:class:`MarkdownBlocks` and :func:`resolve_theme` are plain logic (tested on their own).  The rest
+needs ``rich``, which is imported only when a terminal interface is used.
+
+Two themes: ``default`` (purple and grey accents, made for dark terminal backgrounds) and
+``high-contrast``, which uses no colour at all, only the terminal's own text and background colours,
+with bold, underline, italic and reverse video for emphasis and never dim text.  Its consoles are
+made with rich's ``no_color``, which takes the colour out of everything they print, code blocks and
+progress bars included.  In both themes a symbol or a word, never a colour alone, says what a line is
+(``✓``, ``!``, ``✗``, "yes", "tight", "no").
 
 While a reply is written, finished Markdown blocks (a paragraph, a list, a closed code block)
 are printed once, above a small live area, and never redrawn; only the unfinished last block is
@@ -11,14 +18,93 @@ instead of flickering, and are printed in full once they are closed.
 
 from __future__ import annotations
 
+import os
 import re
 import time
+from collections.abc import Mapping
 from typing import Any
 
-__all__ = ["ACCENT", "MarkdownBlocks", "ReplyView", "make_console", "markdown_lines", "print_markdown"]
+__all__ = ["ACCENT", "DEFAULT_THEME", "HIGH_CONTRAST", "THEMES", "THEME_ENV", "THEME_HELP", "THEME_SETTING",
+           "MarkdownBlocks", "ReplyView", "apply_theme", "code_theme_for", "make_console", "markdown_lines",
+           "print_markdown", "resolve_theme", "theme_styles"]
 
 ACCENT = "#a78bfa"
 _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+
+DEFAULT_THEME = "default"
+HIGH_CONTRAST = "high-contrast"
+THEMES = (DEFAULT_THEME, HIGH_CONTRAST)
+THEME_ENV = "ASBLE_THEME"
+THEME_SETTING = "theme"  # in the model store's settings.json, written by /theme in a chat
+THEME_HELP = {
+    DEFAULT_THEME: "purple and grey accents, made for dark terminal backgrounds",
+    HIGH_CONTRAST: "no colours: only your terminal's own text and background colours, with bold, underline and "
+                   "reverse video, never dim text",
+}
+_CODE_THEMES = {DEFAULT_THEME: "monokai", HIGH_CONTRAST: "bw"}  # bw: bold keywords, italic comments and strings
+
+_DEFAULT_STYLES = {
+    "asble.accent": f"bold {ACCENT}", "asble.brand": f"bold {ACCENT}", "asble.dim": "grey58",
+    "asble.think": "grey54 italic", "asble.ok": "green", "asble.warn": "yellow", "asble.err": "bold red",
+    "asble.key": "bold", "asble.user": "bold", "asble.border": ACCENT, "markdown.code": f"bold {ACCENT}",
+    "markdown.link": ACCENT, "markdown.h1": f"bold {ACCENT}", "markdown.h2": "bold underline",
+}
+_HIGH_CONTRAST_STYLES = {
+    "asble.accent": "bold", "asble.brand": "bold", "asble.dim": "none", "asble.think": "italic", "asble.ok": "bold",
+    "asble.warn": "bold", "asble.err": "bold reverse", "asble.key": "bold", "asble.user": "bold",
+    "asble.border": "none", "markdown.code": "bold", "markdown.code_block": "none", "markdown.block_quote": "italic",
+    "markdown.link": "underline", "markdown.link_url": "underline", "markdown.h1": "bold underline",
+    "markdown.h2": "bold underline", "markdown.h3": "bold", "markdown.h4": "bold", "markdown.h5": "underline",
+    "markdown.item.bullet": "bold", "markdown.item.number": "bold", "markdown.table.header": "bold",
+}
+
+
+def resolve_theme(option: str | None = None, saved: Mapping[str, Any] | None = None,
+                  environ: Mapping[str, str] | None = None) -> tuple[str, list[str]]:
+    """The theme to use: ``--theme``, else $ASBLE_THEME, else the one saved with /theme, else the default.
+
+    A choice that names no theme is passed over with a warning (the second value), and the next one is used."""
+    env = os.environ if environ is None else environ
+    warnings: list[str] = []
+    for source, value in (("--theme", option), (THEME_ENV, env.get(THEME_ENV)),
+                          ("the theme saved with /theme", (saved or {}).get(THEME_SETTING))):
+        if value is None or not str(value).strip():
+            continue
+        name = str(value).strip().lower()
+        if name in THEMES:
+            return name, warnings
+        warnings.append(f"{source} {str(value)!r} is not a theme (choose {' or '.join(THEMES)}), so it was not used")
+    return DEFAULT_THEME, warnings
+
+
+def theme_styles(name: str) -> dict[str, Any]:
+    """Every style of a theme, by name.  The high-contrast one also has each of rich's own styles,
+    with its colour and dimming taken out, so that none of them is inherited with a colour."""
+    if name == DEFAULT_THEME:
+        return dict(_DEFAULT_STYLES)
+    if name != HIGH_CONTRAST:
+        raise ValueError(f"no theme {name!r}; the themes are {', '.join(THEMES)}")
+    from rich.default_styles import DEFAULT_STYLES
+    from rich.style import Style
+
+    def plain(style: Any) -> Any:
+        style = Style.parse(style) if isinstance(style, str) else style
+        return Style(bold=style.bold, italic=style.italic, underline=style.underline, blink=style.blink,
+                     blink2=style.blink2, reverse=style.reverse, conceal=style.conceal, strike=style.strike,
+                     underline2=style.underline2, frame=style.frame, encircle=style.encircle, overline=style.overline)
+
+    return {**{key: plain(style) for key, style in DEFAULT_STYLES.items()}, **_HIGH_CONTRAST_STYLES}
+
+
+def _rich_theme(name: str) -> Any:
+    from rich.theme import Theme
+
+    return Theme(theme_styles(name), inherit=name == DEFAULT_THEME)
+
+
+def code_theme_for(console: Any) -> str:
+    """The colours of code blocks on this console, after its theme."""
+    return _CODE_THEMES.get(getattr(console, "asble_theme", DEFAULT_THEME), _CODE_THEMES[DEFAULT_THEME])
 
 
 class MarkdownBlocks:
@@ -74,25 +160,34 @@ class MarkdownBlocks:
 
 
 # ---------------------------------------------------------------------------------- rich
-def make_console(**kwargs: Any) -> Any:
+def make_console(theme: str | None = None, **kwargs: Any) -> Any:
+    """A rich console with one of the :data:`THEMES` (the default one if none is given)."""
     from rich.console import Console
-    from rich.theme import Theme
 
-    theme = Theme({
-        "asble.accent": f"bold {ACCENT}", "asble.brand": f"bold {ACCENT}", "asble.dim": "grey58",
-        "asble.think": "grey54 italic", "asble.ok": "green", "asble.warn": "yellow", "asble.err": "bold red",
-        "asble.key": "bold", "asble.user": "bold", "markdown.code": f"bold {ACCENT}",
-        "markdown.link": ACCENT, "markdown.h1": f"bold {ACCENT}", "markdown.h2": "bold underline",
-    })
-    return Console(theme=theme, highlight=False, **kwargs)
+    name = theme or DEFAULT_THEME
+    if name == HIGH_CONTRAST:
+        kwargs["no_color"] = True  # no colour from anything printed: inline styles, code blocks, progress bars
+    console: Any = Console(theme=_rich_theme(name), highlight=False, **kwargs)
+    console.asble_theme = name
+    return console
 
 
-def markdown_lines(console: Any, text: str, *, code_theme: str = "monokai", width: int | None = None) -> list[Any]:
+def apply_theme(console: Any, name: str) -> None:
+    """Change the theme of a console made by :func:`make_console` (``/theme`` in a chat)."""
+    if getattr(console, "asble_pushed", False):
+        console.pop_theme()
+    console.push_theme(_rich_theme(name), inherit=False)  # the whole theme: nothing of the previous one is kept
+    console.asble_pushed = True
+    console.no_color = name == HIGH_CONTRAST or os.environ.get("NO_COLOR", "") != ""  # as rich reads NO_COLOR
+    console.asble_theme = name
+
+
+def markdown_lines(console: Any, text: str, *, code_theme: str | None = None, width: int | None = None) -> list[Any]:
     """``text`` rendered as Markdown, without blank lines around it (code padding is kept)."""
     from rich.markdown import Markdown
 
     options = console.options if width is None else console.options.update_width(width)
-    lines = console.render_lines(Markdown(text, code_theme=code_theme), options, pad=False)
+    lines = console.render_lines(Markdown(text, code_theme=code_theme or code_theme_for(console)), options, pad=False)
 
     def spacer(line: list[Any]) -> bool:
         return all(not seg.text.strip() and (seg.style is None or seg.style.bgcolor is None) for seg in line)
@@ -122,7 +217,7 @@ class _Lines:
             yield Segment.line()
 
 
-def print_markdown(console: Any, text: str, *, code_theme: str = "monokai") -> None:
+def print_markdown(console: Any, text: str, *, code_theme: str | None = None) -> None:
     console.print(_Lines(markdown_lines(console, text, code_theme=code_theme)))
 
 
@@ -136,7 +231,7 @@ class ReplyView:
     Use as a context manager around :meth:`ChatSession.ask`.
     """
 
-    def __init__(self, console: Any, *, title: str, code_theme: str = "monokai", show_reasoning: bool = True) -> None:
+    def __init__(self, console: Any, *, title: str, code_theme: str | None = None, show_reasoning: bool = True) -> None:
         from rich.live import Live
         from rich.spinner import Spinner
 
@@ -269,4 +364,4 @@ def welcome_panel(label: str, title: str, by: str, license_name: str | None, det
         body.append(Text(note, style=style))
     body += [Text(""), Text(tips, style="asble.dim")]
     return Panel(Group(*body), title=Text.assemble(("◆ ", "asble.accent"), ("Asble", "bold")), title_align="left",
-                 box=box.ROUNDED, border_style=ACCENT, padding=(0, 1), expand=False)
+                 box=box.ROUNDED, border_style="asble.border", padding=(0, 1), expand=False)

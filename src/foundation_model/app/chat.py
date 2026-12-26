@@ -1043,6 +1043,34 @@ class ChatApp:
                                       + (f", {stats.thinking_seconds:.1f} s of it thinking" if turn.reasoning else ""))]
         self.screen.panel("Statistics", pairs)
 
+    def cmd_theme(self, arg: str) -> None:
+        from foundation_model.app.render import DEFAULT_THEME, THEME_ENV, THEME_HELP, THEME_SETTING, THEMES
+
+        current = getattr(self.screen, "theme", DEFAULT_THEME)
+        choice = arg.strip().lower()
+        if not choice:
+            self.screen.note(f"Theme: {current}.  /theme NAME chooses one, now and for later chats: "
+                             + "; ".join(f"{name}: {THEME_HELP[name]}" for name in THEMES) + ".  For one run: "
+                             f"asble --theme NAME, or {THEME_ENV}=NAME.")
+            return
+        if choice not in THEMES:
+            self.screen.warn(f"No theme {arg.strip()!r}: choose {' or '.join(THEMES)}.")
+            return
+        settings = self.store.load_settings()
+        if choice == DEFAULT_THEME:
+            settings.pop(THEME_SETTING, None)
+        else:
+            settings[THEME_SETTING] = choice
+        self.store.save_settings(settings)
+        self.screen.set_theme(choice)
+        self.screen.ok(f"Theme {choice}, now and in later chats.")
+        if not getattr(self.screen, "rich", False):
+            self.screen.note("This output is plain text, without colours; the theme is used where Asble draws its "
+                             "screen in a terminal.")
+        chosen = os.environ.get(THEME_ENV, "").strip().lower()
+        if chosen in THEMES and chosen != choice:
+            self.screen.note(f"{THEME_ENV}={chosen} is set, and while it is, later chats use that theme instead.")
+
     def cmd_tools(self, arg: str) -> None:
         assert self.model is not None and self.session is not None
         choice = arg.strip().lower()

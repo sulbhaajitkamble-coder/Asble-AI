@@ -31,6 +31,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from foundation_model.app.catalog import CatalogError, find
+from foundation_model.app.render import THEMES, resolve_theme
 from foundation_model.app.store import InstalledModel, Store
 
 __all__ = ["main", "rewrite_model_flags", "split_command"]
@@ -80,6 +81,9 @@ def _common(parser: argparse.ArgumentParser) -> None:
                                        "if writable, else ~/.local/share/asble)")
     parser.add_argument("--threads", type=int, default=0, help="CPU threads (default: all)")
     parser.add_argument("--plain", action="store_true", help="plain text output, no colours or panels")
+    parser.add_argument("--theme", choices=THEMES,
+                        help="colours: default, or high-contrast (only your terminal's own colours, with bold and "
+                             "underline, never dim text); also $ASBLE_THEME, and /theme in a chat saves one")
 
 
 def _chat_options(parser: argparse.ArgumentParser) -> None:
@@ -472,7 +476,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     # otherwise stop collecting the words at the first option).
     args = parser.parse_intermixed_args(rest) if command == "run" else parser.parse_args(rest)
     store = Store(args.home) if args.home else Store()
-    screen = make_screen(plain=args.plain)
+    theme, warnings = resolve_theme(args.theme, store.load_settings())
+    for warning in warnings:
+        print(f"asble: {warning}", file=sys.stderr)
+    screen = make_screen(plain=args.plain, theme=theme)
     try:
         return int(HANDLERS[command](args, store, screen))
     except KeyboardInterrupt:

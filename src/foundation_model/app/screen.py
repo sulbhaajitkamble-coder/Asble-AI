@@ -74,12 +74,16 @@ class PlainScreen:
     rich = False
 
     def __init__(self, out: TextIO | None = None, err: TextIO | None = None, stdin: TextIO | None = None,
-                 *, interactive: bool | None = None) -> None:
+                 *, interactive: bool | None = None, theme: str | None = None) -> None:
         self.out, self.err, self.stdin = out or sys.stdout, err or sys.stderr, stdin or sys.stdin
         if interactive is None:
             interactive = bool(getattr(self.stdin, "isatty", lambda: False)()) and bool(
                 getattr(self.out, "isatty", lambda: False)())
         self.interactive = interactive
+        self.theme = theme or "default"  # plain text has no colours; the theme is kept for /theme to show
+
+    def set_theme(self, name: str) -> None:
+        self.theme = name
 
     # ---------------------------------------------------------------- lines
     def line(self, text: str = "", style: str | None = None) -> None:
@@ -205,15 +209,28 @@ class PlainScreen:
 class RichScreen:
     rich = True
 
-    def __init__(self, *, console: Any = None, interactive: bool | None = None) -> None:
-        from foundation_model.app.render import make_console
+    def __init__(self, *, console: Any = None, interactive: bool | None = None, theme: str | None = None) -> None:
+        from foundation_model.app.render import DEFAULT_THEME, make_console
 
-        self.console = console or make_console()
-        self.err_console = make_console(stderr=True)
+        self.theme: str = theme or getattr(console, "asble_theme", None) or DEFAULT_THEME
+        self.console = console or make_console(self.theme)
+        self.err_console = make_console(self.theme, stderr=True)
         if interactive is None:
             interactive = sys.stdin.isatty() and self.console.is_terminal
         self.interactive = interactive
         self._prompt: Any = None
+
+    def set_theme(self, name: str) -> None:
+        """Use another theme from now on: for what is printed and for the input line."""
+        from foundation_model.app.render import apply_theme
+
+        for console in (self.console, self.err_console):
+            apply_theme(console, name)
+        self.theme = name
+        if self._prompt is not None:
+            from foundation_model.app.input import style_prompt
+
+            style_prompt(self._prompt, name)
 
     # ---------------------------------------------------------------- lines
     def line(self, text: str = "", style: str | None = None) -> None:
@@ -314,7 +331,7 @@ class RichScreen:
         if self._prompt is None:
             from foundation_model.app.input import make_prompt
 
-            self._prompt = make_prompt(app)
+            self._prompt = make_prompt(app, theme=self.theme)
         self.console.print()
         while True:
             try:
@@ -386,10 +403,10 @@ class RichScreen:
                     progress.stop()
 
 
-def make_screen(*, plain: bool = False, out: TextIO | None = None) -> PlainScreen | RichScreen:
+def make_screen(*, plain: bool = False, out: TextIO | None = None, theme: str | None = None) -> PlainScreen | RichScreen:
     """A rich screen when rich and prompt_toolkit are installed and output is a terminal."""
     stream = out or sys.stdout
     want_rich = not plain and os.environ.get("ASBLE_PLAIN", "") in ("", "0") and rich_available()
     if want_rich and getattr(stream, "isatty", lambda: False)() and os.environ.get("TERM") != "dumb":
-        return RichScreen()
-    return PlainScreen(out=stream)
+        return RichScreen(theme=theme)
+    return PlainScreen(out=stream, theme=theme)
