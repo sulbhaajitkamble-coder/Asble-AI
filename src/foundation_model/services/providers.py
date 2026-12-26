@@ -13,6 +13,11 @@ over HTTPS, and are never printed or logged.
 
 Prices are what the owner enters (US dollars per million tokens).  Unknown prices count as
 billable with an unknown cost, and the router refuses such requests unless the owner allows it.
+
+Each provider can also carry a link to its data-use policy (``privacy_url``) and a one-line note
+of what that policy says (``data_use``), shown before external routing is turned on.  For ``hf``
+they come from Hugging Face's own documentation; for an endpoint the owner adds, from the owner.
+They are what a provider says it does, not something Asble can check.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 import urllib.parse
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field, fields
@@ -28,17 +34,28 @@ from typing import Any
 from foundation_model.services.paths import Home, PlatformError, read_json, read_secret, write_json, write_secret
 
 __all__ = [
+    "HF_DATA_USE",
+    "HF_PRIVACY_URL",
     "HF_ROUTER",
     "OpenAICompatibleClient",
     "ProviderConfig",
     "ProviderError",
     "ProviderStore",
     "check_base_url",
+    "check_data_use",
+    "check_privacy_url",
+    "data_use_notice",
     "estimate_cost",
 ]
 
 HF_ROUTER = "https://router.huggingface.co/v1"
+# What Hugging Face's documentation says about requests sent through its router (read 2026-12-26).
+HF_PRIVACY_URL = "https://huggingface.co/docs/inference-providers/security"
+HF_DATA_USE = ("Hugging Face's documentation (read 2026-12-26): it stores no request or answer it routes and "
+               "uses no user data for training, keeps debugging logs for up to 30 days, and the partner "
+               "provider that serves the model has its own policy")
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+DATA_USE_LIMIT = 400  # characters: a note, not the policy itself
 
 
 class ProviderError(PlatformError):
@@ -59,6 +76,25 @@ def check_base_url(url: str) -> str:
     return value
 
 
+def check_privacy_url(url: str) -> str:
+    """A policy link: an https:// address, without user names or passwords."""
+    value = url.strip()
+    parsed = urllib.parse.urlparse(value)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise PlatformError(f"{url!r}: a privacy policy link is an https:// address (no user names or passwords)")
+    return value
+
+
+def check_data_use(text: str) -> str:
+    """A one-line note of what the provider's policy says, without control characters (it is printed)."""
+    value = " ".join(text.split())
+    if any(unicodedata.category(c) == "Cc" for c in text if c not in "\t\n\r"):
+        raise PlatformError("a data-use note may not hold control characters")
+    if not value or len(value) > DATA_USE_LIMIT:
+        raise PlatformError(f"a data-use note is 1 to {DATA_USE_LIMIT} characters")
+    return value
+
+
 @dataclass
 class ProviderConfig:
     name: str
@@ -72,6 +108,8 @@ class ProviderConfig:
     timeout_seconds: float = 120.0
     enabled: bool = True
     headers: dict[str, str] = field(default_factory=dict)
+    privacy_url: str | None = None  # the provider's own data-use policy
+    data_use: str | None = None  # one line of what that policy says, as the owner (or Hugging Face) put it
 
     @property
     def host(self) -> str:
@@ -85,7 +123,8 @@ class ProviderConfig:
 
 
 def builtin_hf() -> ProviderConfig:
-    return ProviderConfig(name="hf", kind="hf", base_url=HF_ROUTER, token_env="HF_TOKEN", billable=True)
+    return ProviderConfig(name="hf", kind="hf", base_url=HF_ROUTER, token_env="HF_TOKEN", billable=True,
+                          privacy_url=HF_PRIVACY_URL, data_use=HF_DATA_USE)
 
 
 _FIELDS = {f.name for f in fields(ProviderConfig)}
@@ -131,8 +170,17 @@ class ProviderStore:
         for header in config.headers:
             if header.lower() in ("authorization", "host", "content-length"):
                 raise PlatformError(f"header {header!r} is set by Asble itself")
+        if config.privacy_url:
+            config.privacy_url = check_privacy_url(config.privacy_url)
+        if config.data_use:
+            config.data_use = check_data_use(config.data_use)
         data = self._data()
         values = {k: v for k, v in asdict(config).items() if k != "name"}
+        if config.name == "hf":  # Hugging Face's own statement stays the built-in one unless the owner changes it
+            builtin = builtin_hf()
+            for key in ("privacy_url", "data_use"):
+                if values.get(key) == getattr(builtin, key):
+                    values.pop(key)
         data.setdefault("providers", {})[config.name] = values
         write_json(self.home.providers_path, data)
         return config
@@ -169,6 +217,20 @@ class ProviderStore:
         if path.exists():
             return read_secret(path)
         return None
+
+
+def data_use_notice(config: ProviderConfig) -> list[str]:
+    """What is shown of one provider before external routing is turned on."""
+    price = ("free (your own endpoint)" if not config.billable else
+             "billed" + ("" if config.price_in_per_mtok is not None else ", price not set"))
+    lines = [f"{config.name} ({config.host}), {price}:"]
+    if config.privacy_url:
+        lines.append(f"  policy: {config.privacy_url}")
+    else:
+        lines.append(f"  no policy link recorded: add one with asble providers add {config.name} --privacy-url URL")
+    if config.data_use:
+        lines.append(f"  {config.data_use}")
+    return lines
 
 
 def estimate_cost(config: ProviderConfig, prompt_tokens: int, completion_tokens: int) -> float | None:

@@ -699,15 +699,27 @@ def _router_set(args: argparse.Namespace) -> int:
 
 
 def _router_external(args: argparse.Namespace) -> int:
+    from foundation_model.services.providers import ProviderStore, data_use_notice
     from foundation_model.services.router import RouterStore
 
     on = args.state == "on"
-    policy = RouterStore(_home(args)).update(external_enabled=on)
+    home = _home(args)
+    if on:  # what each provider says it does with what it is sent, before anything can be sent
+        enabled = [c for c in ProviderStore(home).all().values() if c.enabled]
+        print("Conversations routed outside this server go to these providers. What each says it does with them:")
+        for config in enabled:
+            print("\n".join(data_use_notice(config)))
+        if not enabled:
+            print("  none is enabled: nothing can be sent until one is (asble providers add)")
+        print("These are the providers' own statements, which Asble cannot check. Private conversations are never "
+              "routed outside this server.\n")
+    policy = RouterStore(home).update(external_enabled=on)
     if on:
         print("external routing is on. Requests still need: a provider with a token, a price within budget "
               f"(monthly ${policy.monthly_budget_usd:.2f}), and"
               + (" the request's own consent (asble.allow_external)." if policy.confirm_each_request else
-                 " nothing else (per-request consent is off)."))
+                 " nothing else (per-request consent is off).")
+              + " To turn it off again: asble router external off")
     else:
         print("external routing is off: every answer is written on this server")
     return 0
@@ -752,8 +764,8 @@ def _providers_list(args: argparse.Namespace) -> int:
     table = [[r["name"], r["kind"], r["base_url"], r["token"], r["default_model"] or "-",
               "free" if not r["billable"] else (f"${r['price_in_per_mtok']}/${r['price_out_per_mtok']} per M tokens"
                                                 if r["price_in_per_mtok"] is not None else "price not set"),
-              "yes" if r["enabled"] else "no"] for r in rows]
-    print(_table(table, ["name", "kind", "base URL", "token", "default model", "price", "enabled"]))
+              "yes" if r["enabled"] else "no", r["privacy_url"] or "not recorded"] for r in rows]
+    print(_table(table, ["name", "kind", "base URL", "token", "default model", "price", "enabled", "data-use policy"]))
     print("\nNothing is sent to a provider unless external routing is on (asble router show).")
     return 0
 
@@ -766,7 +778,8 @@ def _providers_add(args: argparse.Namespace) -> int:
     config = existing or ProviderConfig(name=args.name, kind=args.kind or "openai-compatible")
     for attr, value in (("base_url", args.url), ("default_model", args.model), ("token_env", args.token_env),
                         ("price_in_per_mtok", args.price_in), ("price_out_per_mtok", args.price_out),
-                        ("timeout_seconds", args.timeout), ("kind", args.kind)):
+                        ("timeout_seconds", args.timeout), ("kind", args.kind), ("privacy_url", args.privacy_url),
+                        ("data_use", args.data_use)):
         if value is not None:
             setattr(config, attr, value)
     if args.free:
@@ -832,6 +845,8 @@ def build_providers(parser: argparse.ArgumentParser, group: Group) -> None:
     add.add_argument("--timeout", type=float)
     add.add_argument("--enable", action="store_true")
     add.add_argument("--disable", action="store_true")
+    add.add_argument("--privacy-url", help="the provider's data-use policy (https://), shown before routing is on")
+    add.add_argument("--data-use", help="one line of what that policy says (kept, used for training, ...)")
     remove = _cmd(sub, group, "remove", "Remove a provider and its stored token.", _providers_remove)
     remove.add_argument("name")
     token = _cmd(sub, group, "token", "Store a provider's token (typed, not shown; or --stdin).", _providers_token)

@@ -49,6 +49,21 @@ For your own endpoint that does not bill, use `--free` instead of prices:
 asble providers add homebox --url https://llm.home.example/v1 --model qwen --free
 ```
 
+Record where the provider says what it does with what it is sent: a link to its policy and, if you
+like, one line of what it says. Both are shown before external routing is turned on, and the link
+is listed by `asble providers list`:
+
+```bash
+asble providers add myendpoint --privacy-url https://my-endpoint.example/privacy --data-use "keeps prompts 30 days for abuse checks; no training"
+```
+
+The built-in `hf` provider comes with Hugging Face's own statement for its router
+(<https://huggingface.co/docs/inference-providers/security>, read on 2026-12-26): it stores no
+request or answer it routes and uses no user data for training, keeps debugging logs for up to 30
+days, and the partner provider that serves the model has its own policy. These are the providers'
+statements: Asble can show them but not check them. Private conversations are never routed outside
+the server, whatever a policy says.
+
 Store a token. It is typed and not shown; or pipe it with `--stdin`:
 
 ```bash
@@ -61,7 +76,9 @@ For Hugging Face, set `HF_TOKEN` in the server's environment, or store it with:
 asble providers token hf
 ```
 
-Then name the external model in a profile, and turn routing on:
+Then name the external model in a profile, and turn routing on. `asble router external on` first
+lists each enabled provider with its host, whether it bills, its policy link (or that none is
+recorded) and the note, and then turns routing on:
 
 ```bash
 asble profile configure max --external endpoint:myendpoint
