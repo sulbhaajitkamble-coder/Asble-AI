@@ -148,3 +148,13 @@ the per-request limit and the monthly budget are checked against. The report sho
 estimates next to the costs computed afterwards from the provider's own token counts ("estimated
 before sending", and an `estimated` column), so that you can see how far the guess is from what was
 charged. Requests recorded before 26 December 2026 have no estimate.
+
+To see how use is spread over the days:
+
+```bash
+sudo asble server usage --days 30
+```
+
+prints, for each key, the tokens it read and wrote on each of the last 30 days (UTC, oldest first),
+one mark per day, every key on the same scale as the busiest day, with an `all keys` row; a dot is a
+day without tokens. `--days` takes 1 to 366, and `--json` gives the numbers per day and key.

@@ -69,6 +69,8 @@ class UsageRecord:
     estimated_cost_usd: float | None = None
 
 
+SECONDS_PER_DAY = 86_400
+MAX_CHART_DAYS = 366  # the usage chart's longest window
 THIS_SERVER = "this server"  # the provider of what a model on this server answered (no provider name has a space)
 
 
@@ -169,6 +171,33 @@ class UsageLedger:
             if len(found) == len(lifetimes):
                 break  # each key's newest month has been read; older months cannot be later
         return found
+
+    def daily(self, days: int = 30, *, now: float | None = None) -> dict[str, Any]:
+        """Tokens read and written per UTC day by each key over the last ``days`` days, today included,
+        oldest first.  Only the month files those days fall in are read."""
+        if not 1 <= int(days) <= MAX_CHART_DAYS:
+            raise ValueError(f"days is 1 to {MAX_CHART_DAYS}")
+        today = int((now if now is not None else time.time()) // SECONDS_PER_DAY)
+        dates = [time.strftime("%Y-%m-%d", time.gmtime(day * SECONDS_PER_DAY))
+                 for day in range(today - int(days) + 1, today + 1)]
+        column = {date: i for i, date in enumerate(dates)}
+        tokens: dict[str, list[int]] = {}
+        requests: dict[str, int] = defaultdict(int)
+        for month in sorted({date[:7] for date in dates}):
+            for row in self.records(month):
+                try:
+                    date = time.strftime("%Y-%m-%d", time.gmtime(float(row.get("ts") or 0.0)))
+                except (TypeError, ValueError, OverflowError, OSError):
+                    continue
+                if date not in column:
+                    continue
+                name = str(row.get("key") or "?")
+                tokens.setdefault(name, [0] * len(dates))[column[date]] += (int(row.get("prompt_tokens") or 0)
+                                                                            + int(row.get("completion_tokens") or 0))
+                requests[name] += 1
+        total = [sum(day) for day in zip(*tokens.values(), strict=True)] if tokens else [0] * len(dates)
+        return {"days": dates, "tokens_by_key": dict(sorted(tokens.items())),
+                "requests_by_key": dict(sorted(requests.items())), "total_tokens": total}
 
     def summary(self, month: str | None = None, *, key: str | None = None) -> dict[str, Any]:
         month = month or month_of()

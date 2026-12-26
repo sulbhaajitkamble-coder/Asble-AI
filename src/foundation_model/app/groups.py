@@ -325,12 +325,52 @@ def _print_usage(summary: dict[str, Any]) -> None:
                                                    *(["estimated"] if guessed else [])]))
 
 
+_SPARKS = " ▁▂▃▄▅▆▇█"  # the marks of the usage chart: none, then eight heights
+_ASCII_SPARKS = " _-~=+*#@"  # the same where the terminal cannot show them (a day without tokens is ".")
+
+
+def _sparkline(values: Sequence[int], peak: int) -> str:
+    """One mark per value, scaled to ``peak`` (the smallest use still shows); a day without tokens is a dot."""
+    marks, dot = _SPARKS, "·"
+    try:
+        (marks + dot).encode(sys.stdout.encoding or "utf-8")
+    except (UnicodeEncodeError, LookupError):
+        marks, dot = _ASCII_SPARKS, "."
+    top = len(marks) - 1
+    return "".join(dot if not value or not peak else marks[max(1, min(top, round(value / peak * top)))]
+                   for value in values)
+
+
+def _print_daily(chart: dict[str, Any]) -> None:
+    days, total = list(chart["days"]), list(chart["total_tokens"])
+    peak = max(total, default=0)
+    print(f"Tokens read and written per day, {days[0]} to {days[-1]} (UTC), one mark per day, oldest first"
+          + (f", scaled to the busiest day ({peak:,} tokens on {days[total.index(peak)]})" if peak else "") + ":")
+    rows = [[name, chart["requests_by_key"].get(name, 0), f"{sum(values):,}", _sparkline(values, peak)]
+            for name, values in chart["tokens_by_key"].items()]
+    if len(rows) != 1:
+        rows.append(["all keys", sum(chart["requests_by_key"].values()), f"{sum(total):,}", _sparkline(total, peak)])
+    print(_table(rows, ["key", "requests", "tokens", "per day"]))
+    print("A dot is a day without tokens. Every key's marks share one scale, so they can be compared.")
+
+
 def _server_usage(args: argparse.Namespace) -> int:
     from foundation_model.services.router import RouterStore
-    from foundation_model.services.usage import UsageLedger, month_of
+    from foundation_model.services.usage import MAX_CHART_DAYS, UsageLedger, month_of
 
     home = _home(args)
     ledger = UsageLedger(home.usage_dir)
+    if args.days is not None:
+        if args.month:
+            raise PlatformError("--days counts back from today and --month names a month: use one at a time")
+        if not 1 <= args.days <= MAX_CHART_DAYS:
+            raise PlatformError(f"--days is 1 to {MAX_CHART_DAYS}")
+        chart = ledger.daily(args.days)
+        if args.json:
+            _json(chart)
+        else:
+            _print_daily(chart)
+        return 0
     summary = ledger.summary(args.month)
     if summary["month"] == month_of():  # the budget is for this month; an earlier one is shown without it
         try:
@@ -434,6 +474,8 @@ def build_server(parser: argparse.ArgumentParser, group: Group) -> None:
     usage = _cmd(sub, group, "usage", "Requests, tokens and spending this month, by provider, model, key and "
                  "location.", _server_usage, json_output=True)
     usage.add_argument("--month", help="YYYY-MM (default: this month)")
+    usage.add_argument("--days", type=int, help="a chart of the tokens each key used per day, the last N days "
+                                                "(30 for a month)")
     logs = _cmd(sub, group, "logs", "The audit log: keys refused, models loaded, settings changed.", _server_logs,
                 json_output=True)
     logs.add_argument("-n", "--lines", type=int, default=40, help="at most this many events, the newest (default 40)")

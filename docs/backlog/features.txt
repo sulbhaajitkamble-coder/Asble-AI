@@ -303,7 +303,7 @@ Queue length | How many requests are waiting | See when the server is overloaded
 systemd watchdog | The service reports liveness to systemd | systemd restarts a hung server | DEPLOY | M | | P2 | A hung server is restarted | N
 Memory headroom | Show free memory against the loaded model's needs | Know whether MAX can load | services/manager.py | S | | P1 | Monitor shows headroom | I
 Error breakdown | Count errors by type | Find the most common failure | | S | | P2 | Monitor shows 401, 429 and 503 counts | I
-Usage chart | Tokens per day per key | See usage patterns | services/usage.py | S | | P3 | A chart of the last 30 days | N
+Usage chart | Tokens per day per key | See usage patterns | services/usage.py | S | | P3 | A chart of the last 30 days | I
 Client-side health | `asble remote test` checks the connection and key | Fast diagnosis from the client | REMOTE | S | | P0 | Reports unreachable, bad key or OK | I
 
 == AUDIT: Logging and audit
