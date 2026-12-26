@@ -205,6 +205,32 @@ asble backup: the passphrase is wrong for asble-state-20261225-081405.tar.gz.gpg
 The API keys come back with the backup (as hashes), so clients keep working once they point to the new
 address (`asble remote add vps NEW-URL --key-stdin`).
 
+## Take your data with you
+
+A backup is for restoring Asble. To keep your own data, or to read it or move it somewhere else,
+export it:
+
+```bash
+asble conversations export --all
+```
+
+writes one zip file in the current folder (`-o FILE.zip`, or `-o FOLDER` for a dated name in it), readable
+by you only (mode 0600). Inside:
+
+| Folder | What |
+|---|---|
+| `conversations/` | each saved conversation twice: as JSON, as Asble stores it, and as Markdown to read, with the model that wrote each answer |
+| `settings/` | profiles, routing rules, providers (without tokens), servers (without keys), the model store's settings, favourite models, the kill switch |
+| `memory/` | the documents you added with `asble memory add`, as passages |
+| `history/` | what you typed in the chat, and the speeds measured with `asble bench --save` |
+| `asble-export.json` | the list of files, each with its size and SHA-256; `README.txt` says the same in plain words |
+
+Never in it: keys and tokens, model weights, plugins, and the server's own keys, usage ledger and audit
+log (a backup keeps those). A symbolic link is not followed, an existing file is never replaced, and an
+export cut short by an error leaves no file behind. A conversation file that cannot be read goes in as
+it is, without its Markdown, and the summary names it. Nothing is sent anywhere. The conversations are
+as you wrote them, so keep the file private. `--json` prints the summary as data.
+
 ## Updates are not backups
 
 The installers' updates never touch the state or the models, and `--rollback` returns to the previous

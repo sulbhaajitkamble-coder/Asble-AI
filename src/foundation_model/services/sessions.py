@@ -88,6 +88,12 @@ class ConversationStore:
             raise PlatformError("no saved conversation yet (asble conversations list)")
         return self.get(max(paths, key=lambda p: (p.stat().st_mtime, p.stem)).stem)
 
+    def ids(self) -> list[str]:
+        """The ids of the saved conversations, oldest first (an id starts with its creation time)."""
+        if not self.directory.is_dir():
+            return []
+        return sorted(p.stem for p in self.directory.glob("*.json") if _ID.match(p.stem))
+
     def list(self, limit: int = 50) -> list[dict[str, Any]]:
         if not self.directory.is_dir():
             return []

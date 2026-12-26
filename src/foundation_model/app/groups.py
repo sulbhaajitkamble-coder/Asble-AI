@@ -2273,10 +2273,40 @@ def _conv_show(args: argparse.Namespace) -> int:
 
 
 def _conv_export(args: argparse.Namespace) -> int:
+    if args.all:
+        return _export_everything(args)
+    if not args.id:
+        raise PlatformError("name a conversation (asble conversations list), or use --all for every conversation "
+                            "and your settings in one archive")
     conversation = _conv_store(args).get(args.id)
     target = Path(args.output).expanduser() if args.output else Path(f"{conversation.id}.md")
     target.write_text(conversation.markdown(), encoding="utf-8")
-    print(f"wrote {target}")
+    if args.json:
+        _json({"path": str(target), "id": conversation.id})
+    else:
+        print(f"wrote {target}")
+    return 0
+
+
+def _export_everything(args: argparse.Namespace) -> int:
+    from foundation_model.services.export import counted, export_user_data
+
+    if args.id:
+        raise PlatformError("--all exports every conversation: leave out the id")
+    summary = export_user_data(_home(args), Path(args.output).expanduser() if args.output else Path.cwd())
+    if args.json:
+        _json(summary)
+        return 0
+    counts = summary["counts"]
+    print(f"wrote {summary['path']} ({counted(summary['files'], 'file')}, {_size(summary['bytes'])}): "
+          f"{counted(counts['conversations'], 'conversation')} (each as JSON and as Markdown), "
+          f"{counted(counts['settings'], 'settings file')}, {counted(counts['memory'], 'memory file')}, "
+          f"{counted(counts['history'], 'history file')}")
+    print(f"SHA-256 {summary['sha256']}")
+    if summary["unreadable_conversations"]:
+        print("could not be read, so only their JSON is in it: " + ", ".join(summary["unreadable_conversations"]))
+    print("Not in it: " + "; ".join(summary["not_included"]) + ". The conversations are as you wrote them: keep the "
+          "file private.")
     return 0
 
 
@@ -2293,9 +2323,13 @@ def build_conversations(parser: argparse.ArgumentParser, group: Group) -> None:
     show = _cmd(sub, group, "show", "One conversation, with which model wrote each answer.", _conv_show,
                 json_output=True)
     show.add_argument("id")
-    export = _cmd(sub, group, "export", "Write a conversation as Markdown.", _conv_export)
-    export.add_argument("id")
-    export.add_argument("-o", "--output")
+    export = _cmd(sub, group, "export", "Write a conversation as Markdown, or with --all every conversation and "
+                  "your settings in one zip archive.", _conv_export, json_output=True)
+    export.add_argument("id", nargs="?")
+    export.add_argument("--all", action="store_true", help="every saved conversation, your settings, memory "
+                        "documents and history, in one private zip archive (never keys, tokens or model weights)")
+    export.add_argument("-o", "--output", help="the file to write (with --all: a .zip file, or a folder for a dated "
+                        "name in it; default: this folder)")
     delete = _cmd(sub, group, "delete", "Delete a saved conversation.", _conv_delete)
     delete.add_argument("id")
 
@@ -2964,7 +2998,8 @@ EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
               ("asble train compare", "each run's measured results side by side")),
     "checkpoints": (("asble checkpoints list", "training checkpoints and their steps"),),
     "conversations": (("asble conversations list", "conversations saved by asble remote chat"),
-                      ("asble conversations export ID -o chat.md", "write one as a Markdown file")),
+                      ("asble conversations export ID -o chat.md", "write one as a Markdown file"),
+                      ("asble conversations export --all", "every conversation and your settings in one zip file")),
     "tools": (("asble tools list", "the built-in tools and their permission"),
               ("asble tools run calculator --args '{\"expression\": \"17*23\"}'", "run a tool yourself"),
               ("asble tools log", "which tools ran, and when")),
