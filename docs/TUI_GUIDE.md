@@ -78,6 +78,16 @@ MODEL qwen3-0.6b (light) | RUNTIME Asble engine · server | SPEED 11.6 tok/s | T
     use the new text. A file added with an older Asble kept the path as you typed it, so adding it
     again may list it twice: `asble memory forget ID` removes the older one.
   * `asble memory search WORDS --doc NAME` shows what a question would find in those documents.
+  * When you edit a file that is in memory, the next question that takes passages (and the next
+    `asble memory search`) reads it again first, and a line says so: `(memory: notes.md changed, so
+    its new text is used)`. Memory notices the change by the file's size and time; it reads only
+    the files that changed. `asble memory refresh` does the same on request and also lists files that
+    are gone; their text stays in memory until `asble memory refresh --forget-missing` or
+    `asble memory forget NAME` removes it.
+  * A file is read whole or not at all. A file over 20 MB is refused with its size and the limit
+    (split it into smaller files), and so is a JSONL file with a line that is not a JSON object with
+    a `text` field (the message names the line). Nothing is added then, and an edited file that can no
+    longer be read keeps the text read before. Memory holds at most 50,000 passages.
 * When a different model answers than the previous answer of the conversation, the chat says so under
   the route line, with the server's reason: for example
   `model changed: qwen2.5-coder-1.5b answers this time, not qwen2.5-1.5b (task rule: code ...)`, a

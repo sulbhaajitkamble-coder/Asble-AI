@@ -1,6 +1,13 @@
 """Local retrieval and retrieval-augmented prompting (no network access, no remote indexes)."""
 
-from foundation_model.retrieval.documents import Chunk, Document, chunk_documents, chunk_text, load_documents
+from foundation_model.retrieval.documents import (
+    Chunk,
+    Document,
+    chunk_documents,
+    chunk_text,
+    document_files,
+    load_documents,
+)
 from foundation_model.retrieval.index import (
     BM25Index,
     Embedder,
@@ -27,6 +34,7 @@ __all__ = [
     "build_context",
     "chunk_documents",
     "chunk_text",
+    "document_files",
     "load_documents",
     "tokenize_for_search",
     "verify_citations",

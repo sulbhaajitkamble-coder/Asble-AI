@@ -157,7 +157,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | L | CONVERSATIONS (alias `sessions`) | `conversations list`, `show`, `export`, `export --all` (every conversation and your settings in one zip file), `delete` | IMPLEMENTED |
 | M | TOOLS | `tools list`, `run`, `log` (calculator, time, text statistics; in the chat a model asks for them with `/tools on`, each call after a yes) | IMPLEMENTED |
 | M | CODING MODE (`workspace`) | `code`, `workspace list`, `trust`, `untrust` | IMPLEMENTED |
-| N | MEMORY | `memory add`, `list`, `search` (`--doc NAME` keeps to some documents), `forget` (your documents, BM25 search, cited; a remote conversation uses all, some or none of them: `--memory`, `--memory-doc`, `/memory`) | IMPLEMENTED |
+| N | MEMORY | `memory add`, `list`, `search` (`--doc NAME` keeps to some documents), `refresh` (`--forget-missing`), `forget` (your documents, BM25 search, cited; a remote conversation uses all, some or none of them: `--memory`, `--memory-doc`, `/memory`; edited files are read again before each search; files over 20 MB are refused) | IMPLEMENTED |
 | O | STORAGE | `storage status`, `clean` (what interrupted downloads left, after a yes), `manifest`, `verify` | IMPLEMENTED |
 | O | BACKUPS (`backup`) | `backup create` (`--keep N`, `--encrypt`), `list`, `verify`, `restore` (`--dry-run` to see first), `timer` (each night, systemd), `new-passphrase` | IMPLEMENTED |
 | P | API | `api endpoints`, `openapi`, `example` | IMPLEMENTED |

@@ -365,7 +365,7 @@ Stop an answer | Ctrl+C stops the answer being written | Control over long answe
 Full-screen interface | A Textual app with panes for chat, models and logs | A richer interface | | XL | | P2 | The full-screen app offers every chat command | N
 Mouse support | Click to select models and copy answers | Easier for new users | | M | | P3 | Mouse clicks work in the full-screen app | N
 Side panels | Panels for usage, logs and routing | See more at once | | L | | P3 | Panels update live | N
-Themes | Choose colour themes | Personal preference | | S | | P3 | A setting changes the theme | N
+Themes | Choose colour themes | Personal preference | | S | | P3 | A setting changes the theme | I
 Screen reader support | Output that screen readers handle well | Accessible to blind users | | M | | P2 | Tested with a screen reader | P
 Live monitor screen | `asble monitor` refreshes in place | Watch the server | MONITOR | S | | P1 | It refreshes every --interval until stopped; --once prints once | I
 Conversation picker | Choose a saved conversation from a list | Return to earlier work | SESSIONS | S | | P2 | A list opens the chosen conversation | I
@@ -472,7 +472,7 @@ Summaries for long conversations | Summarise old turns to save context | Longer 
 Branching | Ask again from an earlier turn | Compare alternatives | | M | | P3 | A branch keeps both versions | N
 Import | Import a conversation from a file | Move conversations between computers | | S | Imported text is untrusted | P3 | An exported conversation imports | N
 Automatic clean-up | Delete conversations older than a set age | Less kept data | PRIVACY | S | | P3 | Old conversations are removed | I
-Route record per turn | Save which model and location answered each turn | Know later what wrote each answer | | S | | P2 | Each saved turn records its model and location | N
+Route record per turn | Save which model and location answered each turn | Know later what wrote each answer | | S | | P2 | Each saved turn records its model and location | I
 Local chat history file | Keep the local chat's typed messages for Up and Down | Reuse earlier questions | | S | Private file | P2 | Up shows the last message after a restart | I
 
 == MEMORY: Document memory and retrieval
@@ -490,10 +490,10 @@ PDF text | Extract text from PDF files | Use common documents | | M | Parsers mu
 Office documents | Extract text from Word and spreadsheet files | Use common documents | | M | | P3 | A .docx file's text can be searched | N
 Shared server memory | A document memory on the server for every client | One knowledge base for all devices | SERVER | L | Documents would then live on the server | P3 | Two clients search the same documents | N
 Memory per conversation | Choose which documents a conversation may use | Keep topics apart | SESSIONS | S | | P3 | A conversation uses only its selected documents | I
-Re-index on change | Update memory when a file changes | Answers use current text | | S | | P2 | An edited file's new text is found | N
+Re-index on change | Update memory when a file changes | Answers use current text | | S | | P2 | An edited file's new text is found | I
 Web pages on request | Add a web page the user names | Use online references | | M | Fetched only on explicit request; no crawling | P3 | `asble memory add URL` stores the page's text | N
 Notes | Save a short note to memory from the chat | Remember facts for later | | S | | P3 | /note TEXT is found by memory search | N
-Size limits | Limit document and memory size | Predictable disk and speed | | S | | P2 | Over-large files are refused with the limit | N
+Size limits | Limit document and memory size | Predictable disk and speed | | S | | P2 | Over-large files are refused with the limit | I
 Memory in backups | Memory is included in backups | Documents survive a lost machine | BACKUP | S | | P1 | A restored backup brings memory back | I
 
 == CODING: Coding mode

@@ -1224,10 +1224,25 @@ def _memory_message(home: Home, question: str, documents: str | list[str] | None
 
     if not documents:
         return None
-    context = DocumentMemory(home).context(question, documents=None if documents == "all" else documents)
+    memory = DocumentMemory(home)
+    _refresh_memory(memory)
+    context = memory.context(question, documents=None if documents == "all" else documents)
     if context is None or not context.citations:
         return None
     return {"role": "user", "content": "Passages from the user's own documents:\n\n" + context.text, "untrusted": True}
+
+
+def _refresh_memory(memory: Any) -> None:
+    """Read again the files in memory that changed, so passages come from their current text; a line on
+    stderr says which changed, or which could not be read again (they keep the text read before)."""
+    from foundation_model.services.memory import refresh_notes
+
+    try:
+        notes = refresh_notes(memory.refresh())
+    except PlatformError as exc:  # memory would grow past its limit: keep what it has
+        notes = [f"(memory: the changed files were not read again: {exc})"]
+    for note in notes:
+        print(note, file=sys.stderr)
 
 
 def _memory_choice(home: Home, args: argparse.Namespace) -> str | list[str] | None:
@@ -2693,8 +2708,31 @@ def _memory(args: argparse.Namespace) -> Any:
 def _memory_add(args: argparse.Namespace) -> int:
     added = _memory(args).add(args.paths)
     for doc in added:
-        print(f"added {doc['source']} ({doc['passages']} passages)")
+        print(f"added {doc['source']} ({doc['passages']} passage{'' if doc['passages'] == 1 else 's'})")
+    if not added:
+        print("those files hold no text, so nothing was added")
     return 0
+
+
+def _memory_refresh(args: argparse.Namespace) -> int:
+    report = _memory(args).refresh(forget_missing=args.forget_missing)
+    if args.json:
+        _json(report)
+        return 1 if report["failed"] else 0
+    for file in report["updated"]:
+        print(f"read again, it changed: {file}")
+    if report["unchanged"]:
+        print(f"{report['unchanged']} file(s) unchanged")
+    for file in report["missing"]:
+        print(f"removed, the file is gone: {file}" if args.forget_missing else
+              f"not found, so its text stays in memory as it was: {file}")
+    if report["missing"] and not args.forget_missing:
+        print("(asble memory refresh --forget-missing removes them; asble memory forget NAME removes one)")
+    for item in report["failed"]:
+        print(f"not read again, it keeps the text read before: {item['error']}", file=sys.stderr)
+    if not any(report[key] for key in ("updated", "unchanged", "missing", "failed")):
+        print("memory is empty: asble memory add FILES")
+    return 1 if report["failed"] else 0
 
 
 def _memory_list(args: argparse.Namespace) -> int:
@@ -2709,6 +2747,7 @@ def _memory_list(args: argparse.Namespace) -> int:
 
 def _memory_search(args: argparse.Namespace) -> int:
     memory = _memory(args)
+    _refresh_memory(memory)
     hits = memory.search(" ".join(args.query), args.k, documents=memory.choose(args.doc) if args.doc else None)
     if args.json:
         _json(hits)
@@ -2734,6 +2773,11 @@ def build_memory(parser: argparse.ArgumentParser, group: Group) -> None:
                _memory_add)
     add.add_argument("paths", nargs="+")
     _cmd(sub, group, "list", "Documents in memory.", _memory_list, json_output=True)
+    refresh = _cmd(sub, group, "refresh", "Read again the files that changed since they were added, and list "
+                   "files that are gone (searches and questions with --memory read changed files themselves).",
+                   _memory_refresh, json_output=True)
+    refresh.add_argument("--forget-missing", action="store_true",
+                         help="also remove the documents of files that are gone")
     search = _cmd(sub, group, "search", "Find passages (BM25 word search).", _memory_search, json_output=True)
     search.add_argument("query", nargs="+")
     search.add_argument("-k", type=int, default=5)

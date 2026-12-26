@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **515 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 324 are IMPLEMENTED, 35 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 146 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 328 are IMPLEMENTED, 35 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 142 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -29,13 +29,13 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 14 | [Monitoring and metrics](#14-monitoring-and-metrics) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 15 | [Logging and audit](#15-logging-and-audit) | 18 | 13 | 1 | 0 | 4 | 0 |
 | 16 | [Command line](#16-command-line) | 17 | 13 | 0 | 0 | 4 | 0 |
-| 17 | [Terminal interface](#17-terminal-interface) | 17 | 12 | 1 | 0 | 4 | 0 |
+| 17 | [Terminal interface](#17-terminal-interface) | 17 | 13 | 1 | 0 | 3 | 0 |
 | 18 | [Remote client](#18-remote-client) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 19 | [Windows client](#19-windows-client) | 17 | 1 | 6 | 0 | 10 | 0 |
 | 20 | [Installers and updates](#20-installers-and-updates) | 17 | 6 | 4 | 0 | 7 | 0 |
 | 21 | [Backups and restore](#21-backups-and-restore) | 17 | 11 | 1 | 0 | 5 | 0 |
-| 22 | [Conversations](#22-conversations) | 17 | 11 | 0 | 0 | 6 | 0 |
-| 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 8 | 1 | 1 | 7 | 0 |
+| 22 | [Conversations](#22-conversations) | 17 | 12 | 0 | 0 | 5 | 0 |
+| 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 10 | 1 | 1 | 5 | 0 |
 | 24 | [Coding mode](#24-coding-mode) | 17 | 12 | 0 | 0 | 5 | 0 |
 | 25 | [Tools](#25-tools) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 26 | [Plugins](#26-plugins) | 17 | 2 | 0 | 0 | 6 | 9 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 8 | 1 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **515** | **324** | **35** | **1** | **146** | **9** |
+| | **All** | **515** | **328** | **35** | **1** | **142** | **9** |
 
 By priority: P0 136, P1 117, P2 160, P3 102.
 
@@ -1831,7 +1831,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: app/screen.py, app/render.py, app/input.py
   - Security: displays model output as text; nothing is executed
   - Done when: Panels update live
-- **TUI-014 Themes**: NOT IMPLEMENTED · P3 · complexity S
+- **TUI-014 Themes**: IMPLEMENTED · P3 · complexity S
   - Purpose: Choose colour themes
   - Benefit: Personal preference
   - Depends on: app/screen.py, app/render.py, app/input.py
@@ -2368,7 +2368,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: PRIVACY
   - Security: transcripts are private; remote conversations are kept on the client
   - Done when: Old conversations are removed
-- **SESSIONS-016 Route record per turn**: NOT IMPLEMENTED · P2 · complexity S
+- **SESSIONS-016 Route record per turn**: IMPLEMENTED · P2 · complexity S
   - Purpose: Save which model and location answered each turn
   - Benefit: Know later what wrote each answer
   - Depends on: services/sessions.py, app/session.py
@@ -2455,7 +2455,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: SESSIONS
   - Security: documents are untrusted data; passages are marked as reference data
   - Done when: A conversation uses only its selected documents
-- **MEMORY-013 Re-index on change**: NOT IMPLEMENTED · P2 · complexity S
+- **MEMORY-013 Re-index on change**: IMPLEMENTED · P2 · complexity S
   - Purpose: Update memory when a file changes
   - Benefit: Answers use current text
   - Depends on: services/memory.py, retrieval/
@@ -2473,7 +2473,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: services/memory.py, retrieval/
   - Security: documents are untrusted data; passages are marked as reference data
   - Done when: /note TEXT is found by memory search
-- **MEMORY-016 Size limits**: NOT IMPLEMENTED · P2 · complexity S
+- **MEMORY-016 Size limits**: IMPLEMENTED · P2 · complexity S
   - Purpose: Limit document and memory size
   - Benefit: Predictable disk and speed
   - Depends on: services/memory.py, retrieval/
