@@ -57,6 +57,14 @@ precision, adapter and threads), the new one is compared with it, for example
 Speeds depend on what else runs at the time, and a comparison says only what was measured, not why it
 changed.
 
+Every benchmark also puts the memory it measured next to the estimate the server decides by: the
+most memory the process held (model loaded) and the estimate the server loads models by, for a
+conversation of the same length (`estimated_memory_bytes` in the JSON; `GiB peak/est.` in the
+history). The estimate counts the weights, the cache for that many tokens and 700 MiB for Python,
+PyTorch and working buffers. When the process used more than 10% above it, the benchmark says so:
+a load the estimate allows could then still run short of memory. On the development machine the
+light model (bf16, 520 tokens, 1 thread) held 1.6 GiB against an estimate of 1.8 GiB (89%).
+
 Inside the chat, type `/help` for the commands:
 
 | Command | What |

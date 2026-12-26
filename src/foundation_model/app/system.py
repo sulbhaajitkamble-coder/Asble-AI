@@ -25,8 +25,8 @@ from typing import Any
 
 from foundation_model.app.catalog import PRECISIONS, CatalogModel
 
-__all__ = ["LOW_DISK_SHARE", "RUNTIME_OVERHEAD_BYTES", "Machine", "choose_precision", "disk_free", "disk_space", "fit",
-           "low_disk", "machine", "memory_needed", "needs_swap"]
+__all__ = ["LOW_DISK_SHARE", "RUNTIME_OVERHEAD_BYTES", "Machine", "choose_precision", "disk_free", "disk_space",
+           "estimated_memory", "fit", "low_disk", "machine", "memory_needed", "needs_swap"]
 
 RUNTIME_OVERHEAD_BYTES = 700 * 1024**2  # Python, PyTorch, the tokenizer and working buffers
 MEMORY_HEADROOM = 0.85  # use at most this share of the memory that is available now
@@ -241,6 +241,16 @@ def memory_needed(model: CatalogModel, precision: str, context: int = DEFAULT_CO
     if precision not in PRECISIONS:
         raise ValueError(f"precision must be one of {PRECISIONS}")
     return model.weights_bytes[precision] + model.kv_bytes_per_token * min(context, model.context) + RUNTIME_OVERHEAD_BYTES
+
+
+def estimated_memory(entry: CatalogModel | None, precision: str, weights_bytes: int,
+                     context: int = DEFAULT_CONTEXT) -> int:
+    """The estimate the server loads a model by: from the catalog's figures for ``precision`` when
+    the catalog has them, else from the size of its weights (a model outside the catalog, whose
+    memory per token of history is not known: 15% is added for it)."""
+    if entry is not None and precision in entry.weights_bytes:
+        return memory_needed(entry, precision, context)
+    return int(weights_bytes * 1.15) + RUNTIME_OVERHEAD_BYTES
 
 
 def fit(model: CatalogModel, precision: str, host: Machine, context: int = DEFAULT_CONTEXT) -> str:

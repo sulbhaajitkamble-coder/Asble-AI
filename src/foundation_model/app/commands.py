@@ -470,9 +470,14 @@ def measure(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens:
             written = chunk.completion_tokens or written
         ended = time.monotonic()
     read_at = marks.get("read", ended)
+    from foundation_model.app.system import estimated_memory
     from foundation_model.core.device import peak_memory_bytes
 
+    model = app_open.model
     return {"peak_memory_bytes": peak_memory_bytes(),
+            # what the server would expect this model to need for a conversation of this length
+            "estimated_memory_bytes": estimated_memory(model.entry, model.precision, model.weights_bytes,
+                                                       len(ids) + new_tokens),
             "prompt_tokens": len(ids), "new_tokens": new_tokens, "written_tokens": written,
             "reading_seconds": round(read_at - started, 4), "writing_seconds": round(ended - read_at, 4),
             "reading_tokens_per_second": round(len(ids) / max(read_at - started, 1e-9), 2),
@@ -499,6 +504,10 @@ def bench(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens: i
         return 0
     adapter = app_open.model.adapter
     notes = ["Measured just now on this computer; other programs running at the same time slow it down."]
+    peak, guess = measured.get("peak_memory_bytes"), measured.get("estimated_memory_bytes")
+    if peak and guess and peak > guess * 1.10:
+        notes.append(f"This process used {peak / guess - 1:.0%} more memory than the estimate the server loads models "
+                     "by: with this model, a load the estimate allows can still run short of memory.")
     if saved_to is not None:
         notes.append(f"Saved as {entry['machine_name']} in {saved_to} (asble bench --history lists the saved results).")
         if before is not None:
@@ -511,8 +520,7 @@ def bench(screen: Any, app_open: Any, *, prompt_tokens: int = 512, new_tokens: i
                     f"{measured['reading_seconds']:.2f} s)"),
         ("writing", f"{measured['writing_tokens_per_second']:,.1f} tokens/s ({measured['written_tokens']} tokens in "
                     f"{measured['writing_seconds']:.2f} s, greedy)"),
-        ("memory", f"{measured['peak_memory_bytes'] / 2**30:.1f} GiB at most for this process (model loaded)"
-                   if measured.get("peak_memory_bytes") else "not reported by this system"),
+        ("memory", _memory_row(measured)),
         ("threads", str(entry["threads"]))], notes=notes)
     return 0
 
@@ -540,12 +548,32 @@ def bench_history(screen: Any, home: Path, *, model: str | None = None, label: s
     rows = [(str(e.get("time", "?"))[:16].replace("T", " "), str(e.get("machine_name", "?")), str(e.get("model", "?")),
              str(e.get("precision", "?")), str(e.get("adapter") or "none"), str(e.get("threads", "?")),
              _speed(e.get("reading_tokens_per_second"), 0), _speed(e.get("writing_tokens_per_second"), 1),
-             str(e.get("asble_version", "?"))) for e in entries]
+             _memory_pair(e), str(e.get("asble_version", "?"))) for e in entries]
     screen.table("saved benchmark results, oldest first (tokens per second)",
-                 ["when (UTC)", "machine", "model", "precision", "adapter", "threads", "reading", "writing", "version"],
+                 ["when (UTC)", "machine", "model", "precision", "adapter", "threads", "reading", "writing",
+                  "GiB peak/est.", "version"],
                  rows, footer=f"{len(entries)} result{'' if len(entries) == 1 else 's'} in "
-                              f"{benchmarks.history_path(home)}; speeds depend on what else ran at the time")
+                              f"{benchmarks.history_path(home)}; speeds depend on what else ran at the time; memory: "
+                              "the process's measured peak and the estimate the server loads models by")
     return 0
+
+
+def _memory_row(measured: dict[str, Any]) -> str:
+    """The measured peak next to the estimate the server loads models by, for the same conversation."""
+    peak, guess = measured.get("peak_memory_bytes"), measured.get("estimated_memory_bytes")
+    tokens = int(measured.get("prompt_tokens", 0)) + int(measured.get("new_tokens", 0))
+    estimate = f"estimated {guess / 2**30:.1f} GiB for these {tokens} tokens" if guess else ""
+    if not peak:
+        return "not measured on this system" + (f"; {estimate}" if estimate else "")
+    text = f"{peak / 2**30:.1f} GiB at most for this process (model loaded)"
+    return text + (f"; {estimate} (measured: {peak / guess:.0%} of it)" if guess else "")
+
+
+def _memory_pair(entry: dict[str, Any]) -> str:
+    peak, guess = entry.get("peak_memory_bytes"), entry.get("estimated_memory_bytes")
+    if not isinstance(peak, (int, float)) or not peak:
+        return "?"
+    return f"{peak / 2**30:.1f}" + (f"/{guess / 2**30:.1f}" if isinstance(guess, (int, float)) and guess else "")
 
 
 def _speed(value: Any, decimals: int) -> str:

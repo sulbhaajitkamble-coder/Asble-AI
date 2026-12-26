@@ -129,7 +129,7 @@ Cache quantization | Store the key-value cache in 8 bits | Longer conversations 
 Compiled models | Use torch.compile for decoding | Faster answers | | M | | P3 | Measured faster on the VPS with the same output | P
 Chunked prompt reading | Read long prompts in chunks with progress | Long files without a frozen screen | | S | | P1 | Progress shows while a long prompt is read | I
 Benchmark history | Save benchmark results per machine | Compare machines and versions | app/benchmarks.py | S | Holds no prompt text | P1 | `asble bench --save` keeps a record | I
-Memory estimate check | Compare estimated with measured memory on every benchmark | Trustworthy fit decisions | app/system.py | S | | P2 | The benchmark prints estimate and measurement side by side | N
+Memory estimate check | Compare estimated with measured memory on every benchmark | Trustworthy fit decisions | app/system.py | S | | P2 | The benchmark prints estimate and measurement side by side | I
 Export to other runtimes | Export weights to GGUF or ONNX | Use the same models elsewhere | | XL | Licence terms travel with the weights | P3 | An exported model loads in another runtime | N
 CPU feature report | Show AVX2, AVX-512 and AMX support | Explains speed differences between machines | app/system.py | S | | P3 | `asble doctor` lists the CPU's vector features | I
 One tensor at a time conversion | Convert weights tensor by tensor | Converting needs little memory | interop/ | M | | P0 | Conversion reads and writes one tensor at a time | I

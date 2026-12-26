@@ -113,8 +113,9 @@ the process held up to the moment the report was written (model, cache and all; 
 system does not say, as on Windows), and the printed summary ends with it (`peak memory 9.1 GiB`).
 The speed is in `generation` (`fm eval tasks`, the chat checks and `scripts/eval_injection.py`:
 seconds, tokens written, tokens per second) and in `speed` for `fm eval replies` (seconds, reply
-tokens scored per second). `asble bench` records the peak memory next to its speeds, and the
-training preflight its `peak_rss_gib_during_preflight`. Other programs running at the same time
+tokens scored per second). `asble bench` records the peak memory next to its speeds and next to
+the estimate the server loads models by (`estimated_memory_bytes`), and the training preflight its
+`peak_rss_gib_during_preflight`. Other programs running at the same time
 slow a measurement down, so a speed is read next to the machine it was measured on, not alone.
 
 ```bash

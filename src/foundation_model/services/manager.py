@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from foundation_model.app.store import InstalledModel, Store
-from foundation_model.app.system import RUNTIME_OVERHEAD_BYTES, Machine, machine, memory_needed
+from foundation_model.app.system import Machine, estimated_memory, machine
 from foundation_model.services.paths import PlatformError
 
 __all__ = ["LOAD_LIMIT", "STOPPING_MESSAGE", "Busy", "ModelManager", "NotEnoughMemory", "NullScreen", "Stopping",
@@ -38,10 +38,7 @@ def model_memory_needed(installed: InstalledModel, context: int) -> int:
     From the catalog's figures for its precision when the catalog has them, else from the size of
     its weights; the same estimate decides whether the server loads it.
     """
-    entry = installed.catalog
-    if entry is not None and installed.precision in entry.weights_bytes:
-        return memory_needed(entry, installed.precision, context)
-    return int(installed.weights_bytes * 1.15) + RUNTIME_OVERHEAD_BYTES
+    return estimated_memory(installed.catalog, installed.precision, installed.weights_bytes, context)
 
 
 class Busy(PlatformError):

@@ -60,6 +60,7 @@ def record(measured: dict[str, Any], *, model: Any, host: Any, threads: int, lab
                                           "writing_seconds", "reading_tokens_per_second",
                                           "writing_tokens_per_second")},
         "peak_memory_bytes": measured.get("peak_memory_bytes"),  # the process's most, model loaded (None: unknown)
+        "estimated_memory_bytes": measured.get("estimated_memory_bytes"),  # the server's estimate, same conversation
     }
 
 

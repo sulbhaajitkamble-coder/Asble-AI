@@ -87,5 +87,45 @@ def test_the_cli_saves_lists_and_compares_results(tiny_store: Any, capsys: pytes
     measured = json.loads(capsys.readouterr().out)
     assert measured["machine_name"] == "testbox" and measured["writing_tokens_per_second"] > 0
     assert os.name != "posix" or measured["peak_memory_bytes"] > 0  # memory next to speed
+    assert measured["estimated_memory_bytes"] > 0  # and the estimate the server loads models by
     assert main([*bench]) == 0
-    assert "GiB at most for this process (model loaded)" in capsys.readouterr().out or os.name != "posix"
+    out = capsys.readouterr().out
+    assert "estimated" in out and "for these 20 tokens" in out
+    assert os.name != "posix" or ("GiB at most for this process (model loaded)" in out and "of it)" in out)
+    assert main(["--home", home, "bench", "--history", "--plain"]) == 0
+    assert "GiB peak/est." in capsys.readouterr().out
+
+
+def test_the_estimate_stands_next_to_the_measured_peak() -> None:
+    from foundation_model.app.catalog import find
+    from foundation_model.app.commands import _memory_pair, _memory_row
+    from foundation_model.app.system import RUNTIME_OVERHEAD_BYTES, estimated_memory, memory_needed
+
+    entry = find("qwen3-0.6b")
+    assert entry is not None
+    assert estimated_memory(entry, "bf16", 1, 576) == memory_needed(entry, "bf16", 576)  # the catalog's figures
+    assert estimated_memory(None, "bf16", 10**9, 576) == 115 * 10**7 + RUNTIME_OVERHEAD_BYTES  # outside it
+    sizes = {"peak_memory_bytes": 3 * 2**30, "estimated_memory_bytes": 2 * 2**30, "prompt_tokens": 512, "new_tokens": 64}
+    assert _memory_row(sizes) == ("3.0 GiB at most for this process (model loaded); estimated 2.0 GiB for these 576 "
+                                  "tokens (measured: 150% of it)")
+    assert _memory_row({**sizes, "peak_memory_bytes": None}) == ("not measured on this system; estimated 2.0 GiB for "
+                                                                 "these 576 tokens")
+    assert _memory_pair(sizes) == "3.0/2.0" and _memory_pair({"peak_memory_bytes": 2**30}) == "1.0"
+    assert _memory_pair({}) == "?"  # results saved before the estimate was recorded
+
+
+def test_a_peak_above_the_estimate_is_pointed_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    from foundation_model.app import commands
+
+    shown: dict[str, Any] = {}
+    measured = {**_measured(10.0), "peak_memory_bytes": 3 * 2**30, "estimated_memory_bytes": 2 * 2**30}
+    monkeypatch.setattr(commands, "measure", lambda screen, app_open, **options: measured)
+    monkeypatch.setattr(commands, "_threads", lambda: 4)
+    screen = SimpleNamespace(panel=lambda title, rows, notes=(): shown.update(rows=dict(rows), notes=list(notes)))
+    model = SimpleNamespace(name="qwen3-0.6b", label="light", title="Qwen3 0.6B", precision="bf16", adapter=None)
+    assert commands.bench(screen, SimpleNamespace(model=model)) == 0
+    assert shown["rows"]["memory"].endswith("estimated 2.0 GiB for these 20 tokens (measured: 150% of it)")
+    assert any("used 50% more memory than the estimate the server loads models by" in n for n in shown["notes"])
+    measured["peak_memory_bytes"] = 2 * 2**30  # within 10%: nothing to point out
+    assert commands.bench(screen, SimpleNamespace(model=model)) == 0
+    assert not any("more memory than the estimate" in n for n in shown["notes"])
