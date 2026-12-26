@@ -593,7 +593,7 @@ Packing | Pack examples into training sequences | Efficient training | | S | | P
 Mixtures | Mix datasets by weight | Balanced training data | | S | | P2 | Mixed counts follow the weights | I
 Synthetic verifiable tasks | 15 task kinds with independent verifiers | Training and testing without third-party data | | M | | P1 | Every answer is checked by its verifier | I
 Chat dataset builder | Worked solutions, identity conversations and replay | The Run 2 dataset | | M | | P2 | The builder reproduces the Run 2 dataset | I
-Locked downloader | Download a dataset only with every lock satisfied | No accidental downloads | | S | | P0 | The downloader refuses by default | P
+Locked downloader | Download a dataset only with every lock satisfied | No accidental downloads | | S | | P0 | The downloader refuses by default | I
 Licence review record | The owner records a licence review for each dataset | Only usable data is used | | S | | P0 | Training refuses data without a review | I
 Dataset preparation | `fm data prepare` runs the filters, deduplication and packing on a manifest's files | One command from raw files to training data | | S | | P2 | `fm data prepare` writes the prepared dataset | I
 Datasets group in asble | Dataset commands in the asble CLI | One command for everything | CLI | M | | P3 | `asble datasets list` shows manifests | N
