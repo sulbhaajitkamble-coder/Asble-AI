@@ -197,7 +197,7 @@ Budget per provider | Separate budgets for each provider | Finer spending contro
 Retry with back-off | Retry provider errors 429 and 5xx with back-off | Fewer failures | | S | Retries must respect the budget | P2 | A 503 is retried once, within budget | N
 Endpoint guide | Document dedicated endpoints | Owners can add their own | docs/INFERENCE_PROVIDERS.md | S | | P2 | The guide covers adding and removing an endpoint | I
 External label in the API | Route information says location external | Clients can show it | API | S | | P0 | asble.route.location is external for provider answers | I
-Spending report | Show the month's spending by provider | Know where money goes | | S | | P2 | `asble server usage` groups costs by provider | P
+Spending report | Show the month's spending by provider | Know where money goes | | S | | P2 | `asble server usage` groups costs by provider | I
 Bring your own key per request | Let a client send its own provider token | Users pay for their own use | | M | Tokens in transit must never be logged | P3 | A request with its own token is billed to that token | N
 
 == API: HTTP API

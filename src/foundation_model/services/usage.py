@@ -25,7 +25,7 @@ from typing import Any, Protocol
 
 from foundation_model.services.paths import append_private_line, private_dir
 
-__all__ = ["UsageLedger", "UsageRecord", "month_of"]
+__all__ = ["THIS_SERVER", "UsageLedger", "UsageRecord", "month_of", "provider_of"]
 
 _MONTH_FILE = re.compile(r"\d{4}-\d{2}")
 
@@ -65,6 +65,15 @@ class UsageRecord:
     duration_ms: int = 0
     ts: float = field(default_factory=time.time)
     key_id: str = ""
+
+
+THIS_SERVER = "this server"  # the provider of what a model on this server answered (no provider name has a space)
+
+
+def provider_of(row: dict[str, Any]) -> str:
+    """Who answered a recorded request: its external provider, or ``THIS_SERVER``."""
+    provider = str(row.get("provider") or "")
+    return provider or (THIS_SERVER if row.get("location") != "external" else "?")
 
 
 class UsageLedger:
@@ -161,7 +170,8 @@ class UsageLedger:
         rows = [r for r in self.records(month) if key is None or r.get("key") == key]
         totals: dict[str, Any] = {"month": month, "requests": len(rows), "prompt_tokens": 0, "completion_tokens": 0,
                                   "cost_usd": 0.0, "errors": 0}
-        by: dict[str, dict[str, dict[str, float]]] = {"model": defaultdict(lambda: defaultdict(float)),
+        by: dict[str, dict[str, dict[str, float]]] = {"provider": defaultdict(lambda: defaultdict(float)),
+                                                     "model": defaultdict(lambda: defaultdict(float)),
                                                      "key": defaultdict(lambda: defaultdict(float)),
                                                      "location": defaultdict(lambda: defaultdict(float))}
         for row in rows:
@@ -173,7 +183,7 @@ class UsageLedger:
             if int(row.get("status") or 0) >= 400:
                 totals["errors"] += 1
             for name in by:
-                bucket = by[name][str(row.get(name) or "?")]
+                bucket = by[name][provider_of(row) if name == "provider" else str(row.get(name) or "?")]
                 bucket["requests"] += 1
                 bucket["prompt_tokens"] += prompt
                 bucket["completion_tokens"] += completion

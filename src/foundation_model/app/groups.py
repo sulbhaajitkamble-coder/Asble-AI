@@ -296,20 +296,46 @@ def _keys_revoke(args: argparse.Namespace) -> int:
     return 0
 
 
-def _server_usage(args: argparse.Namespace) -> int:
-    from foundation_model.services.usage import UsageLedger
+def _print_usage(summary: dict[str, Any]) -> None:
+    """A month's usage as ``asble server usage`` and ``asble remote usage`` show it: the totals, what was
+    spent on external providers against the monthly budget (this month only), then each group."""
+    print(f"{summary.get('month')}: {summary.get('requests', 0)} requests, {summary.get('prompt_tokens', 0)} tokens "
+          f"read, {summary.get('completion_tokens', 0)} written, ${float(summary.get('cost_usd') or 0):.4f} spent on "
+          "external providers")
+    budget = as_dict(summary.get("external_budget"))
+    if budget:
+        limit, spent = float(budget.get("monthly_budget_usd") or 0), float(budget.get("spent_usd") or 0)
+        print(f"the server's external budget this month: ${spent:.4f} spent of ${limit:.2f}, "
+              f"${max(limit - spent, 0.0):.4f} left" if limit > 0 else
+              f"the server's external budget this month: none set (${spent:.4f} spent), so no request with a price "
+              "is sent to a provider")
+    for title, key in (("by provider", "by_provider"), ("by model", "by_model"), ("by key", "by_key"),
+                       ("by location", "by_location")):
+        rows = [[name, v.get("requests", 0), v.get("prompt_tokens", 0), v.get("completion_tokens", 0),
+                 f"${float(v.get('cost_usd') or 0):.4f}"] for name, v in as_dict(summary.get(key)).items()]
+        if rows:
+            print(f"\n{title}\n" + _table(rows, ["", "requests", "read", "written", "cost"]))
 
-    summary = UsageLedger(_home(args).usage_dir).summary(args.month)
+
+def _server_usage(args: argparse.Namespace) -> int:
+    from foundation_model.services.router import RouterStore
+    from foundation_model.services.usage import UsageLedger, month_of
+
+    home = _home(args)
+    ledger = UsageLedger(home.usage_dir)
+    summary = ledger.summary(args.month)
+    if summary["month"] == month_of():  # the budget is for this month; an earlier one is shown without it
+        try:
+            limit: Any = RouterStore(home).policy().monthly_budget_usd
+        except PlatformError as exc:
+            limit = None
+            print(f"(the spending policy could not be read, so the budget is not shown: {exc})", file=sys.stderr)
+        if limit is not None:
+            summary["external_budget"] = {"monthly_budget_usd": limit, "spent_usd": round(ledger.spent_usd(), 6)}
     if args.json:
         _json(summary)
         return 0
-    print(f"{summary.get('month')}: {summary['requests']} requests, {summary['prompt_tokens']} tokens read, "
-          f"{summary['completion_tokens']} written, ${summary['cost_usd']:.4f} external cost")
-    for title, key in (("by model", "by_model"), ("by key", "by_key"), ("by location", "by_location")):
-        rows = [[name, v["requests"], v["prompt_tokens"], v["completion_tokens"], f"${v['cost_usd']:.4f}"]
-                for name, v in as_dict(summary.get(key)).items()]
-        if rows:
-            print(f"\n{title}\n" + _table(rows, ["", "requests", "read", "written", "cost"]))
+    _print_usage(summary)
     return 0
 
 
@@ -397,8 +423,8 @@ def build_server(parser: argparse.ArgumentParser, group: Group) -> None:
     revoke.add_argument("name")
     revoke.add_argument("--home")
     revoke.set_defaults(func=_keys_revoke)
-    usage = _cmd(sub, group, "usage", "Requests and tokens this month, by model, key and location.", _server_usage,
-                 json_output=True)
+    usage = _cmd(sub, group, "usage", "Requests, tokens and spending this month, by provider, model, key and "
+                 "location.", _server_usage, json_output=True)
     usage.add_argument("--month", help="YYYY-MM (default: this month)")
     logs = _cmd(sub, group, "logs", "The audit log: keys refused, models loaded, settings changed.", _server_logs,
                 json_output=True)
@@ -1062,7 +1088,11 @@ def _remote_logs(args: argparse.Namespace) -> int:
 
 
 def _remote_usage(args: argparse.Namespace) -> int:
-    _json(_remote_store(args).client(args.server).usage())
+    summary = _remote_store(args).client(args.server).usage()
+    if args.json:
+        _json(summary)
+        return 0
+    _print_usage(summary)
     return 0
 
 
@@ -1359,7 +1389,8 @@ def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
         command.add_argument("server", nargs="?")
     models = _cmd(sub, group, "models", "Profiles and models on the server.", _remote_models, json_output=True)
     models.add_argument("server", nargs="?")
-    usage = _cmd(sub, group, "usage", "Your key's usage this month.", _remote_usage)
+    usage = _cmd(sub, group, "usage", "Your key's usage and spending this month, by provider, model and location.",
+                 _remote_usage, json_output=True)
     usage.add_argument("server", nargs="?")
     profile = _cmd(sub, group, "profile", "The server's profiles: list them, or choose its default (admin key).",
                    lambda a: 0)

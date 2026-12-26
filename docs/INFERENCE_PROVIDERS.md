@@ -106,3 +106,16 @@ The answer's `asble.route` says `location: external`, with the provider, the mod
 billable, and its estimated cost. `asble remote chat` shows it in the route line and the footer
 (`RUNTIME external: myendpoint`). The usage ledger records it; see `asble remote usage`, or
 `asble server usage` on the server. An external answer is never presented as one from your server.
+
+## Where the money goes
+
+```bash
+sudo asble server usage
+```
+
+shows this month's requests, tokens and estimated costs, first by provider (what a model on your
+server answered is listed as `this server`, at no cost), then by model, key and location, with what
+was spent of the month's budget and what is left. `--month YYYY-MM` shows an earlier month, without
+the budget; `--json` gives the same report as data. From a client, `asble remote usage` shows the
+report for your own key (the server's budget included). The costs are the estimates made from the
+prices you configured with `asble providers add`, not a provider's bill.

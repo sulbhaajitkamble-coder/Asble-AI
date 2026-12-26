@@ -36,7 +36,7 @@ message. `sudo asble server keys rotate NAME` replaces a key in one step.
 | POST | `/v1/chat/completions` | chat | chat; `"stream": true` streams server-sent events |
 | POST | `/v1/completions` | chat | raw text completion, with a model on the server (no streaming) |
 | POST | `/v1/tokenize` | chat | token ids for a text, with a model on the server |
-| GET | `/v1/usage` | chat | this key's usage this month (`?month=YYYY-MM`; `all_keys` needs admin) |
+| GET | `/v1/usage` | chat | this key's usage this month (`?month=YYYY-MM`; `all_keys` needs admin), grouped `by_provider` (`this server` for a model on the server), `by_model` and `by_location` (and `by_key` with `all_keys`), with the server's `external_budget` |
 | GET | `/api/v1/server/status` | chat | the server, the selected profile, the model in memory, error answers by status code since the start (`error_responses`) |
 | GET | `/api/v1/server/models` | chat | installed models and their records (origin, licence, training) |
 | GET | `/api/v1/server/profiles` | chat | the profiles and what each really uses |
