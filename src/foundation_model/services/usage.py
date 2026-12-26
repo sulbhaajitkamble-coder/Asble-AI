@@ -65,6 +65,8 @@ class UsageRecord:
     duration_ms: int = 0
     ts: float = field(default_factory=time.time)
     key_id: str = ""
+    # what the router estimated before sending (external requests; None for an answer of this server)
+    estimated_cost_usd: float | None = None
 
 
 THIS_SERVER = "this server"  # the provider of what a model on this server answered (no provider name has a space)
@@ -86,7 +88,10 @@ class UsageLedger:
         return self.directory / f"{month}.jsonl"
 
     def record(self, record: UsageRecord) -> None:
-        line = json.dumps(asdict(record), sort_keys=True) + "\n"
+        row = asdict(record)
+        if row["estimated_cost_usd"] is None:  # only external requests carry an estimate
+            del row["estimated_cost_usd"]
+        line = json.dumps(row, sort_keys=True) + "\n"
         month = month_of(record.ts)
         with self._lock:
             private_dir(self.directory)
@@ -170,6 +175,8 @@ class UsageLedger:
         rows = [r for r in self.records(month) if key is None or r.get("key") == key]
         totals: dict[str, Any] = {"month": month, "requests": len(rows), "prompt_tokens": 0, "completion_tokens": 0,
                                   "cost_usd": 0.0, "errors": 0}
+        estimated = 0.0  # the estimates made before sending, of the requests that recorded one
+        estimates = 0
         by: dict[str, dict[str, dict[str, float]]] = {"provider": defaultdict(lambda: defaultdict(float)),
                                                      "model": defaultdict(lambda: defaultdict(float)),
                                                      "key": defaultdict(lambda: defaultdict(float)),
@@ -182,14 +189,24 @@ class UsageLedger:
             totals["cost_usd"] += cost
             if int(row.get("status") or 0) >= 400:
                 totals["errors"] += 1
+            raw_guess = row.get("estimated_cost_usd")
+            guess = float(raw_guess) if isinstance(raw_guess, (int, float)) and not isinstance(raw_guess, bool) else None
+            if guess is not None:
+                estimated += guess
+                estimates += 1
             for name in by:
                 bucket = by[name][provider_of(row) if name == "provider" else str(row.get(name) or "?")]
                 bucket["requests"] += 1
                 bucket["prompt_tokens"] += prompt
                 bucket["completion_tokens"] += completion
                 bucket["cost_usd"] += cost
+                if guess is not None:
+                    bucket["estimated_cost_usd"] += guess
         totals["cost_usd"] = round(totals["cost_usd"], 6)
+        if estimates:  # only months with external requests that recorded one (rows before 26 December 2026 did not)
+            totals["estimated_cost_usd"] = round(estimated, 6)
+            totals["estimated_requests"] = estimates
         for name, groups in by.items():
-            totals[f"by_{name}"] = {k: {m: (round(v, 6) if m == "cost_usd" else int(v)) for m, v in g.items()}
+            totals[f"by_{name}"] = {k: {m: (round(v, 6) if m.endswith("cost_usd") else int(v)) for m, v in g.items()}
                                     for k, g in sorted(groups.items())}
         return totals

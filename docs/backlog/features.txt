@@ -186,10 +186,10 @@ Hugging Face Inference Providers | Send requests to HF providers | Bigger models
 OpenAI-compatible endpoints | Send requests to a dedicated endpoint | Use a private GPU endpoint | | M | | P2 | A request to an endpoint is labelled with its name | P
 Tokens kept private | Keep provider tokens in 0600 files | Tokens never leak into logs or settings | services/paths.py | S | | P0 | Tokens are never printed or stored in providers.json | I
 Allowed provider list | Only listed providers may be used | No unknown destinations | | S | | P0 | An unlisted provider is refused | I
-Cost estimates | Estimate the cost before sending | Budgets can be enforced | | M | | P0 | Each external request records its estimate | P
+Cost estimates | Estimate the cost before sending | Budgets can be enforced | | M | | P0 | Each external request records its estimate | I
 Usage ledger with costs | Record counts and costs per request | Spending is visible | services/usage.py | S | No prompt text recorded | P0 | `asble server usage` shows the month's spending | I
 Billable label | Mark external answers as billable | The user knows when money is spent | | S | | P0 | External answers say billable | I
-Privacy notice | Say plainly that text was sent to a provider | Informed consent | REMOTE | S | | P0 | Every external answer names the provider | P
+Privacy notice | Say plainly that text was sent to a provider | Informed consent | REMOTE | S | | P0 | Every external answer names the provider | I
 Live provider test | Send one small budgeted request to each provider kind | Check costs against the provider's bill | owner approval | S | Spends money; needs approval | P1 | Recorded cost matches the provider's bill | N
 Provider health check | Check whether a provider answers before routing | Fewer failed requests | | S | | P2 | An unreachable provider is skipped with a reason | N
 Price updates | Keep the price table current | Accurate budgets | | S | | P2 | Prices carry the date they were checked | N

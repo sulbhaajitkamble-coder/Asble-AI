@@ -406,6 +406,19 @@ def model_change_note(info: dict[str, Any], previous: dict[str, Any] | None) -> 
     return f"model changed: {now} answers this time, not {before} ({why})"
 
 
+def privacy_note(info: dict[str, Any]) -> str | None:
+    """For an answer from an external provider, the server's own words on where the conversation went
+    (``this conversation was sent to office (llm.example.org), outside this server``), or the same
+    built from the route when the server gave none; ``None`` for an answer of the server itself."""
+    route = as_dict(info.get("route"))
+    if route.get("location") != "external":
+        return None
+    said = info.get("privacy")
+    if isinstance(said, str) and said.strip():
+        return said.strip()
+    return f"this conversation was sent to {route.get('provider') or 'an external provider'}, outside this server"
+
+
 def route_label(info: dict[str, Any], server: str) -> str:
     """``REMOTE · vps · qwen2.5-1.5b (pro)`` or ``REMOTE · external: office/big-model (billable)``."""
     route = as_dict(info.get("route"))

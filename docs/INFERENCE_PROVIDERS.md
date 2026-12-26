@@ -103,9 +103,14 @@ providers). `asble providers remove NAME` removes a provider and its stored toke
 ## Every external answer is labelled
 
 The answer's `asble.route` says `location: external`, with the provider, the model, whether it is
-billable, and its estimated cost. `asble remote chat` shows it in the route line and the footer
-(`RUNTIME external: myendpoint`). The usage ledger records it; see `asble remote usage`, or
-`asble server usage` on the server. An external answer is never presented as one from your server.
+billable, and its estimated cost, and `asble.privacy` says it in words: "this conversation was sent
+to myendpoint (llm.example.org), outside this server". Every external answer, streamed or not, also
+carries the headers `x-asble-location: external` and `x-asble-provider: myendpoint`, for programs
+that do not read the `asble` field. `asble remote chat` and `asble remote ask` print that sentence
+under the route line, and the footer says `RUNTIME external: myendpoint`; with `--json-object` it
+goes to stderr, so that the output stays the JSON alone. The usage ledger records it; see
+`asble remote usage`, or `asble server usage` on the server. An external answer is never presented
+as one from your server.
 
 ## Where the money goes
 
@@ -119,3 +124,10 @@ was spent of the month's budget and what is left. `--month YYYY-MM` shows an ear
 the budget; `--json` gives the same report as data. From a client, `asble remote usage` shows the
 report for your own key (the server's budget included). The costs are the estimates made from the
 prices you configured with `asble providers add`, not a provider's bill.
+
+Each external request also records the estimate the router made before sending it (from the
+prompt's length and the most the answer may write, a deliberately high guess), which is the figure
+the per-request limit and the monthly budget are checked against. The report shows the month's
+estimates next to the costs computed afterwards from the provider's own token counts ("estimated
+before sending", and an `estimated` column), so that you can see how far the guess is from what was
+charged. Requests recorded before 26 December 2026 have no estimate.

@@ -302,6 +302,9 @@ def _print_usage(summary: dict[str, Any]) -> None:
     print(f"{summary.get('month')}: {summary.get('requests', 0)} requests, {summary.get('prompt_tokens', 0)} tokens "
           f"read, {summary.get('completion_tokens', 0)} written, ${float(summary.get('cost_usd') or 0):.4f} spent on "
           "external providers")
+    if summary.get("estimated_requests"):  # what the router expected before sending, next to what was charged
+        print(f"estimated before sending: ${float(summary.get('estimated_cost_usd') or 0):.4f} for the "
+              f"{summary['estimated_requests']} external requests that recorded an estimate")
     budget = as_dict(summary.get("external_budget"))
     if budget:
         limit, spent = float(budget.get("monthly_budget_usd") or 0), float(budget.get("spent_usd") or 0)
@@ -311,10 +314,15 @@ def _print_usage(summary: dict[str, Any]) -> None:
               "is sent to a provider")
     for title, key in (("by provider", "by_provider"), ("by model", "by_model"), ("by key", "by_key"),
                        ("by location", "by_location")):
+        groups = as_dict(summary.get(key))
+        guessed = any("estimated_cost_usd" in as_dict(v) for v in groups.values())
         rows = [[name, v.get("requests", 0), v.get("prompt_tokens", 0), v.get("completion_tokens", 0),
-                 f"${float(v.get('cost_usd') or 0):.4f}"] for name, v in as_dict(summary.get(key)).items()]
+                 f"${float(v.get('cost_usd') or 0):.4f}",
+                 *([f"${float(v['estimated_cost_usd']):.4f}" if "estimated_cost_usd" in v else "-"] if guessed else [])]
+                for name, v in groups.items()]
         if rows:
-            print(f"\n{title}\n" + _table(rows, ["", "requests", "read", "written", "cost"]))
+            print(f"\n{title}\n" + _table(rows, ["", "requests", "read", "written", "cost",
+                                                   *(["estimated"] if guessed else [])]))
 
 
 def _server_usage(args: argparse.Namespace) -> int:
@@ -1141,7 +1149,7 @@ def _footer(route_info: dict[str, Any], done: dict[str, Any], server: str, conte
 def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.Namespace, *,
                    show_reasoning: bool = True,
                    previous_route: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    from foundation_model.services.remote import fallback_note, model_change_note, route_label
+    from foundation_model.services.remote import fallback_note, model_change_note, privacy_note, route_label
 
     tty = sys.stdout.isatty()
     answer: list[str] = []
@@ -1155,7 +1163,8 @@ def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.N
         for event in stream:
             if event.kind == "route":
                 route = event.data
-                notes = [n for n in (model_change_note(route, previous_route),  # not the previous answer's model
+                notes = [n for n in (privacy_note(route),  # sent outside this server: to whom
+                                     model_change_note(route, previous_route),  # not the previous answer's model
                                      fallback_note(route)) if n]  # not the first choice: say so, and why
                 print(("\033[2m" if tty else "") + route_label(route, client.config.name)
                       + "".join(f"\n  {n}" for n in notes) + ("\033[0m" if tty else ""), file=sys.stderr, flush=True)
@@ -1214,8 +1223,13 @@ def _remote_ask(args: argparse.Namespace) -> int:
                             allow_external=args.allow_external, max_tokens=args.max_tokens, private=args.private,
                             json_object=args.json_object)
         if args.json:
-            _json(reply)
+            _json(reply)  # its asble field says where the answer came from
             return 0
+        from foundation_model.services.remote import privacy_note
+
+        note = privacy_note(as_dict(reply.get("asble")))
+        if note:  # on stderr: the output stays the JSON alone
+            print(note, file=sys.stderr)
         choice = as_dict((reply.get("choices") or [{}])[0])
         print(as_dict(choice.get("message")).get("content") or "")  # only the JSON, for a program to read
         if choice.get("finish_reason") != "stop":

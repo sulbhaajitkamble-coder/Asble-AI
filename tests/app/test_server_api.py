@@ -273,6 +273,38 @@ def _provider(requests: list[dict[str, Any]]) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
+def test_every_external_answer_names_its_provider_and_records_its_estimate(home: Home, keys: dict[str, str]) -> None:
+    _external_setup(home)
+    sent: list[dict[str, Any]] = []
+    client, auth = _client(home, transport=_provider(sent)), _auth(keys["chat"])
+    body = {**QUESTION, "model": "asble-cloud", "asble": {"allow_external": True}}
+    answer = client.post("/v1/chat/completions", json=body, headers=auth)
+    assert answer.status_code == 200, answer.text
+    # in the headers too, for clients that never read the asble field
+    assert answer.headers["x-asble-location"] == "external" and answer.headers["x-asble-provider"] == "office"
+    assert "sent to office (llm.example.org)" in answer.json()["asble"]["privacy"]
+    estimate = answer.json()["asble"]["route"]["estimated_cost_usd"]
+    assert isinstance(estimate, float) and estimate > 0
+    with client.stream("POST", "/v1/chat/completions", json={**body, "stream": True}, headers=auth) as stream:
+        stream.read()
+    assert stream.headers["x-asble-location"] == "external" and stream.headers["x-asble-provider"] == "office"
+    assert "sent to office" in _sse(stream)[0]["asble"]["privacy"]
+    local = client.post("/v1/chat/completions", json=QUESTION, headers=auth)  # answered by this server
+    assert local.status_code == 200 and "x-asble-provider" not in local.headers and "privacy" not in local.json()["asble"]
+    usage = ServerContext(home, PlatformSettings()).usage
+    rows = usage.records()
+    external = [r for r in rows if r["location"] == "external"]
+    assert len(external) == 2 and len(sent) == 2
+    # the estimate made before sending, next to the cost charged from the provider's own token counts
+    assert all(r["estimated_cost_usd"] == pytest.approx(estimate) for r in external)
+    assert all(r["cost_usd"] == pytest.approx((7 * 1.0 + 1 * 2.0) / 1e6) for r in external)
+    assert all("estimated_cost_usd" not in r for r in rows if r["location"] != "external")
+    summary = usage.summary()
+    assert summary["estimated_requests"] == 2 and summary["estimated_cost_usd"] == pytest.approx(2 * estimate, abs=1e-6)
+    assert summary["by_provider"]["office"]["estimated_cost_usd"] == pytest.approx(2 * estimate, abs=1e-6)
+    assert "estimated_cost_usd" not in summary["by_provider"]["this server"]
+
+
 def test_external_answers_need_consent_and_are_labelled(home: Home, keys: dict[str, str]) -> None:
     _external_setup(home)
     sent: list[dict[str, Any]] = []

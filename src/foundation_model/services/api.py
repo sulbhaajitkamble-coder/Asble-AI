@@ -735,6 +735,11 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             info.update(extra)
         return info
 
+    def external_headers(decision: RouteDecision) -> dict[str, str]:
+        """Headers that say an answer came from outside this server, and from which provider, for clients
+        that do not read the ``asble`` field (provider names are plain ASCII, as the provider store checks)."""
+        return {"x-asble-location": "external", "x-asble-provider": decision.provider or "?"}
+
     def record_usage(rid: str, key: KeyRecord, decision: RouteDecision, status: int, *, prompt: int = 0,
                      completion: int = 0, cost: float = 0.0, endpoint: str, started: float) -> None:
         ctx.usage.record(UsageRecord(request_id=rid, key=key.name, key_id=key.id,
@@ -743,7 +748,10 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                      status=status, prompt_tokens=prompt, completion_tokens=completion,
                                      cost_usd=round(cost, 6), provider=decision.provider or "",
                                      profile=decision.profile, endpoint=endpoint,
-                                     duration_ms=int((time.monotonic() - started) * 1000)))
+                                     duration_ms=int((time.monotonic() - started) * 1000),
+                                     estimated_cost_usd=(round(decision.estimated_cost_usd, 6)
+                                                         if decision.location == "external"
+                                                         and decision.estimated_cost_usd is not None else None)))
         ctx.count(requests=1, errors=1 if status >= 400 else 0)
 
     @contextmanager
@@ -982,12 +990,14 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             out_message = {"role": "assistant", "content": checked.text or ""}
             if message.get("reasoning_content"):
                 out_message["reasoning_content"] = str(message["reasoning_content"])
-            return {"id": f"chatcmpl-{rid}", "object": "chat.completion", "created": int(time.time()),
-                    "model": str(data.get("model") or decision.model),
-                    "choices": [{"index": 0, "message": out_message, "finish_reason": choice.get("finish_reason") or "stop"}],
-                    "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
-                    "asble": route_info(decision, rid, {"cost_usd": round(cost, 6),
-                                                        "output_findings": len(checked.findings), **sent_note})}
+            return JSONResponse(
+                {"id": f"chatcmpl-{rid}", "object": "chat.completion", "created": int(time.time()),
+                 "model": str(data.get("model") or decision.model),
+                 "choices": [{"index": 0, "message": out_message, "finish_reason": choice.get("finish_reason") or "stop"}],
+                 "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
+                 "asble": route_info(decision, rid, {"cost_usd": round(cost, 6),
+                                                     "output_findings": len(checked.findings), **sent_note})},
+                headers=external_headers(decision))
         head = {"id": f"chatcmpl-{rid}", "object": "chat.completion.chunk", "created": int(time.time()),
                 "model": decision.model}
         state: dict[str, Any] = {"prompt": 0, "completion": 0, "finished": False}
@@ -1043,8 +1053,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                          cost=float(state.get("cost") or 0.0), endpoint="chat-stream", started=started)
 
         return StreamingResponse(_relay(lambda _stop: provider_events(), render, on_close, stopping=ctx.stopping),
-                                 media_type="text/event-stream",
-                                 headers={"x-asble-location": "external"})
+                                 media_type="text/event-stream", headers=external_headers(decision))
 
     @app.post("/v1/completions", response_model=None)
     async def completions(req: PlatformCompletionRequest, request: Request, key: KeyRecord = chat_key) -> Any:

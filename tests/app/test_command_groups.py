@@ -400,6 +400,34 @@ def test_piped_input_never_waits_for_an_open_pipe(monkeypatch: pytest.MonkeyPatc
         assert _piped_input(wait=0.2) == "notes from a pipe\n"
 
 
+def test_an_external_answer_says_where_the_conversation_went(capsys: pytest.CaptureFixture[str]) -> None:
+    from types import SimpleNamespace
+
+    from foundation_model.app.groups import _stream_answer
+    from foundation_model.services.remote import StreamEvent, privacy_note
+
+    said = "this conversation was sent to office (llm.example.org), outside this server"
+    info = {"route": {"location": "external", "provider": "office", "model": "big-model"}, "privacy": said}
+    assert privacy_note(info) == said
+    assert privacy_note({"route": {"location": "external", "provider": "office"}}) == \
+        "this conversation was sent to office, outside this server"  # an older server that gave no line
+    assert privacy_note({"route": {"location": "vps", "model": "qwen2.5-1.5b"}}) is None
+
+    class FakeClient:  # a server's events, as the remote client turns them out
+        config = SimpleNamespace(name="vps")
+
+        def stream_chat(self, _messages: Any, **_options: Any) -> Any:
+            yield StreamEvent("route", data=info)
+            yield StreamEvent("answer", text="Hi")
+            yield StreamEvent("done", data={"usage": {"prompt_tokens": 3, "completion_tokens": 1}})
+
+    args = SimpleNamespace(model=None, think=None, allow_external=True, max_tokens=None, private=False)
+    answer, _route, _done = _stream_answer(FakeClient(), [{"role": "user", "content": "hello"}], args)
+    out = capsys.readouterr()
+    assert answer == "Hi" and out.out.strip() == "Hi"
+    assert "EXTERNAL office: big-model" in out.err and f"\n  {said}" in out.err
+
+
 def test_a_fallback_says_why() -> None:
     from foundation_model.services.remote import fallback_note, route_label
 

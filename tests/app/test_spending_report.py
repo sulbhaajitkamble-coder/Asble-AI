@@ -63,6 +63,7 @@ def test_server_usage_shows_providers_and_the_budget(tmp_path: Path, capsys: pyt
     assert code == 0
     assert "spent on external providers" in out and "$0.0040" in out
     assert "the server's external budget this month: none set ($0.0040 spent), so no request with a price" in out
+    assert "estimated" not in out  # these records were made before estimates were recorded
     lines = out.splitlines()
     first = lines.index("by provider")
     rows = lines[first + 3:first + 6]  # after the title, the header and its rule
@@ -109,3 +110,29 @@ def test_remote_usage_prints_the_same_report(tmp_path: Path, capsys: pytest.Capt
     assert "by provider" in out and "by key" not in out
     code, out, _ = _run(home, capsys, "remote", "usage", "--json")
     assert json.loads(out) == summary
+
+
+def test_the_report_shows_the_estimates_made_before_sending(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home = Home(tmp_path / "home")
+    ledger = _ledger(home)
+    ledger.record(UsageRecord(request_id="r6", key="laptop", model="hf-x", location="external", status=200,
+                              prompt_tokens=40, completion_tokens=10, cost_usd=0.0015, provider="hf",
+                              estimated_cost_usd=0.0021))
+    ledger.record(UsageRecord(request_id="r7", key="phone", model="big", location="external", status=200,
+                              prompt_tokens=40, completion_tokens=10, cost_usd=0.0004, provider="myendpoint",
+                              estimated_cost_usd=0.0009))
+    raw = [json.loads(line) for line in next(home.usage_dir.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()]
+    assert [r.get("estimated_cost_usd") for r in raw] == [None, None, None, None, None, 0.0021, 0.0009]
+    assert "estimated_cost_usd" not in raw[0]  # an answer of this server carries no estimate
+    summary = ledger.summary()
+    assert summary["estimated_requests"] == 2 and summary["estimated_cost_usd"] == pytest.approx(0.003)
+    assert summary["by_provider"]["hf"]["estimated_cost_usd"] == pytest.approx(0.0021)
+    assert "estimated_cost_usd" not in summary["by_provider"][THIS_SERVER]
+    code, out, _ = _run(home, capsys, "server", "usage")
+    assert code == 0 and "estimated before sending: $0.0030 for the 2 external requests that recorded an estimate" in out
+    lines = out.splitlines()
+    first = lines.index("by provider")
+    assert lines[first + 1].split()[-1] == "estimated"
+    rows = lines[first + 3:first + 6]
+    assert rows[0].split()[-1] == "$0.0021" and rows[2].split()[-1] == "-"  # hf, then this server: none
+
