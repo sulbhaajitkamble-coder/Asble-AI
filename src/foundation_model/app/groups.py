@@ -916,7 +916,7 @@ def build_providers(parser: argparse.ArgumentParser, group: Group) -> None:
 def _hub_client(args: argparse.Namespace) -> Any:
     from foundation_model.services.hub import HubClient
 
-    return HubClient(_home(args))
+    return HubClient(_home(args), notice=lambda text: print(text, file=sys.stderr))
 
 
 def _hub_print_page(page: Any, args: argparse.Namespace) -> int:
@@ -924,20 +924,41 @@ def _hub_print_page(page: Any, args: argparse.Namespace) -> int:
         _json(page.to_dict())
         return 0
     rows = [[m["id"], f"{m['downloads']:,}" if isinstance(m["downloads"], int) else "-",
-             m["likes"] if m["likes"] is not None else "-", (m["last_modified"] or "")[:10],
+             m["likes"] if m["likes"] is not None else "-", (m["last_modified"] or "")[:10], m["license"] or "-",
+             _size(m["size_bytes"]) if m["size_bytes"] is not None else "-",
              m["in_asble_catalog"] or ("gated" if m["gated"] else "")] for m in page.items]
-    print(_table(rows, ["model", "downloads", "likes", "updated", "asble"]) if rows else "no models found")
+    on_page = len(page.items) + sum(page.left_out.values())
+    if rows:
+        print(_table(rows, ["model", "downloads", "likes", "updated", "licence", "size", "asble"]))
+    elif page.filters and on_page:
+        print(f"none of the {on_page} models on this page of the Hub pass these filters")
+    else:
+        print("no models found")
+    if page.left_out:
+        reasons = ", ".join(f"{count} {reason}" for reason, count in sorted(page.left_out.items()))
+        print(f"\nleft out of this page of the Hub: {reasons}")
+        if page.left_out.get("too large") and "max_params" not in page.filters:
+            print("(the Hub cannot filter by size; --max-params, for example 2B, makes it send only smaller models)")
     print(f"\nfrom {page.source_url}" + (" (cached)" if page.cached else ""))
     if page.next_cursor:
-        print(f"more: asble hub search --cursor '{page.next_cursor}'")
-    print("Only models marked in the asble column can be installed (asble pull NAME); asble hub inspect ID says why.")
+        again = "".join(f" {flag} {value}" for flag, value in (("--license", getattr(args, "license", None)),
+                                                                 ("--max-size", getattr(args, "max_size", None)),
+                                                                 ("--max-params", getattr(args, "max_params", None)))
+                        if value)
+        print(f"more: asble hub search --cursor '{page.next_cursor}'{again}")
+    print("Size is the Hub's total of the model's safetensors files. Only models marked in the asble column can be "
+          "installed (asble pull NAME); asble hub inspect ID says why.")
     return 0
 
 
 def _hub_list(sort: str) -> Callable[[argparse.Namespace], int]:
     def run(args: argparse.Namespace) -> int:
-        page = _hub_client(args).models(category=args.query, sort=args.sort or sort, limit=args.limit,
-                                        cursor=args.cursor, refresh=args.refresh)
+        from foundation_model.services.hub import parse_count, parse_size
+
+        page = _hub_client(args).models(
+            category=args.query, sort=args.sort or sort, limit=args.limit, cursor=args.cursor, refresh=args.refresh,
+            license=args.license, max_bytes=parse_size(args.max_size) if args.max_size else None,
+            max_params=parse_count(args.max_params) if args.max_params else None)
         return _hub_print_page(page, args)
 
     return run
@@ -1014,6 +1035,12 @@ def build_hub(parser: argparse.ArgumentParser, group: Group) -> None:
         command.add_argument("--limit", type=int, default=20, help="models on the page (1-100)")
         command.add_argument("--cursor", help="the 'more' cursor of the previous page")
         command.add_argument("--refresh", action="store_true", help="ask the Hub again instead of the cache")
+        command.add_argument("--license", metavar="ID", help="only models under this licence, as the Hub writes it "
+                             "(apache-2.0, mit, llama3.1, ...)")
+        command.add_argument("--max-size", metavar="SIZE", help="only models whose safetensors files total at most "
+                             "this (4GB, 500MB), checked on each page; models without safetensors files are left out")
+        command.add_argument("--max-params", metavar="COUNT", help="only models with at most this many parameters "
+                             "(3B, 500M); the Hub filters by it, so pages stay full")
     inspect = _cmd(sub, group, "inspect", "One model: licence, size, files, revision, and whether Asble can run it.",
                    _hub_inspect, json_output=True)
     inspect.add_argument("model_id")

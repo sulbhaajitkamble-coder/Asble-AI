@@ -147,7 +147,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | C | VPS | `vps audit` (read-only; run it on the server) | IMPLEMENTED |
 | C | UPDATE | `update` (`--check`, `--rollback`, `--reinstall`): the Linux installer's code, after showing what changes; run it with sudo | IMPLEMENTED |
 | D | MODELS (`model`, alias `registry`) | `models`, `pull`, `rm`, `info`, `default`, `doctor`, `bench`, `model registry`, `model verify` | IMPLEMENTED |
-| E | MODEL HUB | `hub search`, `trending`, `popular`, `recent`, `inspect`, `providers`, `collections`, `favorites` | IMPLEMENTED |
+| E | MODEL HUB | `hub search`, `trending`, `popular`, `recent` (`--license`, `--max-params`, `--max-size`), `inspect`, `providers`, `collections`, `favorites`; a 429 from the Hub is sent again once after the wait it asks for ([HUGGINGFACE_HUB.md](HUGGINGFACE_HUB.md)) | IMPLEMENTED |
 | F | PROFILES (`profile`, alias `profiles`) | `profile list`, `show`, `use`, `configure`, `create`, `delete` | IMPLEMENTED |
 | G | ROUTER | `router show`, `explain`, `set`, `external on\|off`, `kill-switch on\|off` | IMPLEMENTED |
 | H | PROVIDERS | `providers list`, `add`, `remove`, `token`, `models` | PARTIALLY IMPLEMENTED (no live paid provider tested) |

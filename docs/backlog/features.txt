@@ -85,12 +85,12 @@ Cache with expiry | Keep Hub answers for an hour | Fewer requests, and short off
 Refresh on demand | --refresh skips the cache | Fresh results when needed | | S | | P3 | --refresh always makes a request | I
 Compatibility check | Compare a model's architecture and files with the importers | Never assume a model will load | interop/ | M | | P0 | Unsupported architectures are labelled unsupported | I
 From Hub to catalog | Turn an inspected model into a pinned catalog entry after review | More models without blind downloads | REGISTRY | L | The owner reviews licence, size and files | P2 | A reviewed model gets pinned hashes and a catalog entry | N
-Licence filter | Filter results by licence | Find models the owner may use | | S | | P2 | --license apache-2.0 returns only Apache-2.0 models | N
-Size filter | Filter results by parameters or file size | Find models that fit the VPS | | S | | P2 | --max-size 4GB returns only smaller models | N
+Licence filter | Filter results by licence | Find models the owner may use | | S | | P2 | --license apache-2.0 returns only Apache-2.0 models | I
+Size filter | Filter results by parameters or file size | Find models that fit the VPS | | S | | P2 | --max-size 4GB returns only smaller models | I
 Gated model notice | Mark models that require accepting terms first | No failed downloads | | S | | P2 | Gated models are marked in lists and in inspect | I
 Model card summary | Show the start of a model's card | Know what a model is for | | S | Card text is untrusted content | P3 | `asble hub inspect` shows the card's first paragraph | N
 Mirror support | Use HF_ENDPOINT for a mirror | Works where huggingface.co is blocked | | S | Pinned hashes are still checked | P2 | A pull works from a real mirror | P
-Back-off on Hub rate limits | Wait and retry when the Hub answers 429 (today a 429 gives a clear message) | A polite client | | S | | P2 | A 429 is retried after the time the Hub asks for | N
+Back-off on Hub rate limits | Wait and retry when the Hub answers 429 (today a 429 gives a clear message) | A polite client | | S | | P2 | A 429 is retried after the time the Hub asks for | I
 Hub token for private models | Use a token for private or gated models | Reach the owner's private repositories | | M | The token stays in credentials/ and goes only to the Hub | P3 | A private repository lists with a token and never without | N
 
 == ENGINE: Inference engine

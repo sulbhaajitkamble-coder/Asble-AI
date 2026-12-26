@@ -167,6 +167,14 @@ file at the source changed.
 **`no model called 'NAME' in the catalog`.** Only reviewed models can be installed: `asble models` lists
 them. `asble hub inspect ORG/MODEL` says whether a Hugging Face model is supported.
 
+**`the Hub is rate-limiting these requests and asks to wait ...`.** The Hugging Face Hub limits how many
+requests one address sends. Asble already waited once, or the Hub asked for more than a minute. Wait
+the time it names and try again; answers asked for in the last hour still come from the cache.
+
+**`asble hub search ... --max-size 4GB` shows no models.** The Hub cannot filter by size, so the size is
+checked on each page after it arrives, and a page can hold none that fit. Follow the `more` line, or add
+`--max-params` (for example `2B`), which the Hub filters by itself.
+
 **A profile answers with another model.** The profile's own model is not installed or does not fit, so
 a fallback answered. The answer says so ("fallback, because ..."). Install the model (`asble pull NAME`),
 or see `asble profile show NAME`.
