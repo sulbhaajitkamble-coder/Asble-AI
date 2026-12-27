@@ -177,6 +177,26 @@ goes to stderr, so that the output stays the JSON alone. The usage ledger record
 `asble remote usage`, or `asble server usage` on the server. An external answer is never presented
 as one from your server.
 
+## A budget for each provider
+
+The router's `monthly_budget_usd` limits what all providers together may cost in a month. A
+provider can also have a limit of its own, inside that one:
+
+```bash
+asble providers add myendpoint --monthly-budget 2
+```
+
+A request that would take `myendpoint` past $2 this month (what the usage ledger recorded for it
+since the month began, in UTC, plus this request's estimate) is not sent there: the profile's next
+candidate takes it, or it is refused with the reason. Both limits apply, so the lower one decides. A
+provider with a budget of its own needs its prices (`--price-in`, `--price-out`), even when
+`allow_unknown_cost` is on, because its cost could not be checked otherwise. A request sent once
+more after a refusal is checked again. `asble providers list` and `asble router show` show each
+provider's own budget and what was spent there this month; `--no-monthly-budget` removes it, and
+the router's budget then applies alone. As with the monthly budget, the amounts are the estimates
+made from your prices, not the provider's bill, and each check counts what was recorded before the
+request: requests running at the same moment do not count against each other.
+
 ## Where the money goes
 
 ```bash

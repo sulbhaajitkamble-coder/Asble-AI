@@ -193,7 +193,7 @@ Privacy notice | Say plainly that text was sent to a provider | Informed consent
 Live provider test | Send one small budgeted request to each provider kind | Check costs against the provider's bill | owner approval | S | Spends money; needs approval | P1 | Recorded cost matches the provider's bill | N
 Provider health check | Check whether a provider answers before routing | Fewer failed requests | | S | | P2 | An unreachable provider is skipped with a reason | I
 Price updates | Keep the price table current | Accurate budgets | | S | | P2 | Prices carry the date they were checked | N
-Budget per provider | Separate budgets for each provider | Finer spending control | | S | | P3 | A provider over its own budget is refused | N
+Budget per provider | Separate budgets for each provider | Finer spending control | | S | | P3 | A provider over its own budget is refused | I
 Retry with back-off | Retry provider errors 429 and 5xx with back-off | Fewer failures | | S | Retries must respect the budget | P2 | A 503 is retried once, within budget | I
 Endpoint guide | Document dedicated endpoints | Owners can add their own | docs/INFERENCE_PROVIDERS.md | S | | P2 | The guide covers adding and removing an endpoint | I
 External label in the API | Route information says location external | Clients can show it | API | S | | P0 | asble.route.location is external for provider answers | I

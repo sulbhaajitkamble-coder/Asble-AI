@@ -345,7 +345,7 @@ class ServerContext:
                                                idle_unload_seconds=float(settings.idle_unload_minutes) * 60)
         self.provider_health = ProviderHealth()  # providers that just failed to answer are passed over for a while
         self.router = Router(home, memory_check=self.manager.memory_check, spent_usd=self.usage.spent_usd,
-                             health=self.provider_health)
+                             health=self.provider_health, spent_by_provider=self.usage.spent_by_provider)
         self.limiter = RateLimiter(settings.requests_per_minute, burst=max(3, settings.requests_per_minute))
         self.auth_failures = RateLimiter(settings.auth_failures_per_minute, burst=settings.auth_failures_per_minute)
         self.auth_blocks = FailureBlocker(settings.auth_block_failures, AUTH_BLOCK_WINDOW_SECONDS,
@@ -1258,7 +1258,9 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         providers = ctx.router.providers
         return {"policy": asdict(ctx.router.policies.policy()), "kill_switch": kill_switch_active(ctx.home),
                 "spent_usd_this_month": round(ctx.usage.spent_usd(), 6),
-                "providers": [c.public(providers.token(c) is not None) for c in providers.all().values()],
+                "providers": [{**c.public(providers.token(c) is not None),
+                               "spent_usd_this_month": round(ctx.usage.spent_by_provider(c.name), 6)}
+                              for c in providers.all().values()],
                 "health": ctx.provider_health.report()}
 
     async def server_figures() -> dict[str, Any]:

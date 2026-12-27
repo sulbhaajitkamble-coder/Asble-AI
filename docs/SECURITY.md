@@ -283,7 +283,8 @@ server log.
   root's, so the service cannot change what it runs.
 * **External providers.** Off by default. A request leaves the server only when external routing is
   on, the provider is allowed and has a token, the request consents, the estimated cost fits the
-  per-request limit and the month's budget, and the kill switch (`asble router kill-switch on` or
+  per-request limit, the month's budget and the provider's own monthly budget when it has one, and
+  the kill switch (`asble router kill-switch on` or
   `ASBLE_EXTERNAL_DISABLED=1`) is off. Every external answer says it is external and billable.
   Tokens are kept in `credentials/` (mode 600) and never printed.
 * **Keys stay on the server.** Before a conversation goes to an external provider, every

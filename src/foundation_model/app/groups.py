@@ -722,12 +722,17 @@ def build_profile(parser: argparse.ArgumentParser, group: Group) -> None:
 def _router_show(args: argparse.Namespace) -> int:
     from dataclasses import asdict
 
+    from foundation_model.services.providers import ProviderStore
     from foundation_model.services.router import RouterStore, kill_switch_active
     from foundation_model.services.usage import UsageLedger
 
     home = _home(args)
+    ledger = UsageLedger(home.usage_dir)
     data: dict[str, Any] = {"policy": asdict(RouterStore(home).policy()), "kill_switch": kill_switch_active(home),
-            "spent_usd_this_month": round(UsageLedger(home.usage_dir).spent_usd(), 6),
+            "spent_usd_this_month": round(ledger.spent_usd(), 6),
+            "provider_budgets": [{"provider": c.name, "monthly_budget_usd": c.monthly_budget_usd,
+                                  "spent_usd_this_month": round(ledger.spent_by_provider(c.name), 6)}
+                                 for c in ProviderStore(home).all().values() if c.monthly_budget_usd is not None],
             "note": "rule-based routing: the order below is tried step by step, and every answer says why"}
     if args.json:
         _json(data)
@@ -738,6 +743,9 @@ def _router_show(args: argparse.Namespace) -> int:
     print(f"external routing     {state}")
     print(f"consent per request  {'required' if policy['confirm_each_request'] else 'not required'}")
     print(f"monthly budget       ${policy['monthly_budget_usd']:.2f} (spent ${data['spent_usd_this_month']:.4f})")
+    for own in data["provider_budgets"]:
+        print(f"  {own['provider']:<18} its own {_dollars(own['monthly_budget_usd'])} a month "
+              f"(spent ${own['spent_usd_this_month']:.4f})")
     print(f"per request          at most ${policy['max_cost_per_request_usd']:.4f} and "
           f"{policy['max_tokens_per_request']} tokens")
     print(f"unknown prices       {'allowed' if policy['allow_unknown_cost'] else 'refused'}")
@@ -748,10 +756,13 @@ def _router_show(args: argparse.Namespace) -> int:
 def _router_explain(args: argparse.Namespace) -> int:
     from foundation_model.services.manager import ModelManager
     from foundation_model.services.router import Router
+    from foundation_model.services.usage import UsageLedger
 
     home = _home(args)
     manager = ModelManager(home.store)
-    decision = Router(home, memory_check=manager.memory_check).decide(
+    ledger = UsageLedger(home.usage_dir)
+    decision = Router(home, memory_check=manager.memory_check, spent_usd=ledger.spent_usd,
+                      spent_by_provider=ledger.spent_by_provider).decide(
         args.model, [{"role": "user", "content": " ".join(args.text)}],
         consent_external=args.allow_external and not args.private, private=args.private)
     data = decision.public(here="this computer")
@@ -836,19 +847,35 @@ def build_router(parser: argparse.ArgumentParser, group: Group) -> None:
 
 
 # ======================================================================================== H PROVIDERS
+def _dollars(value: Any) -> str:
+    """A stored amount of dollars, such as ``$2.00``, or what is wrong with it (a file edited by hand)."""
+    try:
+        amount = float(value)
+    except (TypeError, ValueError):
+        amount = float("nan")
+    return f"${amount:.2f}" if amount == amount and abs(amount) != float("inf") else "not a number"
+
+
 def _providers_list(args: argparse.Namespace) -> int:
     from foundation_model.services.providers import ProviderStore
+    from foundation_model.services.usage import UsageLedger
 
-    store = ProviderStore(_home(args))
-    rows = [c.public(store.token(c) is not None) for c in store.all().values()]
+    home = _home(args)
+    store = ProviderStore(home)
+    ledger = UsageLedger(home.usage_dir)
+    rows = [{**c.public(store.token(c) is not None), "spent_usd_this_month": round(ledger.spent_by_provider(c.name), 6)}
+            for c in store.all().values()]
     if args.json:
         _json(rows)
         return 0
     table = [[r["name"], r["kind"], r["base_url"], r["token"], r["default_model"] or "-",
               "free" if not r["billable"] else (f"${r['price_in_per_mtok']}/${r['price_out_per_mtok']} per M tokens"
                                                 if r["price_in_per_mtok"] is not None else "price not set"),
+              (f"${r['spent_usd_this_month']:.4f} of {_dollars(r['monthly_budget_usd'])}"
+               if r["monthly_budget_usd"] is not None else "-"),
               "yes" if r["enabled"] else "no", r["privacy_url"] or "not recorded"] for r in rows]
-    print(_table(table, ["name", "kind", "base URL", "token", "default model", "price", "enabled", "data-use policy"]))
+    print(_table(table, ["name", "kind", "base URL", "token", "default model", "price", "own budget this month",
+                         "enabled", "data-use policy"]))
     print("\nNothing is sent to a provider unless external routing is on (asble router show).")
     return 0
 
@@ -860,12 +887,16 @@ def _providers_add(args: argparse.Namespace) -> int:
     store = ProviderStore(home)
     existing = store.all().get(args.name)
     config = existing or ProviderConfig(name=args.name, kind=args.kind or "openai-compatible")
+    if args.monthly_budget is not None and args.no_monthly_budget:
+        raise PlatformError("--monthly-budget and --no-monthly-budget cannot be given together")
     for attr, value in (("base_url", args.url), ("default_model", args.model), ("token_env", args.token_env),
                         ("price_in_per_mtok", args.price_in), ("price_out_per_mtok", args.price_out),
                         ("timeout_seconds", args.timeout), ("kind", args.kind), ("privacy_url", args.privacy_url),
-                        ("data_use", args.data_use)):
+                        ("data_use", args.data_use), ("monthly_budget_usd", args.monthly_budget)):
         if value is not None:
             setattr(config, attr, value)
+    if args.no_monthly_budget:
+        config.monthly_budget_usd = None
     if args.free:
         config.billable = False
     if args.disable:
@@ -874,8 +905,8 @@ def _providers_add(args: argparse.Namespace) -> int:
         config.enabled = True
     store.save(config)
     given = [name for name in ("url", "kind", "model", "price_in", "price_out", "token_env", "timeout", "privacy_url",
-                               "data_use") if getattr(args, name) is not None]
-    given += [name for name in ("free", "enable", "disable") if getattr(args, name)]
+                               "data_use", "monthly_budget") if getattr(args, name) is not None]
+    given += [name for name in ("free", "enable", "disable", "no_monthly_budget") if getattr(args, name)]
     record_change(home, "providers add", provider=config.name, created=existing is None, settings=sorted(given))
     print(f"saved provider {config.name} ({config.base_url}); set its token with: asble providers token {config.name}")
     return 0
@@ -970,6 +1001,10 @@ def build_providers(parser: argparse.ArgumentParser, group: Group) -> None:
     add.add_argument("--disable", action="store_true")
     add.add_argument("--privacy-url", help="the provider's data-use policy (https://), shown before routing is on")
     add.add_argument("--data-use", help="one line of what that policy says (kept, used for training, ...)")
+    add.add_argument("--monthly-budget", type=float, metavar="USD",
+                     help="this provider's own limit a month, in US dollars, inside the router's monthly budget")
+    add.add_argument("--no-monthly-budget", action="store_true",
+                     help="remove this provider's own limit (the router's monthly budget still applies)")
     remove = _cmd(sub, group, "remove", "Remove a provider and its stored token.", _providers_remove)
     remove.add_argument("name")
     token = _cmd(sub, group, "token", "Store a provider's token (typed, not shown; or --stdin).", _providers_token)

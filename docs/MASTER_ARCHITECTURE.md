@@ -62,7 +62,8 @@ decision lists every step it tried, and why each one was passed over:
 4. `fallback`: the profile's other models on this server, in order;
 5. `external`: the profile's external models (Hugging Face Inference Providers or a dedicated endpoint),
    **only if** external routing is on, the provider is allowed and has a token, the request consents,
-   and the estimated cost fits the per-request limit and the month's budget;
+   and the estimated cost fits the per-request limit, the month's budget and the provider's own
+   monthly budget when it has one;
 6. otherwise, an error that says what is missing.
 
 The order can be configured. External routing is off by default, and the kill switch

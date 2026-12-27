@@ -15,8 +15,10 @@ A model on this server is eligible when it is installed and fits in free memory.
 model is eligible only when **all** of these hold: the kill switch is off, external routing is on,
 the provider is configured, enabled and allowed, a token is set, the request consented (unless
 the owner turned per-request consent off), the price is known (or unknown prices are allowed),
-and the estimated cost fits the per-request limit and the month's remaining budget; and the
-provider is not passed over for having just failed to answer (:mod:`.provider_health`).  A private
+and the estimated cost fits the per-request limit and the month's remaining budget, and the
+provider's own monthly budget when it has one (a provider with its own budget and no price is
+refused: its cost could not be checked); and the provider is not passed over for having just failed
+to answer (:mod:`.provider_health`).  A private
 request (``private``, from a conversation marked private) never goes to an external model, whatever
 the policy and the consent say: it is answered on this server or not at all.
 
@@ -27,6 +29,7 @@ the decision says so (``fallback: true``), and clients show it.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from collections.abc import Callable, Sequence
@@ -186,7 +189,8 @@ def _approx_tokens(messages: Sequence[Any]) -> int:
 class Router:
     def __init__(self, home: Home, *, memory_check: Callable[[InstalledModel, int], tuple[int, int]] | None = None,
                  spent_usd: Callable[[], float] | None = None, headroom: float = 0.9,
-                 health: ProviderHealth | None = None) -> None:
+                 health: ProviderHealth | None = None,
+                 spent_by_provider: Callable[[str], float] | None = None) -> None:
         self.home = home
         self.store: Store = home.store
         self.profiles = ProfileStore(home)
@@ -194,6 +198,7 @@ class Router:
         self.providers = ProviderStore(home)
         self.memory_check = memory_check
         self.spent_usd = spent_usd or (lambda: 0.0)
+        self.spent_by_provider = spent_by_provider or (lambda name: 0.0)  # this month, for a provider's own budget
         self.headroom = headroom
         self.health = health or ProviderHealth()  # the server shares one with its requests
 
@@ -274,6 +279,9 @@ class Router:
             if spent + cost > policy.monthly_budget_usd:
                 return None, (f"the monthly budget would be exceeded (spent ${spent:.4f} of "
                               f"${policy.monthly_budget_usd:.2f}; this request: about ${cost:.4f})")
+        over = self._over_own_budget(config, cost)
+        if over:
+            return None, over
         down = self.health.down(name)
         if down is not None:
             last = "the last request" if down.failures == 1 else f"the last {down.failures} requests"
@@ -282,6 +290,26 @@ class Router:
         return {"provider": name, "model": model, "config": config, "cost": cost,
                 "billable": config.billable, "max_tokens": tokens}, \
             f"{name} is configured and allowed; estimated cost {'unknown' if cost is None else f'${cost:.4f}'}"
+
+    def _over_own_budget(self, config: ProviderConfig, cost: float | None) -> str | None:
+        """Why a request of about ``cost`` dollars does not fit the provider's own monthly budget, or None."""
+        if config.monthly_budget_usd is None:
+            return None
+        try:  # the settings file may have been edited by hand: a limit that is not a number refuses
+            budget = float(config.monthly_budget_usd)
+        except (TypeError, ValueError):
+            budget = math.nan
+        if not math.isfinite(budget) or budget < 0:
+            return (f"provider {config.name}'s own monthly budget in its settings is not a number of dollars; set it "
+                    f"again with: asble providers add {config.name} --monthly-budget USD")
+        if cost is None:
+            return (f"provider {config.name} has its own monthly budget (${budget:.2f}), but its price is not "
+                    "configured, so the cost cannot be checked against it")
+        spent = self.spent_by_provider(config.name)
+        if spent + cost > budget:
+            return (f"provider {config.name}'s own monthly budget would be exceeded (spent ${spent:.4f} of "
+                    f"${budget:.2f}; this request: about ${cost:.4f})")
+        return None
 
     def may_send_again(self, decision: RouteDecision) -> str | None:
         """Why an external request the provider refused for a moment may not be sent once more, or None.
@@ -298,18 +326,21 @@ class Router:
         if policy.allowed_providers and decision.provider not in policy.allowed_providers:
             return f"provider {decision.provider} is no longer in allowed_providers"
         try:
-            if not self.providers.get(decision.provider).enabled:
-                return f"provider {decision.provider} has been disabled"
+            config = self.providers.get(decision.provider)
         except PlatformError as exc:
             return str(exc)
+        if not config.enabled:
+            return f"provider {decision.provider} has been disabled"
         cost = decision.estimated_cost_usd
         if cost is None:
+            if config.monthly_budget_usd is not None:
+                return self._over_own_budget(config, None)
             return None if policy.allow_unknown_cost or not decision.billable else "unknown costs are not allowed"
         spent = self.spent_usd()
         if spent + cost > policy.monthly_budget_usd:
             return (f"the monthly budget would be exceeded (spent ${spent:.4f} of ${policy.monthly_budget_usd:.2f}; "
                     f"this request: about ${cost:.4f})")
-        return None
+        return self._over_own_budget(config, cost)
 
     # ------------------------------------------------------------------ deciding
     def decide(self, requested: str | None, messages: Sequence[Any], *, consent_external: bool = False,

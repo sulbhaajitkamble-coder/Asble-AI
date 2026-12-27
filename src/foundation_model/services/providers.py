@@ -34,6 +34,7 @@ over for a while (:mod:`.provider_health`).
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -75,6 +76,7 @@ RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 529})  # refused for a mome
 DOWN_STATUSES = RETRY_STATUSES - {429}  # failing, not only busy: the provider is passed over for a while
 DEFAULT_RETRY_WAIT = 2.0  # seconds, when the provider names no time
 MAX_RETRY_WAIT = 20.0  # someone is waiting for the answer: a longer wait is reported, not waited for
+MAX_BUDGET_USD = 1_000_000.0  # a provider's own monthly budget: a typing mistake beyond this is refused
 
 
 class ProviderError(PlatformError):
@@ -133,6 +135,7 @@ class ProviderConfig:
     headers: dict[str, str] = field(default_factory=dict)
     privacy_url: str | None = None  # the provider's own data-use policy
     data_use: str | None = None  # one line of what that policy says, as the owner (or Hugging Face) put it
+    monthly_budget_usd: float | None = None  # this provider's own limit, within the router's monthly budget
 
     @property
     def host(self) -> str:
@@ -197,6 +200,14 @@ class ProviderStore:
             config.privacy_url = check_privacy_url(config.privacy_url)
         if config.data_use:
             config.data_use = check_data_use(config.data_use)
+        if config.monthly_budget_usd is not None:
+            try:
+                budget = float(config.monthly_budget_usd)
+            except (TypeError, ValueError):  # a value edited by hand into the settings file
+                budget = math.nan
+            if not math.isfinite(budget) or not 0 <= budget <= MAX_BUDGET_USD:
+                raise PlatformError(f"a provider's monthly budget is from 0 to {MAX_BUDGET_USD:g} US dollars")
+            config.monthly_budget_usd = budget
         data = self._data()
         values = {k: v for k, v in asdict(config).items() if k != "name"}
         if config.name == "hf":  # Hugging Face's own statement stays the built-in one unless the owner changes it

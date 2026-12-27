@@ -85,6 +85,7 @@ class UsageLedger:
         self.directory = directory
         self._lock = threading.Lock()
         self._spent: dict[str, float] = {}  # month -> external spending, loaded lazily
+        self._spent_by: dict[str, dict[str, float]] = {}  # month -> provider -> its spending, loaded lazily
 
     def _path(self, month: str) -> Path:
         return self.directory / f"{month}.jsonl"
@@ -100,6 +101,9 @@ class UsageLedger:
             append_private_line(self._path(month), line)
             if month in self._spent:
                 self._spent[month] += record.cost_usd
+            if month in self._spent_by and record.provider:
+                by = self._spent_by[month]
+                by[record.provider] = by.get(record.provider, 0.0) + record.cost_usd
 
     def prune(self, keep_months: int, *, now: float | None = None) -> list[str]:
         """Delete the month files older than the newest ``keep_months`` months, the current month
@@ -119,6 +123,7 @@ class UsageLedger:
                 if number is not None and number < first_kept:
                     path.unlink(missing_ok=True)
                     self._spent.pop(path.stem, None)
+                    self._spent_by.pop(path.stem, None)
                     removed.append(path.stem)
         return removed
 
@@ -145,6 +150,19 @@ class UsageLedger:
             if month not in self._spent:
                 self._spent[month] = sum(float(r.get("cost_usd") or 0.0) for r in self.records(month))
             return self._spent[month]
+
+    def spent_by_provider(self, provider: str, month: str | None = None) -> float:
+        """What was spent this month at one external provider (the check of its own budget)."""
+        month = month or month_of()
+        with self._lock:
+            if month not in self._spent_by:
+                by: dict[str, float] = {}
+                for row in self.records(month):
+                    name = str(row.get("provider") or "")
+                    if name:
+                        by[name] = by.get(name, 0.0) + float(row.get("cost_usd") or 0.0)
+                self._spent_by[month] = by
+            return self._spent_by[month].get(provider, 0.0)
 
     def last_use(self, keys: Iterable[_KeyLike], seconds: Callable[[str], float]) -> dict[str, float]:
         """When each key last made a request, by key id, read from the newest month back; a key without
