@@ -233,13 +233,27 @@ server log.
   log records security events (`server_started`, `server_stopped`, `auth_failed`, `address_blocked`, `scope_denied`,
   `admin_load`, `admin_unload`, `profile_selected`, `external_request`, `external_retry`, `preload_failed`,
   `preload_skipped`, `model_loaded`, `model_unloaded` (with `reason: idle` after an idle unload),
-  and `key_created` and `key_revoked` from `asble server keys`) and never a key, a
+  `key_created` and `key_revoked` from `asble server keys`, and `admin_command` for a change made
+  with a command on the server itself) and never a key, a
   token or prompt text. Entries name the API key involved by its name (`key_name`). A refused key
   that was once real, revoked or expired, is named in its `auth_failed` entry: a retired key still in
   use may have been copied. The usage ledger records each request's key id, from which
   `asble server keys list` shows when each key was last used. Events written while answering a
   request carry its `request_id` (the response's `X-Request-ID`). `asble server logs` searches the
   current and rotated files by kind, time and key name; the admin API takes the same filters.
+  An `admin_command` entry is written by these commands when they change something on a machine
+  that runs the server: `asble server config --set/--unset`, `profile use/configure/create/delete`,
+  `router set/external/kill-switch`, `providers add/remove/token`, `storage clean`, `backup create`
+  and `restore`, `plugins trust/untrust`, and `asble pull`, `rm` and `default`. It names the action and
+  what it changed, by name only (`settings: ["monthly_budget_usd"]`, never the new value, a URL or a
+  token), and who ran it: `user`, the account (root's `asble` commands run as `asble`), `login`, the
+  account logged in at the terminal when that is another one, and `sudo_user` when sudo was used.
+  The last two are what the machine says, and anyone who can run the command can set `SUDO_USER`.
+  A command that is refused, or that changes nothing (a no to its question, a token that was not
+  stored), writes nothing. Root never writes into a log that belongs to another account: a file it
+  created there could no longer be written by the server, so the change is made and the command
+  says it was not recorded. A computer that runs no server (no `server/` folder in its ASBLE_HOME)
+  gets no audit log from these commands.
   Both are kept until you set `usage_retention_months` and `audit_retention_days`; then the server
   deletes older months and events at start and every six hours, and records `retention_applied`
   with the counts (see [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md)). With `audit_journal` (off by default)

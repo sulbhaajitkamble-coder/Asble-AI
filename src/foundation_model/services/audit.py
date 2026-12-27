@@ -5,8 +5,9 @@ Events include server start and stop, rejected keys (with the client address and
 characters of what was sent, never the whole key), addresses blocked after repeated failures
 (``address_blocked``), key creation and revocation (``asble server
 keys create`` and ``revoke``), model loads, profile changes, router changes, external requests, the
-kill switch, and tool calls (``tool_call``: the tool and what was decided, never the arguments or the
-result; ``asble tools log`` lists them).  An entry names the API key involved as ``key_name``: a field called ``key``, like
+kill switch, tool calls (``tool_call``: the tool and what was decided, never the arguments or the
+result; ``asble tools log`` lists them), and changes made with commands on the server itself
+(``admin_command``, :func:`admin_command`).  An entry names the API key involved as ``key_name``: a field called ``key``, like
 every field whose name says it could hold a secret, is dropped.  Events written while the server
 answers a request carry its ``request_id``, the value of the response's ``X-Request-ID`` header.
 
@@ -43,6 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation_model.services.paths import (
+    Home,
     PlatformError,
     append_private_line,
     file_lock,
@@ -50,7 +52,8 @@ from foundation_model.services.paths import (
     write_private_text,
 )
 
-__all__ = ["JOURNAL_SOCKET", "AuditLog", "check_kinds", "journal_datagram", "parse_since", "redact"]
+__all__ = ["JOURNAL_SOCKET", "AuditLog", "actor", "admin_command", "check_kinds", "journal_datagram", "parse_since",
+           "redact"]
 
 _SECRET_FIELDS = {"token", "key", "api_key", "authorization", "password", "secret", "hf_token", "content", "prompt",
                   "messages"}
@@ -289,3 +292,84 @@ class AuditLog:
             if since is not None and newest is not None and newest < since:
                 break
         return found[::-1]
+
+
+# ---------------------------------------------------------------------------------- commands on the server
+def _effective_uid() -> int | None:
+    """This process's effective user id (None on Windows)."""
+    geteuid = getattr(os, "geteuid", None)
+    return geteuid() if geteuid is not None else None
+
+
+def _account_name(uid: int) -> str | None:
+    try:
+        import pwd
+    except ImportError:  # Windows
+        return None
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+
+
+def actor() -> dict[str, str]:
+    """Who runs this command, as far as this machine can tell: ``user``, the account it runs as; ``login``,
+    the account logged in at its terminal, when that is another one (on the Asble server, root's
+    ``asble`` commands run as the server's own account); ``sudo_user``, the account that ran sudo, from
+    sudo's own variable.  Anyone who can run the command can also set that variable: it is a hint."""
+    found: dict[str, str] = {}
+    uid = _effective_uid()
+    user = _account_name(uid) if uid is not None else None
+    if user is None:
+        import getpass
+
+        with contextlib.suppress(OSError, KeyError, ImportError):
+            user = getpass.getuser()
+    if user:
+        found["user"] = user
+    with contextlib.suppress(OSError):  # no terminal (a timer, a pipe from a service)
+        login = os.getlogin()
+        if login and login != user:
+            found["login"] = login
+    sudo_user = os.environ.get("SUDO_USER", "").strip()
+    if sudo_user:
+        found["sudo_user"] = sudo_user
+    return found
+
+
+def _owner(path: Path) -> int | None:
+    """The user id that owns ``path``, or the nearest folder above it that exists."""
+    for candidate in (path, *path.parents):
+        try:
+            return candidate.stat().st_uid
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+    return None
+
+
+def admin_command(home: Home, action: str, **fields: Any) -> str | None:
+    """Record a change made with a command on this machine (``action``, such as ``profile use``, and
+    ``fields``) as an ``admin_command`` event in the audit log, with who ran it (:func:`actor`), when
+    ``home`` holds a server's files (``server/``); a home that runs no server gets no log.  The fields
+    are names and counts: callers never pass a setting's value, a URL or a token.
+
+    Returns None, or why nothing was recorded, as a sentence for the user.  Root does not write into a log
+    that belongs to another account (the server's): a file it created there, the log or a rotated one,
+    would keep the server from writing its log."""
+    if not home.server_dir.is_dir():
+        return None
+    log = AuditLog(home.audit_dir)
+    if _effective_uid() == 0:
+        owner = _owner(log.path)
+        if owner is not None and owner != 0:
+            name = _account_name(owner) or f"user {owner}"
+            return (f"this change was not recorded in the audit log: {home.audit_dir} belongs to {name}, and a file "
+                    f"that root writes there would keep the server from writing its log; run the command as {name} "
+                    "(on the Asble server, the asble command does that for root)")
+    try:
+        log.event("admin_command", **{"action": action, **fields, **actor()})
+    except OSError as exc:
+        return f"this change was not recorded in the audit log: {exc}"
+    return None

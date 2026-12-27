@@ -91,6 +91,14 @@ conversation. Search it by kind of event, time and key:
 sudo asble server logs --kind auth_failed --since 1d
 ```
 
+Changes made with `asble` commands on the server (a profile chosen, a setting or provider changed,
+a model pulled or removed, a backup made) are `admin_command` entries, with who ran the command and
+the names of what changed, never the values ([SECURITY.md](SECURITY.md) lists the commands):
+
+```bash
+sudo asble server logs --kind admin_command --since 1w
+```
+
 `--kind` can be repeated; `--since` takes `30m`, `12h`, `1d` or `2w` back from now, or a UTC date or
 time; `--key NAME` keeps the events naming that key; `-n 100` shows more (40 by default, the newest).
 The search reads the rotated files (`audit.1.jsonl` to `audit.5.jsonl`) too. Real output from a scratch

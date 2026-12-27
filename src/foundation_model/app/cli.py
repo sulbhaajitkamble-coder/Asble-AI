@@ -370,10 +370,16 @@ def cmd_pull(args: argparse.Namespace, store: Store, screen: Any) -> int:
         return 2
     if _engine_missing(screen):  # converting a download needs it; do not download gigabytes first
         return 1
+    there_before = {copy.path for copy in store.installed()}
     installed = offer_pull(screen, store, model, precision=args.precision, assume_yes=args.yes,
                            keep_download=args.keep_download, with_adapter=not args.no_adapter)
     if installed is None:
         return 1
+    if installed.path not in there_before:
+        from foundation_model.app.groups import record_change
+        from foundation_model.services.paths import Home
+
+        record_change(Home.of(store), "pull", warn=screen.warn, model=installed.name, precision=installed.precision)
     alias = model.aliases[0] if model.aliases else model.name
     screen.note(f"Chat with it: asble -{alias}")
     return 0

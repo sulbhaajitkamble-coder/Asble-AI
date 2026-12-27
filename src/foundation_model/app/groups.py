@@ -78,6 +78,21 @@ def _home(args: argparse.Namespace) -> Home:
     return Home(args.home) if getattr(args, "home", None) else Home()
 
 
+def record_change(home: Home, action: str, *, warn: Callable[[str], Any] | None = None, **fields: Any) -> None:
+    """Record a change just made with a command in the server's audit log (an ``admin_command`` event) when
+    this home runs a server.  ``fields`` are names and counts, never a value that could be a secret.  When
+    it cannot be recorded, say so (``warn``, else on stderr): the change itself stands."""
+    from foundation_model.services.audit import admin_command
+
+    note = admin_command(home, action, **fields)
+    if note is None:
+        return
+    if warn is not None:
+        warn(note)
+    else:
+        print(f"asble: {note}", file=sys.stderr)
+
+
 def _soft(stream: Any, args: argparse.Namespace) -> tuple[str, str]:
     """The codes around secondary text on a terminal (the route, the reasoning, a footer): dim, or italic in
     the high-contrast theme, where nothing is dim; none when ``stream`` is not a terminal."""
@@ -230,8 +245,10 @@ def _server_config(args: argparse.Namespace) -> int:
             if name not in current:
                 raise PlatformError(f"no setting {name!r}")
             current[name] = getattr(PlatformSettings(), name)
-        current.update(_pairs(args.set or []))
+        changes = _pairs(args.set or [])
+        current.update(changes)
         save_settings(home, PlatformSettings(**current))
+        record_change(home, "server config", settings=sorted({*changes, *(args.unset or [])}))
         print("saved; restart the server to use it (sudo systemctl restart asble-server)")
     data = asdict(load_settings(home))
     if args.json or not (args.set or args.unset):
@@ -638,7 +655,9 @@ def _profile_show(args: argparse.Namespace) -> int:
 def _profile_use(args: argparse.Namespace) -> int:
     from foundation_model.services.profiles import ProfileStore
 
-    profile = ProfileStore(_home(args)).use(args.name)
+    home = _home(args)
+    profile = ProfileStore(home).use(args.name)
+    record_change(home, "profile use", profile=profile.name)
     print(f"selected {profile.title} ({profile.api_id}); a running server uses it for requests that name no model")
     return 0
 
@@ -646,11 +665,13 @@ def _profile_use(args: argparse.Namespace) -> int:
 def _profile_configure(args: argparse.Namespace) -> int:
     from foundation_model.services.profiles import ProfileStore
 
-    store = ProfileStore(_home(args))
+    home = _home(args)
+    store = ProfileStore(home)
     changes, reset = _profile_changes(args, store.get(args.name))
     if not changes and not reset:
         raise PlatformError("nothing to change; see asble profile configure --help")
     profile = store.configure(args.name, reset=reset, **changes)
+    record_change(home, "profile configure", profile=profile.name, settings=sorted({*changes, *reset}))
     print(f"saved {profile.name}: " + ", ".join(f"{k}={getattr(profile, k)!r}" for k in [*changes, *reset]))
     return 0
 
@@ -662,7 +683,9 @@ def _profile_create(args: argparse.Namespace) -> int:
         raise PlatformError("--model is required")
     changes, _reset = _profile_changes(args)
     model = changes.pop("model")
-    profile = ProfileStore(_home(args)).create(args.name, model, **changes)
+    home = _home(args)
+    profile = ProfileStore(home).create(args.name, model, **changes)
+    record_change(home, "profile create", profile=profile.name, model=profile.model)
     print(f"created profile {profile.name} ({profile.api_id}) running {profile.model}")
     return 0
 
@@ -670,7 +693,9 @@ def _profile_create(args: argparse.Namespace) -> int:
 def _profile_delete(args: argparse.Namespace) -> int:
     from foundation_model.services.profiles import BUILTIN, ProfileStore
 
-    ProfileStore(_home(args)).delete(args.name)
+    home = _home(args)
+    ProfileStore(home).delete(args.name)
+    record_change(home, "profile delete", profile=args.name, builtin=args.name in BUILTIN)
     print(f"{args.name}: back to its defaults" if args.name in BUILTIN else f"deleted profile {args.name}")
     return 0
 
@@ -746,7 +771,9 @@ def _router_set(args: argparse.Namespace) -> int:
     changes = _pairs(args.pairs)
     if "order" in changes and isinstance(changes["order"], str):
         changes["order"] = [x.strip() for x in changes["order"].split(",")]
-    policy = RouterStore(_home(args)).update(**changes)
+    home = _home(args)
+    policy = RouterStore(home).update(**changes)
+    record_change(home, "router set", settings=sorted(changes))
     print("saved: " + ", ".join(f"{k}={getattr(policy, k)!r}" for k in changes))
     return 0
 
@@ -767,6 +794,7 @@ def _router_external(args: argparse.Namespace) -> int:
         print("These are the providers' own statements, which Asble cannot check. Private conversations are never "
               "routed outside this server.\n")
     policy = RouterStore(home).update(external_enabled=on)
+    record_change(home, "router external", state=args.state)
     if on:
         print("external routing is on. Requests still need: a provider with a token, a price within budget "
               f"(monthly ${policy.monthly_budget_usd:.2f}), and"
@@ -781,7 +809,9 @@ def _router_external(args: argparse.Namespace) -> int:
 def _router_kill(args: argparse.Namespace) -> int:
     from foundation_model.services.router import RouterStore
 
-    RouterStore(_home(args)).set_kill_switch(args.state == "on")
+    home = _home(args)
+    RouterStore(home).set_kill_switch(args.state == "on")
+    record_change(home, "router kill-switch", state=args.state)
     print("kill switch ON: nothing is sent to external providers, whatever the settings" if args.state == "on" else
           "kill switch off: the router policy decides again")
     return 0
@@ -826,7 +856,8 @@ def _providers_list(args: argparse.Namespace) -> int:
 def _providers_add(args: argparse.Namespace) -> int:
     from foundation_model.services.providers import ProviderConfig, ProviderStore
 
-    store = ProviderStore(_home(args))
+    home = _home(args)
+    store = ProviderStore(home)
     existing = store.all().get(args.name)
     config = existing or ProviderConfig(name=args.name, kind=args.kind or "openai-compatible")
     for attr, value in (("base_url", args.url), ("default_model", args.model), ("token_env", args.token_env),
@@ -842,6 +873,10 @@ def _providers_add(args: argparse.Namespace) -> int:
     if args.enable:
         config.enabled = True
     store.save(config)
+    given = [name for name in ("url", "kind", "model", "price_in", "price_out", "token_env", "timeout", "privacy_url",
+                               "data_use") if getattr(args, name) is not None]
+    given += [name for name in ("free", "enable", "disable") if getattr(args, name)]
+    record_change(home, "providers add", provider=config.name, created=existing is None, settings=sorted(given))
     print(f"saved provider {config.name} ({config.base_url}); set its token with: asble providers token {config.name}")
     return 0
 
@@ -849,9 +884,11 @@ def _providers_add(args: argparse.Namespace) -> int:
 def _providers_remove(args: argparse.Namespace) -> int:
     from foundation_model.services.providers import ProviderStore
 
-    store = ProviderStore(_home(args))
+    home = _home(args)
+    store = ProviderStore(home)
     store.remove(args.name)
     store.clear_token(args.name)
+    record_change(home, "providers remove", provider=args.name)
     print(f"removed provider {args.name} and its stored token")
     return 0
 
@@ -859,11 +896,16 @@ def _providers_remove(args: argparse.Namespace) -> int:
 def _providers_token(args: argparse.Namespace) -> int:
     from foundation_model.services.providers import ProviderStore
 
-    store = ProviderStore(_home(args))
+    home = _home(args)
+    store = ProviderStore(home)
     if args.clear:
-        print("token removed" if store.clear_token(args.name) else "no stored token")
+        removed = store.clear_token(args.name)
+        if removed:
+            record_change(home, "providers token", provider=args.name, result="removed")
+        print("token removed" if removed else "no stored token")
         return 0
     store.set_token(args.name, _read_secret_input(f"token for {args.name} (not shown): ", args.stdin))
+    record_change(home, "providers token", provider=args.name, result="saved")
     print(f"token for {args.name} saved in {store.token_path(args.name)} (mode 600); it is never printed")
     return 0
 
@@ -1908,10 +1950,17 @@ def _storage_clean(args: argparse.Namespace) -> int:
     from foundation_model.services.storage import clean_unfinished, unfinished_files
 
     home = _home(args)
+
+    def clean() -> dict[str, Any]:
+        done = clean_unfinished(home)
+        if done["removed"]:
+            record_change(home, "storage clean", removed=len(done["removed"]), freed_bytes=done["freed_bytes"])
+        return done
+
     report = unfinished_files(home)
     removable = [item for item in report["unfinished"] if not item["busy"]]
     if args.yes and removable:
-        report = clean_unfinished(home)
+        report = clean()
     if args.json:
         _json({**report, "removed": report.get("removed", [])})
         return 0
@@ -1947,7 +1996,7 @@ def _storage_clean(args: argparse.Namespace) -> int:
             "y", "yes"):
         print("Nothing was removed.")
         return 0
-    report = clean_unfinished(home)
+    report = clean()
     print(f"Removed {len(report['removed'])} unfinished item(s), {_size(report['freed_bytes'])} freed.")
     return 0
 
@@ -2008,10 +2057,13 @@ def _backup_create(args: argparse.Namespace) -> int:
     if (args.passphrase_file or args.passphrase_credential) and not args.encrypt:
         raise PlatformError("a passphrase goes with --encrypt; add it to make an encrypted backup")
     passphrase = _backup_passphrase(args, new=True) if args.encrypt else None
-    result = backup_create(_home(args), include_credentials=args.include_credentials,
+    home = _home(args)
+    result = backup_create(home, include_credentials=args.include_credentials,
                            destination=Path(args.to).expanduser() if args.to else None, passphrase=passphrase)
     if args.keep is not None:
         result["removed"] = backup_prune(Path(result["path"]).parent, args.keep)
+    record_change(home, "backup create", file=result["path"], encrypted=result["encrypted"],
+                  credentials_included=result["credentials_included"], older_removed=len(result.get("removed") or []))
     if args.json:
         _json(result)
         return 0
@@ -2152,6 +2204,7 @@ def _backup_restore(args: argparse.Namespace) -> int:
             print("nothing was changed")
             return 1
     result = backup_restore(home, path, passphrase=passphrase)
+    record_change(home, "backup restore", file=str(path), restored=result["restored"])
     print(f"restored {result['restored']} files" + (f"; the files they replaced are in {result['previous_files_moved_to']}"
                                                    if result["previous_files_moved_to"] else ""))
     print("restart the server to use them (sudo systemctl restart asble-server)")
@@ -3182,6 +3235,7 @@ def _plugins_trust(args: argparse.Namespace) -> int:
             print("not trusted")
             return 1
     digest = manager.trust(args.name)
+    record_change(manager.home, "plugins trust", plugin=args.name, sha256=digest)
     print(f"trusted {args.name} (sha256 {digest[:16]}…); any change to its files undoes this")
     return 0
 
@@ -3189,7 +3243,11 @@ def _plugins_trust(args: argparse.Namespace) -> int:
 def _plugins_untrust(args: argparse.Namespace) -> int:
     from foundation_model.services.plugins import PluginManager
 
-    print("untrusted" if PluginManager(_home(args)).untrust(args.name) else "it was not trusted")
+    home = _home(args)
+    untrusted = PluginManager(home).untrust(args.name)
+    if untrusted:
+        record_change(home, "plugins untrust", plugin=args.name)
+    print("untrusted" if untrusted else "it was not trusted")
     return 0
 
 

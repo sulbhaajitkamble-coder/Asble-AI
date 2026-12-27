@@ -327,6 +327,7 @@ def remove(screen: Any, store: Store, name: str, *, assume_yes: bool = False) ->
         screen.note("Nothing was deleted.")
         return 1
     store.remove(copy)
+    _record(screen, store, "rm", model=copy.name, precision=copy.precision)
     screen.ok(f"Deleted {copy.name}.")
     return 0
 
@@ -337,8 +338,17 @@ def set_default(screen: Any, store: Store, name: str) -> int:
         screen.error(f"{name} is not installed; download it first with asble pull {name}.")
         return 2
     store.set_default(copy.name)
+    _record(screen, store, "default", model=copy.name)
     screen.ok(f"Plain `asble` now starts {copy.name}.")
     return 0
+
+
+def _record(screen: Any, store: Store, action: str, **fields: Any) -> None:
+    """Record a change in the server's audit log when this home runs a server (see ``record_change``)."""
+    from foundation_model.app.groups import record_change
+    from foundation_model.services.paths import Home
+
+    record_change(Home.of(store), action, warn=screen.warn, **fields)
 
 
 # ---------------------------------------------------------------------------------- doctor
