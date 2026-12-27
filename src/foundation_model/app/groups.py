@@ -925,6 +925,34 @@ def _providers_models(args: argparse.Namespace) -> int:
     return 0
 
 
+def _providers_check(args: argparse.Namespace) -> int:
+    """Ask the provider for its model list once, now, and say whether it answered and how fast."""
+    from foundation_model.services.providers import OpenAICompatibleClient, ProviderError, ProviderStore
+
+    store = ProviderStore(_home(args))
+    config = store.get(args.name)
+    started = time.monotonic()
+    result: dict[str, Any] = {"provider": config.name, "host": config.host}
+    try:
+        models = OpenAICompatibleClient(config, store.token(config)).models()
+        result.update(usable=True, down=False, models=len(models))
+    except ProviderError as exc:
+        result.update(usable=False, down=exc.down is not None, error=str(exc))
+    result["seconds"] = round(time.monotonic() - started, 2)
+    if args.json:
+        _json(result)
+    elif result["usable"]:
+        print(f"{config.name} answered in {result['seconds']:g} s: {result['models']} models listed by {config.host}")
+    elif result["down"]:
+        print(f"{config.name} did not answer (after {result['seconds']:g} s): {result['error']}")
+    else:
+        print(f"{config.name} answered, but it cannot be used as set up: {result['error']}")
+    if not args.json:
+        print("Asked GET /models once: nothing was generated. A dedicated endpoint that scales to zero may start, "
+              "and bill, when asked.")
+    return 0 if result["usable"] else 1
+
+
 def build_providers(parser: argparse.ArgumentParser, group: Group) -> None:
     sub = _sub(parser, group)
     _cmd(sub, group, "list", "Configured providers (tokens are never shown).", _providers_list, json_output=True)
@@ -952,6 +980,9 @@ def build_providers(parser: argparse.ArgumentParser, group: Group) -> None:
                   _providers_models, json_output=True)
     models.add_argument("name")
     models.add_argument("--limit", type=int, default=50)
+    check = _cmd(sub, group, "check", "Whether a provider answers now (asks its model list once; nothing is "
+                 "generated).", _providers_check, json_output=True)
+    check.add_argument("name")
 
 
 # ======================================================================================== E MODEL HUB
@@ -1887,6 +1918,11 @@ def _monitor_text(data: dict[str, Any]) -> str:
         refused = _errors_text(server.get("error_responses"))
         if refused is not None:
             lines.append(f"errors   {refused}")
+        down = [entry for entry in server.get("providers_down") or [] if isinstance(entry, dict)]
+        if down:
+            lines.append("providers " + "; ".join(
+                f"{entry.get('provider')} passed over for {entry.get('tried_again_in_seconds')} s more "
+                f"({entry.get('reason')})" for entry in down))
         lines.append(f"model    {model.get('model', 'none loaded')}" + (
             f" · {model.get('precision')} · context {model.get('context')}" if model.get("model") else "")
             + _load_text(model))

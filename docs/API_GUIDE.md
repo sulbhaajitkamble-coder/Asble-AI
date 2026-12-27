@@ -45,7 +45,7 @@ message. `sudo asble server keys rotate NAME` replaces a key in one step.
 | GET | `/api/v1/server/metrics` | chat or metrics | CPU, memory, requests, speed; error answers by status code since the start (`server.error_responses`; probes of `/health` and `/ready` are not counted); the queue (`server.model.waiting` now, `peak_waiting` since the start, `max_waiting`) and the last load (`server.model.last_load`: model, seconds, when; kept after an unload); `server.latency`: for each profile and model, the median and 90th percentile of the seconds to the first token and to the whole answer over its latest 200 answers on this server, from each request's arrival (raw completions have no first-token time) |
 | GET | `/metrics` | chat or metrics | the same figures in the Prometheus text format (see [Prometheus](#prometheus)) |
 | POST | `/api/v1/router/explain` | chat | where a request would go, and why (generates nothing) |
-| GET | `/api/v1/server/providers` | admin | external providers (tokens only as "set" or "not set") |
+| GET | `/api/v1/server/providers` | admin | external providers (tokens only as "set" or "not set"), and under `health` those whose latest requests found them down |
 | POST | `/api/v1/server/models/load` | admin | load a model on the server (`{"model": "qwen3-4b"}`) |
 | POST | `/api/v1/server/models/unload` | admin | free the memory |
 | POST | `/api/v1/server/profile` | admin | select the default profile (`{"profile": "max"}`) |
@@ -237,7 +237,8 @@ writes `server_stopped` to the audit log, within the 40 seconds that systemd all
 code (`asble_error_responses_total{code="401"}`), tokens, the loaded model (`asble_model_info`), the
 last load time, the queue (`asble_queue_waiting`, `asble_queue_peak_waiting`), latency per profile
 and model (`asble_first_token_seconds` and `asble_answer_seconds`, with `quantile="0.5"` and
-`"0.9"` over the latest answers, so they are gauges), CPU, memory, swap and the process's memory. A
+`"0.9"` over the latest answers, so they are gauges), external providers passed over now for having
+failed to answer (`asble_providers_passed_over`), CPU, memory, swap and the process's memory. A
 figure the server cannot read is left out, never written as 0.
 
 It needs a key, as every endpoint but `/health` and `/ready` does. Give Prometheus a key that can

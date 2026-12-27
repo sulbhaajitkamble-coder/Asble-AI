@@ -191,7 +191,7 @@ Usage ledger with costs | Record counts and costs per request | Spending is visi
 Billable label | Mark external answers as billable | The user knows when money is spent | | S | | P0 | External answers say billable | I
 Privacy notice | Say plainly that text was sent to a provider | Informed consent | REMOTE | S | | P0 | Every external answer names the provider | I
 Live provider test | Send one small budgeted request to each provider kind | Check costs against the provider's bill | owner approval | S | Spends money; needs approval | P1 | Recorded cost matches the provider's bill | N
-Provider health check | Check whether a provider answers before routing | Fewer failed requests | | S | | P2 | An unreachable provider is skipped with a reason | N
+Provider health check | Check whether a provider answers before routing | Fewer failed requests | | S | | P2 | An unreachable provider is skipped with a reason | I
 Price updates | Keep the price table current | Accurate budgets | | S | | P2 | Prices carry the date they were checked | N
 Budget per provider | Separate budgets for each provider | Finer spending control | | S | | P3 | A provider over its own budget is refused | N
 Retry with back-off | Retry provider errors 429 and 5xx with back-off | Fewer failures | | S | Retries must respect the budget | P2 | A 503 is retried once, within budget | I

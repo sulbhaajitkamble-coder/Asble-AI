@@ -63,6 +63,7 @@ from foundation_model.services.monitor import CpuSampler, LatencyStats, headroom
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
 from foundation_model.services.prometheus import CONTENT_TYPE as PROMETHEUS_CONTENT_TYPE
 from foundation_model.services.prometheus import render as render_prometheus
+from foundation_model.services.provider_health import ProviderHealth
 from foundation_model.services.providers import OpenAICompatibleClient, ProviderError, estimate_cost
 from foundation_model.services.ratelimit import FailureBlocker, RateLimiter
 from foundation_model.services.registry import model_records, record_for
@@ -342,7 +343,9 @@ class ServerContext:
         self.manager = manager or ModelManager(self.store, threads=settings.threads, wait_seconds=settings.wait_seconds,
                                                on_event=self.audit.event,
                                                idle_unload_seconds=float(settings.idle_unload_minutes) * 60)
-        self.router = Router(home, memory_check=self.manager.memory_check, spent_usd=self.usage.spent_usd)
+        self.provider_health = ProviderHealth()  # providers that just failed to answer are passed over for a while
+        self.router = Router(home, memory_check=self.manager.memory_check, spent_usd=self.usage.spent_usd,
+                             health=self.provider_health)
         self.limiter = RateLimiter(settings.requests_per_minute, burst=max(3, settings.requests_per_minute))
         self.auth_failures = RateLimiter(settings.auth_failures_per_minute, burst=settings.auth_failures_per_minute)
         self.auth_blocks = FailureBlocker(settings.auth_block_failures, AUTH_BLOCK_WINDOW_SECONDS,
@@ -988,6 +991,19 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 ctx.count(external_requests=1)
             return reason
 
+        def note_health(error: BaseException | None) -> None:
+            """What this request showed of the provider: down (no answer, or 5xx), or answering."""
+            name = decision.provider or ""
+            if isinstance(error, ProviderError) and error.down:
+                started = ctx.provider_health.failed(name, error.down)
+                if started is not None:
+                    ctx.audit.event("provider_down", request_id=rid, provider=name, reason=error.down,
+                                    passed_over_seconds=round(started.wait, 1), failures_in_a_row=started.failures)
+            else:
+                ended = ctx.provider_health.answered(name)
+                if ended:
+                    ctx.audit.event("provider_answers_again", request_id=rid, provider=name, failures_in_a_row=ended)
+
         client = OpenAICompatibleClient(config, token, transport=ctx.provider_transport,
                                         sleep=lambda seconds: _pause(seconds, ctx.stopping), before_retry=before_retry)
         payload, removed = _provider_payload(decision, messages, options, policy.max_tokens_per_request)
@@ -1001,8 +1017,10 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             try:
                 data = await run_in_threadpool(client.chat, payload)
             except ProviderError as exc:
+                note_health(exc)
                 record_usage(rid, key, decision, exc.status, endpoint="chat", started=started)
                 raise APIError(exc.status, str(exc), "provider_error") from exc
+            note_health(None)
             usage = as_dict(data.get("usage"))
             prompt, completion = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
             cost = estimate_cost(config, prompt, completion)
@@ -1026,7 +1044,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 headers=external_headers(decision))
         head = {"id": f"chatcmpl-{rid}", "object": "chat.completion.chunk", "created": int(time.time()),
                 "model": decision.model}
-        state: dict[str, Any] = {"prompt": 0, "completion": 0, "finished": False}
+        state: dict[str, Any] = {"prompt": 0, "completion": 0, "finished": False, "answered": False}
         redactor = StreamingRedactor(OutputPolicy())  # the answer is scanned as local answers are
 
         def provider_events(stop: threading.Event) -> Iterator[tuple[str, Any]]:
@@ -1042,6 +1060,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 return [{**head, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""},
                                               "finish_reason": None}], "asble": route_info(decision, rid, sent_note)}]
             if kind == "chunk":
+                state["answered"] = True
                 usage = (as_dict(value.get("usage")) or None)
                 if usage:
                     state["prompt"] = int(usage.get("prompt_tokens") or 0)
@@ -1076,6 +1095,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
 
         def on_close(error: BaseException | None) -> None:
             status = 200 if state["finished"] else (getattr(error, "status", 502) if error else 499)
+            if isinstance(error, ProviderError) or state["answered"]:  # a client that left early shows nothing
+                note_health(error)
             record_usage(rid, key, decision, status, prompt=state["prompt"], completion=state["completion"],
                          cost=float(state.get("cost") or 0.0), endpoint="chat-stream", started=started)
 
@@ -1237,7 +1258,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         providers = ctx.router.providers
         return {"policy": asdict(ctx.router.policies.policy()), "kill_switch": kill_switch_active(ctx.home),
                 "spent_usd_this_month": round(ctx.usage.spent_usd(), 6),
-                "providers": [c.public(providers.token(c) is not None) for c in providers.all().values()]}
+                "providers": [c.public(providers.token(c) is not None) for c in providers.all().values()],
+                "health": ctx.provider_health.report()}
 
     async def server_figures() -> dict[str, Any]:
         snap = await run_in_threadpool(snapshot, ctx.cpu)
@@ -1249,7 +1271,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                           "external_requests": int(counters["external_requests"]),
                           "writing_tokens_per_second": round(counters["completion_tokens"] / writing, 2) if writing else None,
                           "reading_tokens_per_second": round(counters["prompt_tokens"] / reading, 2) if reading else None,
-                          "error_responses": ctx.error_counts(), "latency": ctx.latency.report()}
+                          "error_responses": ctx.error_counts(), "latency": ctx.latency.report(),
+                          "providers_down": [entry for entry in ctx.provider_health.report() if entry["passed_over"]]}
         return snap
 
     @app.get("/api/v1/server/metrics")

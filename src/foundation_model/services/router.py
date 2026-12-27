@@ -15,7 +15,8 @@ A model on this server is eligible when it is installed and fits in free memory.
 model is eligible only when **all** of these hold: the kill switch is off, external routing is on,
 the provider is configured, enabled and allowed, a token is set, the request consented (unless
 the owner turned per-request consent off), the price is known (or unknown prices are allowed),
-and the estimated cost fits the per-request limit and the month's remaining budget.  A private
+and the estimated cost fits the per-request limit and the month's remaining budget; and the
+provider is not passed over for having just failed to answer (:mod:`.provider_health`).  A private
 request (``private``, from a conversation marked private) never goes to an external model, whatever
 the policy and the consent say: it is answered on this server or not at all.
 
@@ -35,8 +36,10 @@ from typing import Any
 
 from foundation_model.app.catalog import find
 from foundation_model.app.store import InstalledModel, Store, describe_checkpoint
+from foundation_model.services.backoff import wait_words
 from foundation_model.services.paths import Home, PlatformError, read_json, write_json
 from foundation_model.services.profiles import Profile, ProfileStore, parse_ref
+from foundation_model.services.provider_health import ProviderHealth
 from foundation_model.services.providers import ProviderConfig, ProviderStore, estimate_cost
 
 __all__ = ["DEFAULT_ORDER", "RouteDecision", "Router", "RouterPolicy", "RouterStore", "classify",
@@ -182,7 +185,8 @@ def _approx_tokens(messages: Sequence[Any]) -> int:
 
 class Router:
     def __init__(self, home: Home, *, memory_check: Callable[[InstalledModel, int], tuple[int, int]] | None = None,
-                 spent_usd: Callable[[], float] | None = None, headroom: float = 0.9) -> None:
+                 spent_usd: Callable[[], float] | None = None, headroom: float = 0.9,
+                 health: ProviderHealth | None = None) -> None:
         self.home = home
         self.store: Store = home.store
         self.profiles = ProfileStore(home)
@@ -191,6 +195,7 @@ class Router:
         self.memory_check = memory_check
         self.spent_usd = spent_usd or (lambda: 0.0)
         self.headroom = headroom
+        self.health = health or ProviderHealth()  # the server shares one with its requests
 
     # ------------------------------------------------------------------ the request's profile and model
     def resolve_requested(self, requested: str | None) -> tuple[Profile, str | None]:
@@ -269,6 +274,11 @@ class Router:
             if spent + cost > policy.monthly_budget_usd:
                 return None, (f"the monthly budget would be exceeded (spent ${spent:.4f} of "
                               f"${policy.monthly_budget_usd:.2f}; this request: about ${cost:.4f})")
+        down = self.health.down(name)
+        if down is not None:
+            last = "the last request" if down.failures == 1 else f"the last {down.failures} requests"
+            return None, (f"provider {name} is passed over for {wait_words(down.wait)}: {last} found it down "
+                          f"({down.reason})")
         return {"provider": name, "model": model, "config": config, "cost": cost,
                 "billable": config.billable, "max_tokens": tokens}, \
             f"{name} is configured and allowed; estimated cost {'unknown' if cost is None else f'${cost:.4f}'}"

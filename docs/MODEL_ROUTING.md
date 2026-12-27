@@ -33,7 +33,10 @@ refuses a model that would not fit).
 * the request consented (unless you turned `confirm_each_request` off);
 * the request is not private;
 * its price is known, or `allow_unknown_cost` is on;
-* the estimated cost fits `max_cost_per_request_usd` and the month's remaining `monthly_budget_usd`.
+* the estimated cost fits `max_cost_per_request_usd` and the month's remaining `monthly_budget_usd`;
+* the provider is not passed over for having just failed to answer: after a request finds it down (no
+  answer, or 500, 502, 503, 504 or 529), it is passed over for 30 seconds, twice as long after each
+  further failure in a row, at most 10 minutes (see INFERENCE_PROVIDERS.md).
 
 **A private request never goes outside**, whatever the policy and the consent say:
 `asble remote chat --private` (or `/private` in the chat) and `asble remote ask --private` send

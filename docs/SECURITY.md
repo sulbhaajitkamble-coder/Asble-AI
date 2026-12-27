@@ -243,7 +243,8 @@ server log.
   model (then 429 with `Retry-After`). Interactive API docs and CORS are off by default.
 * **Logs.** The usage ledger records counts, tokens and costs, never prompt or answer text. The audit
   log records security events (`server_started`, `server_stopped`, `auth_failed`, `address_blocked`, `scope_denied`,
-  `admin_load`, `admin_unload`, `profile_selected`, `external_request`, `external_retry`, `preload_failed`,
+  `admin_load`, `admin_unload`, `profile_selected`, `external_request`, `external_retry`, `provider_down`,
+  `provider_answers_again`, `preload_failed`,
   `preload_skipped`, `model_loaded`, `model_unloaded` (with `reason: idle` after an idle unload),
   `key_created` and `key_revoked` from `asble server keys`, and `admin_command` for a change made
   with a command on the server itself) and never a key, a

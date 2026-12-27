@@ -70,6 +70,10 @@ def render(metrics: dict[str, Any], *, counters: dict[str, float] | None = None)
                server.get("errors"))
     out.sample("asble_external_requests_total", "counter", "Requests sent to an external provider.",
                server.get("external_requests"))
+    if isinstance(server.get("providers_down"), list):
+        out.sample("asble_providers_passed_over", "gauge",
+                   "External providers passed over now because their latest requests found them down.",
+                   len(server["providers_down"]))
     for code, count in sorted(_dict(server.get("error_responses")).items()):
         out.sample("asble_error_responses_total", "counter",
                    "Answers with an error status, by status code (health and readiness probes not counted).",

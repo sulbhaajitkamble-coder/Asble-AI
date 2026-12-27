@@ -107,7 +107,10 @@ asble router explain --allow-external --model asble-max "hello"
 ```
 
 `asble providers models NAME` asks the provider's `GET /models` (no generation, no cost at most
-providers). `asble providers remove NAME` removes a provider and its stored token.
+providers). `asble providers check NAME` asks the same list once and says whether the provider
+answered, how fast, and if not, why; it exits with 1 when the provider cannot be used. A dedicated
+endpoint that scales to zero may start, and bill, when it is asked. `asble providers remove NAME`
+removes a provider and its stored token.
 
 ## When a provider refuses for a moment
 
@@ -129,6 +132,30 @@ was sent again and, if not, why. A request sent again counts as one more in the 
 `external_requests` counter (`/metrics`). The usage ledger records the request once, with the answer
 that ended it, and a refusal costs nothing there. A provider may still bill a request it refused;
 Asble cannot see that.
+
+## When a provider does not answer
+
+A request that gets no answer from a provider (no connection, a timeout, a connection that broke) or
+an answer of 500, 502, 503, 504 or 529 (after the one retry above) marks the provider down. The router
+then passes it over for 30 seconds, twice as long after each further failure in a row (60, 120, 240,
+480 seconds), and at most 10 minutes. Requests meanwhile go to the profile's next candidate, or are
+refused at once with the reason instead of waiting for the provider's timeout, for example:
+
+```
+external: provider office is passed over for 30 s: the last request found it down (no answer from llm.example.org (ConnectTimeout))
+```
+
+When the pause is over the provider is tried again. Any answer, a refusal such as 401 or 429
+included, shows that it is reachable and ends the failures. A request that was already on its way
+when a pause began neither counts nor lengthens it. The server learns all of this from its own
+requests: nothing extra is sent to providers to find it out.
+
+The marks are kept in the server's memory, so restarting the service clears them. Each keeps only a
+reason that Asble writes itself (the host and the kind of failure), never text from the provider or
+the conversation. The start of a pause writes a `provider_down` audit entry (provider, reason, pause,
+failures in a row), and the first answer after failures a `provider_answers_again` entry. `asble
+monitor` shows providers passed over now, `/api/v1/server/providers` lists them under `health`, and
+`/metrics` has `asble_providers_passed_over`.
 
 ## Tokens
 

@@ -25,6 +25,10 @@ none), when that time is at most :data:`MAX_RETRY_WAIT` seconds.  The caller's `
 refuse the second request: the server applies the router's rules again then, the month's budget
 included, with what was spent meanwhile.  A 429 that says the account's quota is used up is not sent
 again, and nothing is ever sent again once part of a streamed answer has arrived.
+
+An error that shows the provider down (no answer, or an answer of 500, 502, 503, 504 or 529) carries a
+short reason of Asble's own in :attr:`ProviderError.down`, which the server uses to pass the provider
+over for a while (:mod:`.provider_health`).
 """
 
 from __future__ import annotations
@@ -68,14 +72,19 @@ HF_DATA_USE = ("Hugging Face's documentation (read 2026-12-26): it stores no req
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 DATA_USE_LIMIT = 400  # characters: a note, not the policy itself
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 529})  # refused for a moment: sent once more
+DOWN_STATUSES = RETRY_STATUSES - {429}  # failing, not only busy: the provider is passed over for a while
 DEFAULT_RETRY_WAIT = 2.0  # seconds, when the provider names no time
 MAX_RETRY_WAIT = 20.0  # someone is waiting for the answer: a longer wait is reported, not waited for
 
 
 class ProviderError(PlatformError):
-    def __init__(self, message: str, status: int = 502) -> None:
+    """``down``: when the provider did not answer or answered 5xx, a short reason written here (the host and
+    the kind of failure, never text from the provider); ``None`` when it answered, or nothing was sent."""
+
+    def __init__(self, message: str, status: int = 502, *, down: str | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.down = down
 
 
 def check_base_url(url: str) -> str:
@@ -299,16 +308,20 @@ class OpenAICompatibleClient:
         error = body.get("error") if isinstance(body, dict) else None
         return error if isinstance(error, dict) else {"message": error} if error else {}
 
-    @classmethod
-    def _error(cls, response: Any, note: str = "") -> ProviderError:
-        message = str(cls._error_body(response).get("message") or response.text[:300] or response.reason_phrase)
+    def _error(self, response: Any, note: str = "") -> ProviderError:
+        message = str(self._error_body(response).get("message") or response.text[:300] or response.reason_phrase)
         status = response.status_code
         hint = {401: "the token was refused", 403: "the token may not use this model or provider",
                 402: "the account has no credit left", 404: "the model is not available from this provider",
                 429: "the provider is rate-limiting this account", 503: "the provider is unavailable for now",
                 504: "the provider took too long"}.get(status, "the provider returned an error")
         return ProviderError(f"{hint} (HTTP {status}): {message}" + (f"; {note}" if note else ""),
-                             502 if status >= 500 or status in (401, 403) else status)
+                             502 if status >= 500 or status in (401, 403) else status,
+                             down=f"HTTP {status} from {self.config.host}" if status in DOWN_STATUSES else None)
+
+    def _no_answer(self, exc: Exception, message: str) -> ProviderError:
+        """No answer came: no connection, a timeout, or a connection that broke."""
+        return ProviderError(message, down=f"no answer from {self.config.host} ({exc.__class__.__name__})")
 
     def _wait_to_retry(self, response: Any, attempt: int, waited: float) -> float:
         """After an answer other than 200: wait and return the seconds waited, so that the request is sent
@@ -342,7 +355,7 @@ class OpenAICompatibleClient:
                         break
                     waited = self._wait_to_retry(response, attempt, waited)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"could not reach {self.config.host}: {exc.__class__.__name__}") from exc
+            raise self._no_answer(exc, f"could not reach {self.config.host}: {exc.__class__.__name__}") from exc
         try:
             data = response.json()
         except ValueError as exc:
@@ -368,7 +381,7 @@ class OpenAICompatibleClient:
                     # refused before any of the answer arrived: it may be sent once more
                     waited = self._wait_to_retry(response, attempt, waited)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"connection to {self.config.host} failed: {exc.__class__.__name__}") from exc
+            raise self._no_answer(exc, f"connection to {self.config.host} failed: {exc.__class__.__name__}") from exc
 
     def _chunks(self, response: Any) -> Iterator[dict[str, Any]]:
         for line in response.iter_lines():
@@ -399,7 +412,10 @@ class OpenAICompatibleClient:
                         break
                     waited = self._wait_to_retry(response, attempt, waited)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"could not reach {self.config.host}: {exc.__class__.__name__}") from exc
-        data = response.json()
+            raise self._no_answer(exc, f"could not reach {self.config.host}: {exc.__class__.__name__}") from exc
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderError(f"{self.config.host} returned something that is not JSON") from exc
         items = data.get("data") if isinstance(data, dict) else None
         return [item for item in items or [] if isinstance(item, dict)]
