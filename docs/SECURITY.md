@@ -109,6 +109,14 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
 * `--memory` passages go just before the question as an untrusted message. They used to go as a
   system message, which put document text where instructions go and also replaced the server's
   own system prompt.
+* **An imported conversation is untrusted text that becomes history.** `asble conversations import`
+  keeps only the questions and answers of a file. It leaves out system prompts, tool output and every
+  other part of a message (an `"untrusted"` flag included), removes control characters, and does not
+  carry over the choice of memory documents. A conversation marked private stays private. When the
+  conversation is continued, its earlier answers go to the model as the model's own turns. They are
+  not marked untrusted: that is what continuing a conversation means. `asble remote chat --resume`
+  therefore says that the conversation was imported, and the import says to continue only what you
+  trust ([BACKUPS.md](BACKUPS.md#bring-conversations-to-another-computer)).
 * **This is structure and a note, not a learned defence.** No model here was trained on these
   markers. Whether a model treats marked content as data has not been measured yet (section 11).
 * `safety.detect_prompt_injection` is a set of regular-expression heuristics (override

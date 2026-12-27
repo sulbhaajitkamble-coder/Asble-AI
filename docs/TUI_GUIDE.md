@@ -122,6 +122,11 @@ MODEL qwen3-0.6b (light) | RUNTIME Asble engine · server | SPEED 11.6 tok/s | T
   turns it off again. `asble conversations clean` deletes the old ones at once, after asking
   (`--dry-run` only lists them, `--older-than DAYS` uses another age once). Export them first if you
   want a copy: `asble conversations export --all`.
+* **Moving conversations to another computer.** `asble conversations import FILE` adds the
+  conversations of an `export --all` archive, or of one conversation written with
+  `asble conversations export ID --format json`. `--dry-run` says what it would add. It keeps only the
+  questions and answers, never replaces a conversation that is here, and does not import the same
+  conversation twice. How it treats the file's text is in [BACKUPS.md](BACKUPS.md#bring-conversations-to-another-computer).
 * `asble remote ask "question"` answers once, with the same route line and footer.
   `asble remote ask --json-object "... as JSON with the keys name and year"` holds the answer to one
   JSON object and prints only that, for a script to read. It exits with an error when the answer was

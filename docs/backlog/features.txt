@@ -470,7 +470,7 @@ Titles | Name conversations automatically or by hand | Easier to find | | S | | 
 Tags | Tag conversations | Group related work | | S | | P3 | `asble conversations tag ID TAG` | I
 Summaries for long conversations | Summarise old turns to save context | Longer useful conversations | ENGINE | M | Summaries can lose detail; the user is told, and `/save` keeps every message; a summary is used only if it makes the conversation shorter | P2 | A long conversation keeps working with a notice | I
 Branching | Ask again from an earlier turn | Compare alternatives | | M | | P3 | A branch keeps both versions | N
-Import | Import a conversation from a file | Move conversations between computers | | S | Imported text is untrusted | P3 | An exported conversation imports | N
+Import | Import a conversation from a file | Move conversations between computers | | S | Imported text is untrusted | P3 | An exported conversation imports | I
 Automatic clean-up | Delete conversations older than a set age | Less kept data | PRIVACY | S | | P3 | Old conversations are removed | I
 Route record per turn | Save which model and location answered each turn | Know later what wrote each answer | | S | | P2 | Each saved turn records its model and location | I
 Local chat history file | Keep the local chat's typed messages for Up and Down | Reuse earlier questions | | S | Private file | P2 | Up shows the last message after a restart | I

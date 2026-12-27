@@ -26,7 +26,7 @@ from typing import Any
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
 
 __all__ = ["KEEP_SETTING", "MAX_KEEP_DAYS", "MAX_TAGS", "MAX_TITLE", "Conversation", "ConversationStore",
-           "clean_tag", "clean_title", "keep_days", "set_keep_days"]
+           "clean_tag", "clean_title", "keep_days", "set_keep_days", "valid_tags"]
 
 _ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$")
 KEEP_SETTING = "conversations_keep_days"  # in the model store's settings.json; absent: conversations are kept
@@ -96,6 +96,9 @@ class Conversation:
     # Passages from document memory: None (none), "all", or the files and document ids it may use
     memory: str | list[str] | None = None
     tags: list[str] = field(default_factory=list)
+    # Set by ``asble conversations import``: the file it came from, that file's SHA-256, when it was imported,
+    # and when it was last saved before (``saved_before``); None for a conversation started here
+    imported: dict[str, Any] | None = None
 
     def markdown(self) -> str:
         uses = ""
@@ -104,8 +107,11 @@ class Conversation:
         elif isinstance(self.memory, list):
             uses = f" Passages from these documents in memory went with the questions: {', '.join(self.memory)}."
         tags = f" Tags: {', '.join(self.tags)}." if self.tags else ""
+        imported = (f" Imported from {self.imported.get('from')} on {self.imported.get('at')}."
+                    if isinstance(self.imported, dict) else "")
         lines = [f"# {self.title}", "", f"Server: {self.server}. Started {self.created_at}."
-                 + (" Private: never sent to an external provider." if self.private else "") + uses + tags, ""]
+                 + (" Private: never sent to an external provider." if self.private else "") + uses + tags + imported,
+                 ""]
         answers = iter(self.routes)
         for message in self.messages:
             role = message.get("role")
@@ -135,6 +141,11 @@ class ConversationStore:
         return Conversation(id=conversation_id, title=title or "Conversation", server=server, created_at=now,
                             updated_at=now)
 
+    def exists(self, conversation_id: str) -> bool:
+        """Whether a conversation is saved under this id (a file or a link of that name counts)."""
+        path = self._path(conversation_id)
+        return path.exists() or path.is_symlink()
+
     def save(self, conversation: Conversation) -> Path:
         conversation.updated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         if conversation.title == "Conversation":
@@ -154,7 +165,9 @@ class ConversationStore:
         if not (memory is None or memory == "all"
                 or (isinstance(memory, list) and memory and all(isinstance(m, str) for m in memory))):
             known["memory"] = None  # not a choice this version wrote: no passages rather than a guess
-        known["tags"] = _tags_of(known.get("tags"))
+        known["tags"] = valid_tags(known.get("tags"))
+        if not isinstance(known.get("imported"), dict):
+            known["imported"] = None
         return Conversation(**known)
 
     def _keep_time(self, conversation: Conversation) -> Path:
@@ -261,7 +274,8 @@ class ConversationStore:
         messages = data.get("messages")
         return {"id": data.get("id"), "title": data.get("title"), "server": data.get("server"),
                 "updated_at": data.get("updated_at"), "messages": len(messages) if isinstance(messages, list) else 0,
-                "private": bool(data.get("private")), "tags": _tags_of(data.get("tags"))}
+                "private": bool(data.get("private")), "tags": valid_tags(data.get("tags")),
+                "imported": isinstance(data.get("imported"), dict)}
 
     def older_than(self, days: float, *, now: float | None = None) -> list[dict[str, Any]]:
         """The conversations last saved ``days`` days ago or earlier, oldest first.  The time is the one
@@ -335,7 +349,7 @@ class ConversationStore:
 _WHERE = {"user": "you", "assistant": "answer", "system": "system prompt", "tool": "tool output"}
 
 
-def _tags_of(value: Any) -> list[str]:
+def valid_tags(value: Any) -> list[str]:
     """The valid tags of a saved value, sorted; anything else is left out rather than guessed at."""
     if not isinstance(value, list):
         return []

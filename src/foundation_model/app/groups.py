@@ -1689,6 +1689,9 @@ def _show_resumed(conversation: Any, server: str) -> None:
           f"{'' if turns == 1 else 's'}, last saved {conversation.updated_at}; they are sent again with each message)")
     if conversation.server != server:
         print(f"(it was started with server {conversation.server}; from now on the answers come from {server})")
+    if isinstance(conversation.imported, dict):
+        print(f"(imported from {conversation.imported.get('from')} on {conversation.imported.get('at')}: its earlier "
+              "questions and answers were not written here, and the model reads them as its own)")
     last = {m.get("role"): str(m.get("content") or "") for m in conversation.messages if m.get("role") != "system"}
     for role, label in (("user", "you"), ("assistant", "answer")):
         if last.get(role):
@@ -2514,9 +2517,12 @@ def _conv_list(args: argparse.Namespace) -> int:
               else "no saved conversations (asble remote chat saves them)")
         return 0
     tagged = any(r["tags"] for r in rows)
+    imported = any(r.get("imported") for r in rows)
     print(_table([[r["id"], r["updated_at"], r["server"], r["messages"], r["title"]]
-                  + ([", ".join(r["tags"])] if tagged else []) for r in rows],
-                 ["id", "updated", "server", "messages", "title"] + (["tags"] if tagged else [])))
+                  + ([", ".join(r["tags"])] if tagged else []) + (["yes" if r.get("imported") else ""] if imported
+                                                                   else []) for r in rows],
+                 ["id", "updated", "server", "messages", "title"] + (["tags"] if tagged else [])
+                 + (["imported"] if imported else [])))
     print("\nasble remote chat --resume lists them by number and continues the one you choose; asble conversations "
           "search WORDS finds one by what was said.")
     return 0
@@ -2571,16 +2577,26 @@ def _conv_show(args: argparse.Namespace) -> int:
 
 
 def _conv_export(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from foundation_model.services.paths import write_json
+
     if args.all:
+        if args.format:
+            raise PlatformError("--all writes one zip archive; --format is for one conversation")
         return _export_everything(args)
     if not args.id:
         raise PlatformError("name a conversation (asble conversations list), or use --all for every conversation "
                             "and your settings in one archive")
     conversation = _conv_store(args).get(args.id)
-    target = Path(args.output).expanduser() if args.output else Path(f"{conversation.id}.md")
-    target.write_text(conversation.markdown(), encoding="utf-8")
+    kind = args.format or ("json" if args.output and args.output.lower().endswith(".json") else "md")
+    target = Path(args.output).expanduser() if args.output else Path(f"{conversation.id}.{kind}")
+    if kind == "json":  # as Asble saves it, readable only by you: asble conversations import takes it
+        write_json(target, asdict(conversation), private=True)
+    else:
+        target.write_text(conversation.markdown(), encoding="utf-8")
     if args.json:
-        _json({"path": str(target), "id": conversation.id})
+        _json({"path": str(target), "id": conversation.id, "format": kind})
     else:
         print(f"wrote {target}")
     return 0
@@ -2606,6 +2622,38 @@ def _export_everything(args: argparse.Namespace) -> int:
     print("Not in it: " + "; ".join(summary["not_included"]) + ". The conversations are as you wrote them: keep the "
           "file private.")
     return 0
+
+
+def _conv_import(args: argparse.Namespace) -> int:
+    from foundation_model.services.conversation_import import import_file, left_out_words
+    from foundation_model.services.export import counted
+
+    outcome = import_file(_conv_store(args), Path(args.file), dry_run=args.dry_run)
+    if args.json:
+        _json(outcome.as_dict())
+        return 1 if outcome.refused else 0
+    verb = "would import" if args.dry_run else "imported"
+    for row in outcome.imported:
+        note = f" (a different conversation {row['id_in_file']} is already here)" if "id_in_file" in row else ""
+        mark = ", private" if row["private"] else ""
+        named = f"{row['id_in_file']} as {row['id']}" if "id_in_file" in row else row["id"]
+        print(f"{verb} {named} \"{row['title']}\" ({counted(row['messages'], 'message')}{mark}){note}")
+    for row in outcome.already_here:
+        print(f"already here, not imported again: {row['id']} \"{row['title']}\"")
+    for row in outcome.refused:
+        print(f"not imported: {row['from']}: {row['reason']}", file=sys.stderr)
+    left = left_out_words(outcome.left_out)
+    if left:
+        print(("Would leave out: " if args.dry_run else "Left out: ") + left + ".")
+    if outcome.archive:
+        if not (outcome.imported or outcome.already_here or outcome.refused):
+            print("the archive holds no conversations")
+        print("Only the archive's conversations are imported; its settings, memory documents and history stay in it.")
+    if outcome.imported:
+        print("When you continue one (asble remote chat --resume ID), its earlier questions and answers go to the "
+              "model again with each message: continue one only if you trust where the file came from."
+              + (" Nothing was written (--dry-run)." if args.dry_run else ""))
+    return 1 if outcome.refused else 0
 
 
 def _conv_keep(args: argparse.Namespace) -> int:
@@ -2720,6 +2768,13 @@ def build_conversations(parser: argparse.ArgumentParser, group: Group) -> None:
                         "documents and history, in one private zip archive (never keys, tokens or model weights)")
     export.add_argument("-o", "--output", help="the file to write (with --all: a .zip file, or a folder for a dated "
                         "name in it; default: this folder)")
+    export.add_argument("--format", choices=["md", "json"], help="md: to read (the default, or json when the output "
+                        "ends in .json); json: as Asble saves it, for asble conversations import")
+    importing = _cmd(sub, group, "import", "Add conversations from a file: one exported with --format json, or the "
+                     "archive of export --all (its conversations only). The file's text is not trusted: only "
+                     "questions and answers are kept.", _conv_import, json_output=True)
+    importing.add_argument("file", help="a conversation's .json file, or an export --all .zip archive")
+    importing.add_argument("--dry-run", action="store_true", help="say what would be imported; write nothing")
     delete = _cmd(sub, group, "delete", "Delete a saved conversation.", _conv_delete)
     delete.add_argument("id")
     keep = _cmd(sub, group, "keep", "Delete conversations automatically once they have not been saved for DAYS "
@@ -3380,7 +3435,7 @@ GROUPS: list[Group] = [
     Group("K", "checkpoints", "CHECKPOINTS", IMPLEMENTED, "training checkpoints: list and verify",
           aliases=("checkpoint",), build=build_checkpoints),
     Group("L", "conversations", "CONVERSATIONS", IMPLEMENTED, "saved remote conversations: list, search, show, "
-          "title, tag, export",
+          "title, tag, export, import",
           aliases=("conversation", "sessions"), build=build_conversations),
     Group("M", "tools", "TOOLS", PARTIAL, "built-in tools you run yourself; no tool calling by models yet",
           aliases=("tool",), build=build_tools),
@@ -3438,6 +3493,8 @@ EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
                       ('asble conversations search "blue pot"', "find the conversations that mention it"),
                       ("asble conversations export ID -o chat.md", "write one as a Markdown file"),
                       ("asble conversations export --all", "every conversation and your settings in one zip file"),
+                      ("asble conversations import asble-export.zip", "add the conversations of such a file, from "
+                       "another computer"),
                       ("asble conversations keep 90", "delete conversations not saved for 90 days (off by default)")),
     "tools": (("asble tools list", "the built-in tools and their permission"),
               ("asble tools run calculator --args '{\"expression\": \"17*23\"}'", "run a tool yourself"),

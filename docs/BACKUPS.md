@@ -231,6 +231,43 @@ export cut short by an error leaves no file behind. A conversation file that can
 it is, without its Markdown, and the summary names it. Nothing is sent anywhere. The conversations are
 as you wrote them, so keep the file private. `--json` prints the summary as data.
 
+### Bring conversations to another computer
+
+```bash
+asble conversations import asble-export-20261227-101500.zip
+```
+
+adds the conversations of that archive to this computer's. Its settings, memory documents and history
+stay in the archive: nothing else is imported. One conversation can travel on its own as JSON:
+`asble conversations export ID --format json` (or `-o FILE.json`) writes it as Asble saves it, readable
+by you only, and `asble conversations import FILE.json` adds it. The Markdown copy is for reading and
+is not imported. `--dry-run` says what would be added and writes nothing; `--json` prints the outcome
+as data.
+
+The file may come from someone else, so its text is not trusted:
+
+* Only questions and answers are kept. A system prompt, tool output, or any other part of a message is
+  left out (Asble's chat saves none of them), and the command says how many.
+* Control characters are removed, line breaks and tabs aside, so that showing the conversation cannot
+  send escape sequences to your terminal.
+* The documents that document memory took passages from are not carried over: they would be another
+  computer's. Choose this computer's with `asble remote chat --resume ID --memory`.
+* A conversation marked private stays private.
+* Sizes are limited: 16 MB for one conversation, 256 MB of conversations from one archive, at most
+  10,000 of them. Each conversation in an archive must match the archive's list of files (size and
+  SHA-256), which finds a damaged or changed one; the others are still imported, and the command ends
+  with an error.
+
+A conversation that is already here is not imported twice. A different conversation under an id that is
+here gets a new id, and the one here is never replaced. An imported conversation counts as saved now,
+so `asble conversations keep` will not delete it at once, and it records where it came from: the file,
+its SHA-256 and when it was last saved before. `asble conversations list` marks it, and so does
+`asble remote chat --resume` when it continues it.
+
+When you continue an imported conversation, its earlier questions and answers go to the model with each
+message, as any saved conversation's do, and the model reads the answers as its own. Continue one only if
+you trust where the file came from.
+
 ## Updates are not backups
 
 The installers' updates never touch the state or the models, and `--rollback` returns to the previous

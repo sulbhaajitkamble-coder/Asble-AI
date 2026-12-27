@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **515 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 337 are IMPLEMENTED, 35 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 133 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 338 are IMPLEMENTED, 35 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 132 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -34,7 +34,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 19 | [Windows client](#19-windows-client) | 17 | 1 | 6 | 0 | 10 | 0 |
 | 20 | [Installers and updates](#20-installers-and-updates) | 17 | 6 | 4 | 0 | 7 | 0 |
 | 21 | [Backups and restore](#21-backups-and-restore) | 17 | 11 | 1 | 0 | 5 | 0 |
-| 22 | [Conversations](#22-conversations) | 17 | 15 | 0 | 0 | 2 | 0 |
+| 22 | [Conversations](#22-conversations) | 17 | 16 | 0 | 0 | 1 | 0 |
 | 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 10 | 1 | 1 | 5 | 0 |
 | 24 | [Coding mode](#24-coding-mode) | 17 | 12 | 0 | 0 | 5 | 0 |
 | 25 | [Tools](#25-tools) | 17 | 13 | 0 | 0 | 4 | 0 |
@@ -43,7 +43,7 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 28 | [Datasets](#28-datasets) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 8 | 1 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **515** | **337** | **35** | **1** | **133** | **9** |
+| | **All** | **515** | **338** | **35** | **1** | **132** | **9** |
 
 By priority: P0 136, P1 117, P2 160, P3 102.
 
@@ -2356,7 +2356,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: services/sessions.py, app/session.py
   - Security: transcripts are private; remote conversations are kept on the client
   - Done when: A branch keeps both versions
-- **SESSIONS-014 Import**: NOT IMPLEMENTED · P3 · complexity S
+- **SESSIONS-014 Import**: IMPLEMENTED · P3 · complexity S
   - Purpose: Import a conversation from a file
   - Benefit: Move conversations between computers
   - Depends on: services/sessions.py, app/session.py
