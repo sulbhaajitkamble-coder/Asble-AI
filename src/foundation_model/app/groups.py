@@ -3623,10 +3623,53 @@ def missing_package_message(exc: ModuleNotFoundError, who: str) -> str | None:
     return text
 
 
-def completion_script(shell: str) -> str:
+# Top-level commands whose first argument is a model: ``asble pull small``, ``asble run medium "..."``.
+MODEL_COMMANDS = ("chat", "run", "pull", "rm", "info", "default", "bench")
+
+
+def _model_words() -> list[str]:
+    """The catalog's names and aliases."""
+    from foundation_model.app.catalog import CATALOG
+
+    return sorted({word for model in CATALOG for word in (model.name, *model.aliases)})
+
+
+def _argument_words(group: Group, command: str, parser: argparse.ArgumentParser, models: list[str]) -> list[str]:
+    """What can follow ``asble GROUP COMMAND``: its own commands, the choices of its first argument, or the
+    names that argument takes when they are known before anything is installed or configured (catalog
+    models, the built-in profiles, the built-in tools); otherwise nothing."""
+    from foundation_model.services.profiles import BUILTIN
+
+    for action in parser._actions:
+        if action.option_strings:
+            continue
+        if isinstance(action, argparse._SubParsersAction):
+            return list(action.choices)
+        if action.choices:
+            return [str(choice) for choice in action.choices]
+        if group.name == "profile" and action.dest == "name" and command != "create":
+            return list(BUILTIN)
+        if (group.name, command) in (("model", "verify"), ("storage", "verify")):
+            return models
+        if (group.name, command) == ("remote", "load"):
+            return [profile.api_id for profile in BUILTIN.values()] + models
+        if (group.name, command) == ("tools", "run"):
+            from foundation_model.tools.builtin import default_registry
+
+            return list(default_registry().names())
+        return []
+    return []
+
+
+def completion_tables() -> dict[str, Any]:
+    """The words the completion scripts offer, from the command registry and the catalog: ``top`` (the
+    first word), ``models`` (after a model command or ``--model``), ``second`` (a group's commands, by
+    group name and alias) and ``third`` (what follows a group's command, by ``"group command"``)."""
     from foundation_model.app.cli import COMMANDS
 
-    table: dict[str, list[str]] = {}
+    models = _model_words()
+    second: dict[str, list[str]] = {}
+    third: dict[str, list[str]] = {}
     for group in GROUPS:
         if group.build is None:
             continue
@@ -3634,44 +3677,98 @@ def completion_script(shell: str) -> str:
         words = list(group.commands) or sorted({option for action in parser._actions
                                                 for option in action.option_strings if option.startswith("--")}
                                                - {"--help"})
-        for name in (group.name, *group.aliases):
-            table[name] = words
+        names = (group.name, *group.aliases)
+        for name in names:
+            second[name] = words
+        sub = next((action for action in parser._actions if isinstance(action, argparse._SubParsersAction)), None)
+        for command, command_parser in (sub.choices.items() if sub is not None else ()):
+            following = _argument_words(group, command, command_parser, models)
+            for name in names if following else ():
+                third[f"{name} {command}"] = following
+    top = sorted(set(COMMANDS) | set(second) | {"completion"})
+    second["completion"] = ["bash", "zsh", "powershell"]
+    return {"top": top, "models": models, "second": second, "third": third}
 
-    top = sorted(set(COMMANDS) | set(table) | {"completion"})
-    table["completion"] = ["bash", "zsh", "powershell"]
+
+def completion_script(shell: str) -> str:
+    import shlex
+
+    tables = completion_tables()
+    models, second, third = tables["models"], tables["second"], tables["third"]
+    flags = [f"-{word}" for word in models]  # asble -small: the model flags of the chat
     if shell in ("bash", "zsh"):
-        cases = "\n".join(f"    {name}) words=\"{' '.join(cmds)}\" ;;" for name, cmds in sorted(table.items()))
-        script = f"""# asble completion ({shell}). Add to your shell profile:  eval "$(asble completion {shell})"
-_asble_complete() {{
-  local cur="${{COMP_WORDS[COMP_CWORD]}}" words=""
-  if [ "$COMP_CWORD" -eq 1 ]; then
-    words="{' '.join(top)}"
-  else
-    case "${{COMP_WORDS[1]}}" in
-{cases}
-    esac
-  fi
-  COMPREPLY=( $(compgen -W "$words" -- "$cur") )
-}}
-"""
+        def cases(table: dict[str, list[str]]) -> str:
+            return "\n".join(f"      {shlex.quote(name)}) words={shlex.quote(' '.join(words))} ;;"
+                             for name, words in sorted(table.items()))
+
+        script = "\n".join([
+            f'# asble completion ({shell}). Add to your shell profile:  eval "$(asble completion {shell})"',
+            "_asble_complete() {",
+            '  local cur="${COMP_WORDS[COMP_CWORD]}" prev="" words=""',
+            f"  local models={shlex.quote(' '.join(models))} flags={shlex.quote(' '.join(flags))}",
+            '  [ "$COMP_CWORD" -gt 0 ] && prev="${COMP_WORDS[COMP_CWORD-1]}"',
+            '  if [ "$prev" = "--model" ]; then',
+            '    words="$models"',
+            '  elif [ "$COMP_CWORD" -eq 1 ]; then',
+            '    case "$cur" in',
+            '      -*) words="$flags" ;;',
+            f"      *) words={shlex.quote(' '.join(tables['top']))} ;;",
+            "    esac",
+            '  elif [ "$COMP_CWORD" -eq 2 ]; then',
+            '    case "${COMP_WORDS[1]}" in',
+            f"      {'|'.join(MODEL_COMMANDS)})",
+            '        case "$cur" in -*) words="$flags" ;; *) words="$models" ;; esac ;;',
+            '      code) COMPREPLY=( $(compgen -d -- "$cur") ); return 0 ;;',
+            cases(second),
+            "    esac",
+            '  elif [ "$COMP_CWORD" -eq 3 ]; then',
+            '    case "${COMP_WORDS[1]} ${COMP_WORDS[2]}" in',
+            cases(third),
+            "    esac",
+            "  fi",
+            '  COMPREPLY=( $(compgen -W "$words" -- "$cur") )',
+            "}",
+        ]) + "\n"
         if shell == "zsh":
             script += "autoload -U +X bashcompinit && bashcompinit\n"
         return script + "complete -F _asble_complete asble\n"
-    entries = "\n".join(f"    '{name}' = @({', '.join(repr(c) for c in cmds)})" for name, cmds in sorted(table.items()))
+
+    def array(words: list[str]) -> str:
+        return "@(" + ", ".join(repr(word) for word in words) + ")"
+
+    def table(entries: dict[str, list[str]]) -> str:
+        return "\n".join(f"    {name!r} = {array(words)}" for name, words in sorted(entries.items()))
+
     return f"""# asble completion (PowerShell). Add to $PROFILE:  asble completion powershell | Out-String | Invoke-Expression
+$asbleTop = {array(tables['top'])}
+$asbleModels = {array(models)}
+$asbleFlags = {array(flags)}
+$asbleModelCommands = {array(list(MODEL_COMMANDS))}
 $asbleCommands = @{{
-{entries}
+{table(second)}
 }}
-$asbleTop = @({', '.join(repr(c) for c in top)})
+$asbleFollowing = @{{
+{table(third)}
+}}
 Register-ArgumentCompleter -Native -CommandName asble -ScriptBlock {{
     param($wordToComplete, $commandAst, $cursorPosition)
-    $words = $commandAst.CommandElements | ForEach-Object {{ $_.ToString() }}
-    if ($words.Count -le 1 -or ($words.Count -eq 2 -and $wordToComplete)) {{ $candidates = $asbleTop }}
-    elseif ($asbleCommands.ContainsKey($words[1])) {{ $candidates = $asbleCommands[$words[1]] }}
+    $words = @($commandAst.CommandElements | ForEach-Object {{ $_.ToString() }})
+    $position = if ($wordToComplete) {{ $words.Count - 1 }} else {{ $words.Count }}
+    $previous = if ($position -ge 1) {{ $words[$position - 1] }} else {{ '' }}
+    if ($previous -eq '--model') {{ $candidates = $asbleModels }}
+    elseif ($position -le 1) {{
+        if ($wordToComplete -like '-*') {{ $candidates = $asbleFlags }} else {{ $candidates = $asbleTop }}
+    }}
+    elseif ($position -eq 2 -and $asbleModelCommands -contains $words[1]) {{
+        if ($wordToComplete -like '-*') {{ $candidates = $asbleFlags }} else {{ $candidates = $asbleModels }}
+    }}
+    elseif ($position -eq 2 -and $asbleCommands.ContainsKey($words[1])) {{ $candidates = $asbleCommands[$words[1]] }}
+    elseif ($position -eq 3 -and $asbleFollowing.ContainsKey("$($words[1]) $($words[2])")) {{
+        $candidates = $asbleFollowing["$($words[1]) $($words[2])"]
+    }}
     else {{ $candidates = @() }}
     $candidates | Where-Object {{ $_ -like "$wordToComplete*" }} | ForEach-Object {{
         [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
     }}
 }}
 """
-

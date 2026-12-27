@@ -185,7 +185,12 @@ Guides for the groups:
 * **Misspellings get suggestions**: `asble serer status` answers "did you mean server?". Nothing is run
   on a guess.
 * **Aliases**: `profiles`, `sessions`, `backups`, `registry`, `home`, `training` and the others in the table.
-* **Shell completion**: completes groups and their commands, from the same registry.
+* **Shell completion**: completes groups and their commands, from the same registry, then what
+  follows them: model names and aliases (`asble pull sm` Tab, `asble run --model th` Tab, `asble -cod`
+  Tab), folders after `asble code`, the built-in profiles after `asble profile use`, `on` and `off`
+  after `asble router external`, and the commands of `asble server keys`. Names you made yourself
+  (your own profiles, providers, servers) are not offered: the script is written once and does not
+  run asble while you type.
 
   ```bash
   eval "$(asble completion bash)"

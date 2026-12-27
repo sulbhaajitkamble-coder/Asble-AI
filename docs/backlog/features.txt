@@ -340,7 +340,7 @@ Shell completion | bash, zsh and PowerShell scripts | Faster typing | | S | | P2
 Exit codes | 0 success, 1 error, 2 usage error, 130 interrupted | Scripts can react to failures | | S | | P1 | Each case exits with its code | I
 Model shortcuts | -small, -medium, -big and any catalog name | Quick model choice | | S | | P1 | `asble -big` starts the big model | I
 One-shot answers | `asble run` with piped input | Use Asble in scripts | | S | Never runs what the model writes | P1 | Text piped from cat is added to the question, and one answer is printed | I
-Model names in completion | Complete model and profile names | Fewer typos | | S | | P2 | Tab completes catalog names | N
+Model names in completion | Complete model and profile names | Fewer typos | | S | | P2 | Tab completes catalog names | I
 fish completion | A completion script for fish | More shells | | S | | P3 | `asble completion fish` works | N
 Manual page | A man page generated from the registry | Offline help | | S | | P3 | `man asble` shows the commands | N
 Translated messages | Messages in more languages | More users | | L | Translations must keep warnings exact | P3 | Messages switch with the locale | N
