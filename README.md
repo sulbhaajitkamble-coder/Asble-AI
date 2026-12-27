@@ -282,7 +282,7 @@ approval records and checkpoints refer to them.
 | BPE tokenizer trainer | Partially implemented: code complete, **never run** (training is locked) |
 | Inference engine (sampling, stopping, streaming, batching, memory guards) | Implemented and tested with random-weight models |
 | Local API server of the first engine (`fm serve`: completions/chat, streaming, auth, limits) | Implemented; tested in-process and once live on loopback |
-| Asble Server (`asble server`): OpenAI-compatible API, hashed API keys with scopes, rate limits, usage ledger, audit log, one model in memory at a time, systemd unit | Implemented; tested in-process and live on loopback with real weights (Qwen3-0.6B, int8). **Not yet run on a VPS or under systemd** |
+| Asble Server (`asble server`): OpenAI-compatible API, hashed API keys with scopes, rate limits, usage ledger, audit log (each line holds the hash of the line before it, which `asble server logs verify` checks), one model in memory at a time, systemd unit | Implemented; tested in-process and live on loopback with real weights (Qwen3-0.6B, int8). **Not yet run on a VPS or under systemd** |
 | Profiles LIGHT/PRO/MAX and the rule-based router | Implemented and tested; every answer says where it ran and why that model answered |
 | External providers (Hugging Face Inference Providers, OpenAI-compatible endpoints), budgets, kill switch | Partially implemented: off by default; tested against local stand-ins only, **never against a real paid provider** |
 | Remote client (`asble remote`), Windows client install | Implemented; tested on Linux against a live loopback server. **The Windows client has not been run on Windows** |

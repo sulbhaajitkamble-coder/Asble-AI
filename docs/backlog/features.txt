@@ -318,13 +318,13 @@ Preload events | preload_failed and preload_skipped | Know why the model was not
 Monthly usage files | One usage file per month | Easy to archive | | S | | P1 | Usage for a new month goes to a new file | I
 Usage report | `asble server usage` | Who used what | | S | | P1 | Shows usage per key | I
 Audit for key changes | Record key creation and revocation | A complete record of access changes | services/keys.py | S | Records the key name, never the key | P1 | Creating a key writes key_created | I
-Tamper evidence | Chain audit lines with hashes | Edits to the log are detectable | | M | | P2 | Changing one line breaks the chain check | N
+Tamper evidence | Chain audit lines with hashes | Edits to the log are detectable | | M | | P2 | Changing one line breaks the chain check | I
 Audit to the system journal | Copy audit events to journald or syslog | Central logging | DEPLOY | S | | P3 | Events appear in journalctl | P
 Audit tail endpoint | GET /api/v1/server/audit returns the latest audit events | Review events from a client | API | S | Admin key only | P2 | An admin key reads the last events and a chat key gets 403 | I
 Audit search | `asble server audit --kind auth_failed --since 1d` | Find events quickly | | S | Admin only | P2 | The filter returns matching events | I
 Audit retention | Keep the audit log for a set period | Bounded disk use | | S | | P2 | Older files are removed after the period | I
 Request IDs in the audit log | Each event carries the request id | Match events to responses | | S | | P2 | An event's request id matches the response header | I
-Audit export | Export a period of the audit log | Share with an auditor | | S | Export holds no secrets | P3 | Writes a file for the chosen dates | N
+Audit export | Export a period of the audit log | Share with an auditor | | S | Export holds no secrets | P3 | Writes a file for the chosen dates | I
 CLI action log | Record admin actions made with the CLI on the server | Changes outside the API are recorded too | | S | | P2 | `asble profile use` on the server writes an event | I
 Daily summary | One line per day of requests, errors and spending | Quick review | | S | | P3 | The summary matches the ledger | N
 

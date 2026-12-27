@@ -111,6 +111,30 @@ home, after a key was rotated:
 An event written while the server answered a request carries that request's id, the same value as
 the response's `X-Request-ID` header, so a client's error can be matched to its log entry.
 
+Each line of the log carries the hash of the line before it, so a line changed, removed or added by
+hand breaks the chain at the next line. Check it (it exits with 1 when the chain is broken):
+
+```bash
+sudo asble server logs verify
+```
+
+It ends with the newest line's hash. Keep that somewhere off the server (a password manager will do):
+the chain alone cannot see a log cut short, or rewritten whole by someone who also writes every hash
+again, but `sudo asble server logs verify --head HASH` can, because the line you noted must still be
+there and every line up to it is pinned by its hash. Rotation (five older files) and retention
+(`audit_retention_days`) remove the oldest lines, so after either the oldest line follows one that is
+gone; `verify` says so. To give an auditor a period of the log:
+
+```bash
+sudo asble server logs export /tmp/december.jsonl --since 2026-12-01 --until 2026-12-31
+```
+
+`--until` with a date includes that day. The file is written readable by its owner only, never over
+an existing file, line for line as in the log, so `asble server logs verify /tmp/december.jsonl`
+checks it too. It holds what the log holds (event kinds, times, key names and ids, client addresses,
+model names), never a key, a prompt or an answer. On the server, root's `asble` commands run as the
+server's own account, so write the file to a folder that account can write, such as `/tmp`.
+
 Stopping or restarting the service ends the answers being written with an error that says so
 (`server_stopping`), rather than a cut connection, and refuses requests that wait for the model; the
 process then exits within the 40 seconds systemd allows. Clients send the question again once the

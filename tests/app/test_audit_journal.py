@@ -16,7 +16,7 @@ import pytest
 
 from foundation_model.app.groups import dispatch
 from foundation_model.services.api import PlatformSettings, ServerContext, load_settings
-from foundation_model.services.audit import AuditLog, journal_datagram
+from foundation_model.services.audit import AuditLog, journal_datagram, line_hash
 from foundation_model.services.paths import Home, PlatformError
 
 SECRET = "asb_" + "x" * 40  # secret-scan: allow
@@ -78,9 +78,12 @@ def test_each_event_reaches_the_journal_with_its_fields_and_no_secret(
     assert fields["MESSAGE"] == 'asble audit: key_created key_name=laptop request_id=req-1 scopes=["chat"]'
     assert fields["ASBLE_TS"] == json.loads(audit.path.read_text(encoding="utf-8"))["ts"]
     assert "ASBLE_KEY" not in fields and SECRET not in str(fields)  # dropped, as in the file
+    first_line = audit.path.read_bytes().splitlines()[0]
+    assert fields["ASBLE_PREV"] == "null"  # the chain's field is copied too: the log's first line follows none
     audit.event("auth_failed", client="203.0.113.9", reason="unknown key")
     fields = _received(receiver)
     assert fields["PRIORITY"] == "4" and fields["ASBLE_CLIENT"] == "203.0.113.9"
+    assert fields["ASBLE_PREV"] == line_hash(first_line) and "prev=" not in fields["MESSAGE"]
     assert len(audit.path.read_text(encoding="utf-8").splitlines()) == 2  # the file stays the record
     assert audit.journal_skipped == 0
 

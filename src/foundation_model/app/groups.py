@@ -435,6 +435,111 @@ def _server_logs(args: argparse.Namespace) -> int:
     return _print_events(events, args)
 
 
+def _chain_text(check: Any, where: str, *, exported: bool) -> str:
+    """What ``asble server logs verify`` found, in sentences."""
+    if not check.events:
+        return f"There is no audit event in {where} to check."
+    lines: list[str] = []
+    place = ", ".join(check.files) + ("" if exported else f" ({where})")
+    span = f", {check.first_ts} to {check.last_ts}" if check.first_ts and check.last_ts else ""
+    missing = check.noted is not None and not check.noted["found"]
+    if check.breaks:
+        count = sum(1 for b in check.breaks if b["line"] is not None)
+        lines.append(f"The chain is BROKEN in {count}{'+' if len(check.breaks) > count else ''} place"
+                     f"{'s' if count != 1 else ''}: lines of {where} were changed, removed or added.")
+        for item in check.breaks:
+            if item["line"] is None:
+                lines.append(f"  ... {item['reason']}")
+            else:
+                what = ", ".join(str(item[k]) for k in ("ts", "event") if item.get(k) is not None)
+                lines.append(f"  {item['file']} line {item['line']}{f' ({what})' if what else ''}: {item['reason']}")
+    elif missing:
+        lines.append(f"The {check.events} lines here follow one another{span}, in {place}, but the line you noted is "
+                     "NOT among them (see below).")
+    else:
+        lines.append(f"The chain is intact: {check.events} lines{span}, in {place}.")
+    if check.start == "log_start":
+        lines.append("The oldest line is the log's first.")
+    elif check.start == "after_missing" and exported:
+        lines.append("The first line follows the line before the period, which is not in this file: its hash is the "
+                     "\"follows\" value the export printed, the newest line's hash of the export before it.")
+    elif check.start == "after_missing":
+        lines.append("The oldest line follows one that is no longer here: rotation keeps five older files and "
+                     "retention (audit_retention_days) removes old events, so once either has run this is expected. "
+                     "Lines before it cannot be checked.")
+    if check.unchained:
+        lines.append(f"The first {check.unchained} lines were written before the chain began (by an earlier version): "
+                     "they cannot be checked, except the last of them, which the chain covers.")
+    shown = [d for d in check.damaged if d.get("line") is not None]
+    if shown:
+        total = len(shown) + sum(d.get("more", 0) for d in check.damaged)
+        places = ", ".join(f"{d['file']} line {d['line']}" for d in shown[:5])
+        lines.append(f"{total} line{'s are' if total != 1 else ' is'} not a complete event (cut short by a crash, or "
+                     f"damaged): {places}{' ...' if total > 5 else ''}.")
+    if check.noted is not None:
+        if check.noted["found"] and check.ok:
+            lines.append(f"The line you noted is still there ({check.noted['file']} line {check.noted['line']}), so "
+                         "every line up to it is as it was when you noted its hash.")
+        elif check.noted["found"]:
+            lines.append(f"The line you noted is still there ({check.noted['file']} line {check.noted['line']}).")
+        else:
+            lines.append(f"The line you noted ({check.noted['hash']}) is NOT here: the lines up to it were changed, "
+                         "or the log was cut short, or rotation or retention has removed it since"
+                         f"{f' (the oldest line here is from {check.first_ts})' if check.first_ts else ''}.")
+    if check.head:
+        lines.append(f"Newest line's hash: {check.head}")
+        if check.ok and not exported:
+            lines.append("Keep it somewhere else (a password manager, a note off the server). Later, "
+                         f"asble server logs verify --head {check.head} shows whether any line up to this one was "
+                         "changed or removed; the chain alone cannot see a log rewritten whole or cut short.")
+    return "\n".join(lines)
+
+
+def _server_logs_verify(args: argparse.Namespace) -> int:
+    from foundation_model.services.audit import AuditLog, check_chain
+
+    if args.file:
+        path = Path(args.file).expanduser()
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise PlatformError(f"cannot read {path}: {exc}") from exc
+        check, where = check_chain([(path.name, data)], head=args.head), str(path)
+    else:
+        log = AuditLog(_home(args).audit_dir)
+        check, where = log.verify(head=args.head), str(log.directory)
+    if args.json:
+        _json({"where": where, **check.to_dict()})
+    else:
+        print(_chain_text(check, where, exported=bool(args.file)))
+    return 0 if check.ok else 1
+
+
+def _server_logs_export(args: argparse.Namespace) -> int:
+    from foundation_model.services.audit import AuditLog, parse_since, parse_until
+
+    since = parse_since(args.since) if args.since else None
+    until = parse_until(args.until) if args.until else None
+    if since is not None and until is not None and until < since:
+        raise PlatformError("--until is before --since")
+    home = _home(args)
+    result = AuditLog(home.audit_dir).export(Path(args.file).expanduser(), since=since, until=until)
+    record_change(home, "server logs export", events=result["events"])
+    if args.json:
+        _json(result)
+        return 0
+    print(f"wrote {result['events']} events, {result['first_ts']} to {result['last_ts']}, to {result['path']} "
+          "(readable by you only)")
+    print("It holds what the log holds: event kinds, times, key names and ids, client addresses, paths and model "
+          "names; never a key, a prompt or an answer.")
+    print(f"Check it with: asble server logs verify {result['path']}")
+    if result["follows"]:
+        print(f"Its first line follows the line with the hash {result['follows']} (the newest line of the period "
+              "before).")
+    print(f"Its newest line's hash: {result['head']}")
+    return 0
+
+
 def _add_event_filters(command: argparse.ArgumentParser) -> None:
     command.add_argument("--kind", action="append", metavar="EVENT",
                          help="only this kind of event, such as auth_failed (repeat for more)")
@@ -504,10 +609,34 @@ def build_server(parser: argparse.ArgumentParser, group: Group) -> None:
     usage.add_argument("--month", help="YYYY-MM (default: this month)")
     usage.add_argument("--days", type=int, help="a chart of the tokens each key used per day, the last N days "
                                                 "(30 for a month)")
-    logs = _cmd(sub, group, "logs", "The audit log: keys refused, models loaded, settings changed.", _server_logs,
-                json_output=True)
+    logs = _cmd(sub, group, "logs", "The audit log: keys refused, models loaded, settings changed (verify: check "
+                "that no line was changed; export: a period to a file).", _server_logs, json_output=True)
     logs.add_argument("-n", "--lines", type=int, default=40, help="at most this many events, the newest (default 40)")
     _add_event_filters(logs)
+    log_sub = logs.add_subparsers(dest="logs_command", metavar="verify|export")
+    verify = log_sub.add_parser("verify", help="check that no line was changed, removed or added: each line carries "
+                                "the hash of the line before it", description="Check the audit log's chain: each line "
+                                "carries the SHA-256 of the line before it, so a line changed, removed or added breaks "
+                                "it at the next line. Exit 1 when it is broken.")
+    verify.add_argument("file", nargs="?", help="a file written by asble server logs export, instead of the log")
+    verify.add_argument("--head", metavar="HASH", help="also check that the line with this hash (a newest line's hash "
+                        "that verify printed before) is still there: then no line up to it was changed")
+    # SUPPRESS: an option given before the command word (asble server logs --home H verify) is kept
+    verify.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="machine-readable output")
+    verify.add_argument("--home", default=argparse.SUPPRESS, help="ASBLE_HOME to use")
+    verify.set_defaults(func=_server_logs_verify)
+    export = log_sub.add_parser("export", help="write the events of a period to a file (mode 600), line for line, "
+                                "for an auditor", description="Write the audit events of a period to FILE, which must "
+                                "not exist, line for line as in the log, so that asble server logs verify FILE can "
+                                "check them. It holds no key, prompt or answer.")
+    export.add_argument("file", help="the file to write (never replaced)")
+    export.add_argument("--since", metavar="WHEN", default=argparse.SUPPRESS, help="from then on (default: the oldest event): 30m, 12h, 1d or 2w "
+                        "back, a UTC date (2026-12-01) or time (2026-12-01T00:00:00Z)")
+    export.add_argument("--until", metavar="WHEN", help="up to then, included (default: the newest event); a date "
+                        "includes that whole day")
+    export.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="machine-readable output")
+    export.add_argument("--home", default=argparse.SUPPRESS, help="ASBLE_HOME to use")
+    export.set_defaults(func=_server_logs_export)
     unit = _cmd(sub, group, "unit", "Print the systemd unit (the VPS installer writes it).", _server_unit)
     unit.add_argument("--launcher", default="/usr/local/bin/asble")
     unit.add_argument("--user", default="asble")
@@ -3644,7 +3773,10 @@ EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
     "server": (("sudo asble server status", "whether the server answers, its profile and models, this month's usage"),
                ("sudo asble server keys create laptop --scope chat", "a key for one client computer, shown once"),
                ("sudo asble server usage", "this month's requests and spending, by provider, model and key"),
-               ("sudo asble server logs --kind auth_failed --since 1d", "refused keys in the last day")),
+               ("sudo asble server logs --kind auth_failed --since 1d", "refused keys in the last day"),
+               ("sudo asble server logs verify", "check that no line of the audit log was changed or removed"),
+               ("sudo asble server logs export /tmp/december.jsonl --since 2026-12-01 --until 2026-12-31",
+                "December's audit events in a file, for an auditor")),
     "vps": (("sudo asble vps audit", "a read-only check of the server machine (run it on the server)"),),
     "update": (("sudo asble update --check", "what an update would change, changing nothing"),
                ("sudo asble update", "update the installed code after showing what changes"),

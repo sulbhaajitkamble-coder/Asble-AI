@@ -257,6 +257,19 @@ server log.
   budget), and the security events above are still written for it (API_GUIDE.md). Events written while answering a
   request carry its `request_id` (the response's `X-Request-ID`). `asble server logs` searches the
   current and rotated files by kind, time and key name; the admin API takes the same filters.
+  **Tamper evidence:** every line carries `prev`, the SHA-256 of the line written before it (its bytes as
+  stored; `null` on the log's first line), across rotated files too, and the writers of every process
+  share a lock, so the lines form one chain. `asble server logs verify` checks it: a line changed,
+  removed or added breaks it at the next line, and the command names the file and line (exit 1). Limits:
+  the chain shows edits inside the log, not the log cut short at its end or rewritten whole by someone
+  who also recomputes every hash (whoever can write the file can do that). For those, keep the newest
+  line's hash that `verify` prints somewhere off the server; `verify --head HASH` later fails when that
+  line is gone, and when it is there, no line up to it can have changed. With `audit_journal`, each
+  event's `ASBLE_PREV` in the journal is a second copy of the chain. Lines from before this check (an
+  earlier version) are reported and cannot be checked; a line cut short by a crash is reported, and the
+  chain goes on through it. `asble server logs export FILE --since --until` writes a period of the log
+  to a new file, mode 0600, byte for byte, so `verify FILE` checks the excerpt; it holds no key, prompt
+  or answer, but it does hold key names, client addresses and model names.
   An `admin_command` entry is written by these commands when they change something on a machine
   that runs the server: `asble server config --set/--unset`, `profile use/configure/create/delete`,
   `router set/external/kill-switch`, `providers add/remove/token`, `storage clean`, `backup create`
