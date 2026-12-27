@@ -8,8 +8,11 @@
   workspace you trusted (``asble workspace trust FOLDER``) a *new* file is written without asking;
   replacing an existing file always shows the change and asks, every time.  Nothing is written
   inside ``.git``.
-* **Nothing is run.**  The chat has no shell command, and code the model writes is only shown,
-  compared (``/diff``) or saved after you say yes: generated code is never executed.
+* **Code is never run.**  The chat has no shell command, and code the model writes is only shown,
+  compared (``/diff``) or saved after you say yes: generated code is never executed.  The one program
+  coding mode starts is ``git``, for the read-only ``/git status`` and ``/git diff``
+  (:mod:`foundation_model.app.git_view`), with the repository's own hooks, filters and diff programs
+  switched off.
 * **The model has no access to this computer.**  It sees only what you attach and answers in text.
   With tools on, it can also ask to list, read and search the files inside the workspace
   (:mod:`foundation_model.app.workspace_tools`), within the same limits; each call runs only after

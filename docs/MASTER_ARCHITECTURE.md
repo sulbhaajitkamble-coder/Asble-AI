@@ -47,7 +47,7 @@ Modules are under `src/foundation_model/`. The engine underneath (`model/`, `gen
 | Training status | `services/training_status.py` | Read-only view of the training lock, runs, approvals and results |
 | Audits | `services/security.py`, `services/vps.py` | `asble security audit` (this installation) and `asble vps audit` (the machine, read-only) |
 | Plugins | `services/plugins.py` | Found in `ASBLE_HOME/plugins`; never loaded until the owner trusts their exact files |
-| Coding mode | `app/workspace.py`, `app/workspace_tools.py` | One folder that bounds what the chat reads and writes, and the read-only file tools a model may ask for (after a yes); nothing is run |
+| Coding mode | `app/workspace.py`, `app/workspace_tools.py`, `app/git_view.py` | One folder that bounds what the chat reads and writes, the read-only file tools a model may ask for (after a yes), and the read-only `/git` view; code is never run, and the only program started is git, with the repository's own hooks, filters and diff programs switched off |
 | Chat | `app/chat.py`, `app/session.py`, `app/render.py`, `app/input.py` | The terminal chat: conversation, slash commands, streaming display, input line |
 | Command registry | `app/groups.py` | Command groups A–T, grouped help, suggestions, `--json`, shell completion; each group carries its status |
 

@@ -571,8 +571,10 @@ class ChatApp:
                                  "Tab completes · Ctrl+C stops an answer · Ctrl+D quits")
         if self.workspace is not None:
             self.screen.note(f"Coding mode in {self.workspace.root}: /file reads only files inside it (never .env, "
-                             "keys or credentials), /code asks before it writes, and nothing is ever run: Asble has "
-                             "no shell command, and code from the model is only shown or saved. With /tools on, the "
+                             "keys or credentials), /code asks before it writes, and code is never run: Asble has "
+                             "no shell command, and code from the model is only shown or saved. /git shows the "
+                             "folder's Git status and changes: it runs only git, read-only, with the repository's "
+                             "own hooks, filters and diff programs switched off. With /tools on, the "
                              "model can also ask to list, read and search the files inside it, never the secret "
                              "ones, each call after your yes.")
 
@@ -971,6 +973,68 @@ class ChatApp:
         where = self.workspace.relative(self.workspace.resolve(arg or "."))
         where = "the workspace" if where == "." else where
         self.screen.note(f"{total} file{'s' if total != 1 else ''} in {where}{more}. Attach one with /file PATH.")
+
+    def cmd_git(self, arg: str) -> None:
+        from foundation_model.app.git_view import GitError
+
+        if self.workspace is None:
+            self.screen.note("/git shows the Git status and changes of a coding workspace: start one with asble code "
+                             "FOLDER.")
+            return
+        what, _, rest = arg.strip().partition(" ")
+        what, rest = what.lower(), rest.strip()
+        try:
+            if what in ("", "status") and not rest:
+                self._git_status()
+            elif what == "diff":
+                self._git_diff(rest)
+            else:
+                self.screen.warn("Use /git status, or /git diff [PATH] for what changed since the last commit. /git "
+                                 "only shows: it changes nothing.")
+        except (GitError, WorkspaceError) as exc:
+            self.screen.error(str(exc))
+
+    def _git_status(self) -> None:
+        from foundation_model.app.git_view import git_status
+
+        assert self.workspace is not None
+        status = git_status(self.workspace)
+        if not status.total:
+            self.screen.note(f"{status.branch} Nothing changed in this folder since the last commit.")
+            return
+        rows = [[change.path + (f" (from {change.old_path})" if change.old_path else "")
+                 + ("  [holds secrets: contents never shown]" if change.secret else ""),
+                 change.staged, change.not_staged] for change in status.changes]
+        self.screen.table("Git status", ["File", "Staged", "Not staged"], rows)
+        more = (f"; {status.total - len(rows)} more not shown (git status in a terminal lists them all)"
+                if status.total > len(rows) else "")
+        more += "; the list was cut, it is very long" if status.cut else ""
+        self.screen.note(f"{status.branch} {status.total} changed file{'s' if status.total != 1 else ''} in this "
+                         f"folder{more}. /git diff shows the changes.")
+
+    def _git_diff(self, path: str) -> None:
+        from foundation_model.app.git_view import git_diff
+
+        assert self.workspace is not None
+        diff = git_diff(self.workspace, path or None)
+        where = f" in {path}" if path else ""
+        if not diff.files:
+            self.screen.note(f"Nothing changed{where} since the last commit. New files that are not added yet are "
+                             "not compared: /git status lists them.")
+            return
+        if diff.text:
+            self.screen.line(diff.text)
+        notes = [f"{diff.files} changed file{'s' if diff.files != 1 else ''}{where} since the last commit, staged "
+                 "or not"]
+        if diff.more_lines:
+            notes.append(f"{diff.more_lines} more lines not shown (/git diff PATH shows one file)")
+        if diff.cut:
+            notes.append("the changes were cut, they are very long")
+        if diff.secret:
+            names = ", ".join(diff.secret[:5]) + (f" and {len(diff.secret) - 5} more" if len(diff.secret) > 5 else "")
+            notes.append(f"the contents of {names} are not shown: such files usually hold secrets")
+        self.screen.note("; ".join(notes) + ". Nothing was changed; new files that are not added yet are not "
+                         "compared.")
 
     def cmd_copy(self, arg: str) -> None:
         assert self.session is not None

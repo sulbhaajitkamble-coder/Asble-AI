@@ -145,7 +145,7 @@ def test_coding_mode_reads_only_inside_and_asks_before_every_write(tiny_store: A
         "/code new.py", "y",
         "/ls", "/exit"])
     assert out.count("outside the workspace") == 3 and "usually holds secrets" in out
-    assert "nothing is ever run" in out.lower() and "Coding mode in" in out
+    assert "code is never run" in out.lower() and "it runs only git, read-only" in out and "Coding mode in" in out
     system, *_rest, question = coder.conversations[0]
     assert 'coding assistant on the project folder "project"' in system.content
     assert "File `app.py`" in question.content and "print('old')" in question.content

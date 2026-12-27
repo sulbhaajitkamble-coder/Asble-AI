@@ -2887,7 +2887,7 @@ def _workspace_trust(args: argparse.Namespace) -> int:
 
     root = trust(_home(args).root, args.folder)
     print(f"trusted {root}: coding mode saves new files there without asking.  Replacing a file still shows the "
-          "change and asks, and nothing is ever run.  asble workspace untrust undoes this.")
+          "change and asks, and code is never run.  asble workspace untrust undoes this.")
     return 0
 
 

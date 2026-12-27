@@ -498,7 +498,7 @@ Memory in backups | Memory is included in backups | Documents survive a lost mac
 
 == CODING: Coding mode
 deps: app/workspace.py, app/chat.py
-security: reads and writes only inside one folder; nothing is ever run
+security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
 Coding mode | `asble code FOLDER` opens the chat on one folder | Help with a project without wider access | | M | | P0 | The chat refuses files outside the folder | I
 Folder boundary | Refuse paths outside the folder | The model never sees other files | | S | | P0 | ../ paths are refused | I
 Link escape check | Refuse links that lead outside the folder | No escape through symbolic links | | S | | P0 | A link to /etc is refused | I
@@ -513,7 +513,7 @@ Approved commands | Run allowlisted commands after approval | Run tests from the
 Second confirmation for destructive actions | Ask again before deleting or overwriting many files | Mistakes are hard to make | | S | | P1 | A delete needs two confirmations | I
 Tests in a sandbox | Run a project's tests in an isolated container | Check changes safely | EVAL | L | Container isolation; no network | P2 | Tests run without access to the host | N
 Several files in one change | Propose edits to several files together | Larger refactors | | M | Each file still shows a diff | P2 | A multi-file change applies only after a yes | N
-Read-only Git view | Show status and diffs of the folder's Git repository | Context for changes | | S | Read-only | P2 | /git status shows the working tree state | N
+Read-only Git view | Show status and diffs of the folder's Git repository | Context for changes | | S | Read-only | P2 | /git status shows the working tree state | I
 Undo the last write | Restore the file a write replaced | Easy recovery | app/chat.py | S | | P1 | /undo-write restores the previous content | I
 Project map | Summarise the folder's files and structure | The model gets an overview | | M | | P3 | /map attaches a short summary | N
 

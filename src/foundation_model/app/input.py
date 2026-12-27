@@ -34,6 +34,7 @@ COMMANDS: dict[str, str] = {
     "/undo-write": "put back what the last /code or /save replaced, or remove the file it created (asks first; "
                    "twice to delete a file or lose later edits)",
     "/ls": "/ls [FOLDER]  list the workspace's files (coding mode: asble code FOLDER)",
+    "/git": "/git status|diff [PATH]  the workspace's Git state, or its changes since the last commit (read-only)",
     "/copy": "/copy [N]  copy the last answer, or its code block N, to the clipboard",
     "/tools": "/tools on|off  let the model ask for the calculator, clock or text statistics (each call asks you)",
     "/theme": "/theme [default|high-contrast]  colours; high-contrast: only your terminal's own, never dim (saved)",
@@ -87,6 +88,14 @@ class SlashCompleter(Completer):  # type: ignore[misc,valid-type]
             for option in ("on", "off", "show"):
                 if option.startswith(arg):
                     yield Completion(option, start_position=-len(arg))
+        elif command == "/git":
+            head, space, rest = arg.partition(" ")
+            if not space:
+                for option in ("status", "diff"):
+                    if option.startswith(head):
+                        yield Completion(option, start_position=-len(head))
+            elif head == "diff":
+                yield from self.paths.get_completions(Document(rest, len(rest)), complete_event)
         elif command in ("/file", "/save", "/code", "/diff", "/ls"):
             if command in ("/code", "/diff"):
                 head, space, rest = arg.partition(" ")

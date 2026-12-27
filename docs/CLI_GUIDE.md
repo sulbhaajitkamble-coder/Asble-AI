@@ -78,6 +78,7 @@ Inside the chat, type `/help` for the commands:
 | `/file PATH` | attach a file's text to your next message |
 | `/save [PATH]`, `/copy [N]` | save the conversation as Markdown, copy the last answer (or its code block N) |
 | `/code [N] PATH`, `/diff [N] PATH`, `/ls [FOLDER]` | save a code block of the last answer (asks first), show what it would change (writes nothing), list the workspace's files |
+| `/git status`, `/git diff [PATH]` | coding mode: the folder's Git state (changed files, staged or not, and the branch), or what changed since the last commit; read-only, and the model does not see it |
 | `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created (shows the change, asks first; asks a second time before it deletes a file or loses edits made after the write) |
 | `/tools`, `/tools on\|off` | list the built-in tools; let the model ask for them (each call asks you first) |
 | `/theme`, `/theme default\|high-contrast` | show or change the colours, now and for later chats ([TUI_GUIDE.md](TUI_GUIDE.md#colours-and-the-high-contrast-theme)) |
@@ -109,6 +110,12 @@ asble code ~/projects/myapp
   the write (undoing also loses those changes). **A delete asks twice**, and so does an undo that would
   lose edits made after the write, because neither is kept anywhere. Only the last write is kept, for as
   long as the chat runs.
+* `/git status` lists the folder's changed files (staged, not staged, new) and the branch; `/git diff`
+  shows what changed since the last commit, staged or not, and `/git diff src/app.py` one file or folder.
+  Both only show: they change nothing, the model does not see them, and the contents of files that
+  usually hold secrets are never shown. They run `git` itself, read-only, with the folder's own Git
+  settings unable to start a program (hooks, filters, fsmonitor and external diff programs are switched
+  off for the call), and only a git from outside the folder.
 * **The code is never run**: no shell commands, no tests, no generated code. Read the code before you
   run it. With `--tools`, only the built-in tools and the read-only file tools can run, each after you
   say yes.

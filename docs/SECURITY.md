@@ -322,7 +322,20 @@ server log.
   are bounded (2 MB files, 400 lines and 16,000 characters a call); a search is plain text, never a
   regular expression, and stops after 5,000 files, 64 MB or 8 seconds. The audit entry records the
   tool and the decision, never the path or the text, and the result reaches the model as untrusted text.
-* Nothing is run: no shell command, no test, no generated code.
+* Code is never run: no shell command, no test, no generated code.
+* The one program coding mode starts is `git`, for the read-only `/git status` and `/git diff`
+  (`app/git_view.py`), with fixed arguments and never text from the model. A folder can bring Git
+  settings that name programs, so for these calls the repository's own settings cannot run one:
+  `core.fsmonitor` is off, hooks point nowhere, `--no-optional-locks` keeps the index as it is,
+  `--no-ext-diff --no-textconv` stop external diff and conversion programs, every clean, smudge and
+  process filter that the folder's own settings define (and the files they include) is emptied, every
+  transport is refused (no fetch, no password prompt), and submodules are not entered. Filters from the
+  owner's own global or system settings, such as Git LFS's, apply as in their shell. The git that runs
+  is the one on PATH, never one inside the folder, and `GIT_DIR`-style variables are left out. A test
+  builds a folder whose settings name a program in each of these places, checks that plain git runs
+  it there, and checks that `/git` runs none. `/git diff` never shows the contents of a file that usually
+  holds secrets, only its name; output is bounded (200 files, 2,000 lines, 4 MB, 20 seconds); and nothing
+  of it is given to the model.
 
 ## 10. Plugins (`services/plugins.py`), experimental
 
