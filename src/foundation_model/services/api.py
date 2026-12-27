@@ -493,6 +493,17 @@ def _stopping_error() -> APIError:
     return APIError(503, STOPPING_MESSAGE, "server_error", "server_stopping")
 
 
+def _pause(seconds: float, *events: threading.Event | None) -> bool:
+    """Wait ``seconds``; False as soon as one of ``events`` is set (the client left, or the server stops)."""
+    deadline = time.monotonic() + seconds
+    while not any(event is not None and event.is_set() for event in events):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return True
+        time.sleep(min(0.1, left))
+    return False
+
+
 def _stop_check(stop: threading.Event | None, stopping: threading.Event | None = None) -> Callable[..., None]:
     """Raise once ``stop`` is set (the client of a stream went away) or ``stopping`` (the server
     stops): checked after the model is acquired and after each chunk of the prompt, so a long
@@ -966,7 +977,19 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         assert config is not None
         policy = ctx.router.policies.policy()
         token = ctx.router.providers.token(config)
-        client = OpenAICompatibleClient(config, token, transport=ctx.provider_transport)
+
+        def before_retry(status: int, wait: float) -> str | None:
+            """The provider refused for a moment: the router's rules are applied again before it is sent once more."""
+            reason = "the server is stopping" if ctx.stopping.is_set() else ctx.router.may_send_again(decision)
+            ctx.audit.event("external_retry", request_id=rid, key_name=key.name, provider=decision.provider,
+                            model=decision.model, status=status, wait_seconds=round(wait, 1),
+                            sent_again=reason is None, **({"reason": reason} if reason else {}))
+            if reason is None:
+                ctx.count(external_requests=1)
+            return reason
+
+        client = OpenAICompatibleClient(config, token, transport=ctx.provider_transport,
+                                        sleep=lambda seconds: _pause(seconds, ctx.stopping), before_retry=before_retry)
         payload, removed = _provider_payload(decision, messages, options, policy.max_tokens_per_request)
         ctx.audit.event("external_request", request_id=rid, key_name=key.name, provider=decision.provider,
                         model=decision.model, estimated_cost_usd=decision.estimated_cost_usd,
@@ -1006,7 +1029,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         state: dict[str, Any] = {"prompt": 0, "completion": 0, "finished": False}
         redactor = StreamingRedactor(OutputPolicy())  # the answer is scanned as local answers are
 
-        def provider_events() -> Iterator[tuple[str, Any]]:
+        def provider_events(stop: threading.Event) -> Iterator[tuple[str, Any]]:
+            client.sleep = lambda seconds: _pause(seconds, stop, ctx.stopping)  # a client that leaves ends the wait
             yield "start", {}
             for chunk in client.stream_chat(payload):
                 yield "chunk", chunk
@@ -1055,7 +1079,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             record_usage(rid, key, decision, status, prompt=state["prompt"], completion=state["completion"],
                          cost=float(state.get("cost") or 0.0), endpoint="chat-stream", started=started)
 
-        return StreamingResponse(_relay(lambda _stop: provider_events(), render, on_close, stopping=ctx.stopping),
+        return StreamingResponse(_relay(provider_events, render, on_close, stopping=ctx.stopping),
                                  media_type="text/event-stream", headers=external_headers(decision))
 
     @app.post("/v1/completions", response_model=None)

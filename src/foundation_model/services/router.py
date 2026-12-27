@@ -273,6 +273,34 @@ class Router:
                 "billable": config.billable, "max_tokens": tokens}, \
             f"{name} is configured and allowed; estimated cost {'unknown' if cost is None else f'${cost:.4f}'}"
 
+    def may_send_again(self, decision: RouteDecision) -> str | None:
+        """Why an external request the provider refused for a moment may not be sent once more, or None.
+
+        The rules of the first time, read again now: the kill switch, external routing, the provider
+        being enabled and allowed, and the month's budget with what has been spent since."""
+        if decision.location != "external" or not decision.provider:
+            return "it is not an external request"
+        if kill_switch_active(self.home):
+            return "the kill switch is on"
+        policy = self.policies.policy()
+        if not policy.external_enabled:
+            return "external routing has been turned off"
+        if policy.allowed_providers and decision.provider not in policy.allowed_providers:
+            return f"provider {decision.provider} is no longer in allowed_providers"
+        try:
+            if not self.providers.get(decision.provider).enabled:
+                return f"provider {decision.provider} has been disabled"
+        except PlatformError as exc:
+            return str(exc)
+        cost = decision.estimated_cost_usd
+        if cost is None:
+            return None if policy.allow_unknown_cost or not decision.billable else "unknown costs are not allowed"
+        spent = self.spent_usd()
+        if spent + cost > policy.monthly_budget_usd:
+            return (f"the monthly budget would be exceeded (spent ${spent:.4f} of ${policy.monthly_budget_usd:.2f}; "
+                    f"this request: about ${cost:.4f})")
+        return None
+
     # ------------------------------------------------------------------ deciding
     def decide(self, requested: str | None, messages: Sequence[Any], *, consent_external: bool = False,
                max_tokens: int = 1024, adapter: bool | None = None, context: int | None = None,

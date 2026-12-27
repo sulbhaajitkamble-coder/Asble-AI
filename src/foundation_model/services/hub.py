@@ -22,10 +22,8 @@ free or available (requests through providers are billed to the token's account)
 
 from __future__ import annotations
 
-import email.utils
 import hashlib
 import json
-import math
 import re
 import time
 import urllib.parse
@@ -34,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from foundation_model.app.catalog import CATALOG, hf_endpoint
+from foundation_model.services import backoff
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
 
 __all__ = ["CATEGORIES", "MAX_RETRY_WAIT", "Favorites", "HubClient", "HubPage", "check_license", "check_model_id",
@@ -102,26 +101,9 @@ def parse_count(text: str) -> int:
 
 
 def retry_after(headers: Any, *, now: float | None = None) -> float:
-    """How long a 429 asks to wait, in seconds: its ``Retry-After`` (seconds or a date), else the reset time in
-    its ``RateLimit`` header (``"api";r=0;t=55``), else :data:`DEFAULT_RETRY_WAIT`; at least one second."""
-    value = str(headers.get("retry-after") or "").strip()
-    wait: float | None = None
-    if value:
-        try:
-            wait = float(value)
-        except ValueError:
-            try:
-                wait = email.utils.parsedate_to_datetime(value).timestamp() - (now if now is not None else time.time())
-            except (TypeError, ValueError, IndexError):
-                wait = None
-    if wait is None:
-        found = re.search(r"\bt=(\d+(?:\.\d+)?)", str(headers.get("ratelimit") or ""))
-        wait = float(found.group(1)) if found else DEFAULT_RETRY_WAIT
-    return max(1.0, wait) if math.isfinite(wait) else DEFAULT_RETRY_WAIT
-
-
-def _wait_words(seconds: float) -> str:
-    return f"{math.ceil(seconds)} s" if seconds < 90 else f"{math.ceil(seconds / 60)} min"
+    """How long a 429 from the Hub asks to wait, in seconds (:func:`.backoff.retry_after`; when it names
+    no time, :data:`DEFAULT_RETRY_WAIT`)."""
+    return backoff.retry_after(headers, default=DEFAULT_RETRY_WAIT, now=now)
 
 
 @dataclass
@@ -256,10 +238,10 @@ class HubClient:
                 break
             wait = retry_after(response.headers)
             if waited or wait > MAX_RETRY_WAIT:
-                raise PlatformError(f"the Hub is rate-limiting these requests and asks to wait {_wait_words(wait)}; "
+                raise PlatformError(f"the Hub is rate-limiting these requests and asks to wait {backoff.wait_words(wait)}; "
                                     "try again then (cached answers still work)")
             if self.notice:
-                self.notice(f"(the Hub asks to wait {_wait_words(wait)} before the next request; waiting)")
+                self.notice(f"(the Hub asks to wait {backoff.wait_words(wait)} before the next request; waiting)")
             self.sleep(wait)
             waited = True
         if response.status_code == 404:

@@ -109,6 +109,27 @@ asble router explain --allow-external --model asble-max "hello"
 `asble providers models NAME` asks the provider's `GET /models` (no generation, no cost at most
 providers). `asble providers remove NAME` removes a provider and its stored token.
 
+## When a provider refuses for a moment
+
+A provider that answers 429 (too many requests) or 500, 502, 503, 504 or 529 (a passing failure) is
+sent the same request once more, after the time it asks for in its `Retry-After` header (2 seconds
+when it names none). Just before that second request, the server applies the rules above again, with
+the month's budget as it stands then: the request is not sent again if routing was turned off, the
+kill switch was turned on, the provider was disabled, or other requests spent the budget meanwhile.
+It is never sent a third time, and not a second time when:
+
+* the provider asks for more than 20 seconds (someone is waiting for the answer): the error says how
+  long it asked for;
+* a 429 says that the account's quota is used up (`insufficient_quota`);
+* part of a streamed answer has already arrived;
+* the client goes away, or the server stops, during the wait.
+
+Each such decision writes an `external_retry` audit entry: the status, the wait, whether the request
+was sent again and, if not, why. A request sent again counts as one more in the server's
+`external_requests` counter (`/metrics`). The usage ledger records the request once, with the answer
+that ended it, and a refusal costs nothing there. A provider may still bill a request it refused;
+Asble cannot see that.
+
 ## Tokens
 
 * A token comes from the environment variable you named (`--token-env`, `HF_TOKEN` for `hf`), or else

@@ -194,7 +194,7 @@ Live provider test | Send one small budgeted request to each provider kind | Che
 Provider health check | Check whether a provider answers before routing | Fewer failed requests | | S | | P2 | An unreachable provider is skipped with a reason | N
 Price updates | Keep the price table current | Accurate budgets | | S | | P2 | Prices carry the date they were checked | N
 Budget per provider | Separate budgets for each provider | Finer spending control | | S | | P3 | A provider over its own budget is refused | N
-Retry with back-off | Retry provider errors 429 and 5xx with back-off | Fewer failures | | S | Retries must respect the budget | P2 | A 503 is retried once, within budget | N
+Retry with back-off | Retry provider errors 429 and 5xx with back-off | Fewer failures | | S | Retries must respect the budget | P2 | A 503 is retried once, within budget | I
 Endpoint guide | Document dedicated endpoints | Owners can add their own | docs/INFERENCE_PROVIDERS.md | S | | P2 | The guide covers adding and removing an endpoint | I
 External label in the API | Route information says location external | Clients can show it | API | S | | P0 | asble.route.location is external for provider answers | I
 Spending report | Show the month's spending by provider | Know where money goes | | S | | P2 | `asble server usage` groups costs by provider | I
