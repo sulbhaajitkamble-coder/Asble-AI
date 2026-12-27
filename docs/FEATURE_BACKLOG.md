@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **515 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 344 are IMPLEMENTED, 35 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 126 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 345 are IMPLEMENTED, 35 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 125 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -36,14 +36,14 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 21 | [Backups and restore](#21-backups-and-restore) | 17 | 11 | 1 | 0 | 5 | 0 |
 | 22 | [Conversations](#22-conversations) | 17 | 16 | 0 | 0 | 1 | 0 |
 | 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 10 | 1 | 1 | 5 | 0 |
-| 24 | [Coding mode](#24-coding-mode) | 17 | 13 | 0 | 0 | 4 | 0 |
+| 24 | [Coding mode](#24-coding-mode) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 25 | [Tools](#25-tools) | 17 | 14 | 0 | 0 | 3 | 0 |
 | 26 | [Plugins](#26-plugins) | 17 | 2 | 0 | 0 | 6 | 9 |
 | 27 | [Training (owner approval)](#27-training-owner-approval) | 18 | 14 | 2 | 0 | 2 | 0 |
 | 28 | [Datasets](#28-datasets) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 8 | 1 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **515** | **344** | **35** | **1** | **126** | **9** |
+| | **All** | **515** | **345** | **35** | **1** | **125** | **9** |
 
 By priority: P0 136, P1 117, P2 160, P3 102.
 
@@ -2491,74 +2491,74 @@ By priority: P0 136, P1 117, P2 160, P3 102.
 - **CODING-001 Coding mode**: IMPLEMENTED · P0 · complexity M
   - Purpose: `asble code FOLDER` opens the chat on one folder
   - Benefit: Help with a project without wider access
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: The chat refuses files outside the folder
 - **CODING-002 Folder boundary**: IMPLEMENTED · P0 · complexity S
   - Purpose: Refuse paths outside the folder
   - Benefit: The model never sees other files
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: ../ paths are refused
 - **CODING-003 Link escape check**: IMPLEMENTED · P0 · complexity S
   - Purpose: Refuse links that lead outside the folder
   - Benefit: No escape through symbolic links
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: A link to /etc is refused
 - **CODING-004 Git folder protected**: IMPLEMENTED · P0 · complexity S
   - Purpose: Never write inside .git
   - Benefit: Repository history stays untouched
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: Writing inside .git is refused
 - **CODING-005 Secret files protected**: IMPLEMENTED · P0 · complexity S
   - Purpose: Mark files that usually hold secrets and never attach them
   - Benefit: Keys are not sent to a model
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: .env is marked in /ls and refused by /file
 - **CODING-006 Diff before writing**: IMPLEMENTED · P0 · complexity S
   - Purpose: Show the change before replacing a file
   - Benefit: The owner sees every change
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: /code shows a diff first
 - **CODING-007 Ask before replacing**: IMPLEMENTED · P0 · complexity S
   - Purpose: Replacing a file needs a yes
   - Benefit: No silent overwrite
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: Without a yes the file is unchanged
 - **CODING-008 Trusted folders**: IMPLEMENTED · P2 · complexity S
   - Purpose: New files are written without asking only in trusted folders
   - Benefit: Less friction where the owner chose it
-  - Depends on: app/workspace.py, app/chat.py
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
   - Security: Trust is per folder and can be withdrawn
   - Done when: `asble workspace untrust` makes it ask again
 - **CODING-009 Folder listing**: IMPLEMENTED · P2 · complexity S
   - Purpose: /ls lists the folder
   - Benefit: See what can be attached
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: /ls shows files and marks secrets
 - **CODING-010 Coder model by default**: IMPLEMENTED · P2 · complexity S
   - Purpose: Use Qwen2.5-Coder-1.5B when installed and no model is named
   - Benefit: Better code answers
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: `asble code` starts the coder model
-- **CODING-011 Approved commands**: NOT IMPLEMENTED · P1 · complexity L
+- **CODING-011 Approved commands**: IMPLEMENTED · P1 · complexity L
   - Purpose: Run allowlisted commands after approval
   - Benefit: Run tests from the chat
-  - Depends on: app/workspace.py, app/chat.py
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
   - Security: Every command needs approval; generated commands never run on their own
   - Done when: An allowlisted command runs only after a yes
 - **CODING-012 Second confirmation for destructive actions**: IMPLEMENTED · P1 · complexity S
   - Purpose: Ask again before deleting or overwriting many files
   - Benefit: Mistakes are hard to make
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: A delete needs two confirmations
 - **CODING-013 Tests in a sandbox**: NOT IMPLEMENTED · P2 · complexity L
   - Purpose: Run a project's tests in an isolated container
@@ -2569,26 +2569,26 @@ By priority: P0 136, P1 117, P2 160, P3 102.
 - **CODING-014 Several files in one change**: NOT IMPLEMENTED · P2 · complexity M
   - Purpose: Propose edits to several files together
   - Benefit: Larger refactors
-  - Depends on: app/workspace.py, app/chat.py
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
   - Security: Each file still shows a diff
   - Done when: A multi-file change applies only after a yes
 - **CODING-015 Read-only Git view**: IMPLEMENTED · P2 · complexity S
   - Purpose: Show status and diffs of the folder's Git repository
   - Benefit: Context for changes
-  - Depends on: app/workspace.py, app/chat.py
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
   - Security: Read-only
   - Done when: /git status shows the working tree state
 - **CODING-016 Undo the last write**: IMPLEMENTED · P1 · complexity S
   - Purpose: Restore the file a write replaced
   - Benefit: Easy recovery
   - Depends on: app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: /undo-write restores the previous content
 - **CODING-017 Project map**: NOT IMPLEMENTED · P3 · complexity M
   - Purpose: Summarise the folder's files and structure
   - Benefit: The model gets an overview
-  - Depends on: app/workspace.py, app/chat.py
-  - Security: reads and writes only inside one folder; code is never run (/git runs only git, read-only)
+  - Depends on: app/workspace.py, app/chat.py, app/workspace_commands.py
+  - Security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
   - Done when: /map attaches a short summary
 
 ## 25. Tools

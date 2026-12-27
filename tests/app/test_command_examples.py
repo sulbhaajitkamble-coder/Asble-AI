@@ -7,7 +7,16 @@ import shlex
 
 import pytest
 
-from foundation_model.app.groups import EXAMPLES, GROUPS, _parser, dispatch, examples_text, group_help, group_names
+from foundation_model.app.groups import (
+    EXAMPLES,
+    GROUPS,
+    _parser,
+    dispatch,
+    examples_text,
+    group_help,
+    group_names,
+    parse_command,
+)
 
 EXAMPLE_COMMANDS = [(name, command) for name, rows in EXAMPLES.items() for command, _ in rows]
 
@@ -28,7 +37,7 @@ def test_each_example_is_a_command_its_group_accepts(name: str, command: str) ->
     assert words[0] == "asble"
     group = group_names()[words[1]]
     assert group.name == name
-    args = _parser(group).parse_args(words[2:])  # an unknown option or a missing argument exits here
+    args = parse_command(_parser(group), group, words[2:])  # an unknown option or a missing argument exits here
     assert callable(getattr(args, "func", None)), "the example names a group or a command group, not a command"
 
 

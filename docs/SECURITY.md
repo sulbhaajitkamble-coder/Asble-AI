@@ -260,7 +260,8 @@ server log.
   An `admin_command` entry is written by these commands when they change something on a machine
   that runs the server: `asble server config --set/--unset`, `profile use/configure/create/delete`,
   `router set/external/kill-switch`, `providers add/remove/token`, `storage clean`, `backup create`
-  and `restore`, `plugins trust/untrust`, and `asble pull`, `rm` and `default`. It names the action and
+  and `restore`, `plugins trust/untrust`, `workspace allow/disallow`, and `asble pull`, `rm` and
+  `default`. It names the action and
   what it changed, by name only (`settings: ["monthly_budget_usd"]`, never the new value, a URL or a
   token), and who ran it: `user`, the account (root's `asble` commands run as `asble`), `login`, the
   account logged in at the terminal when that is another one, and `sudo_user` when sudo was used.
@@ -312,7 +313,9 @@ server log.
 ## 9. Coding mode (`app/workspace.py`)
 
 * The chat reads and writes only inside the folder it was opened on. Paths outside it, links that
-  lead out of it, and `.git` are refused.
+  lead out of it, and `.git` are refused. When Asble's own folder (ASBLE_HOME: settings, keys,
+  conversations and the allowed commands) is inside it, nothing there is attached or written; a
+  folder inside ASBLE_HOME cannot be opened.
 * Files that usually hold secrets (`.env`, private keys, credential files) are marked in `/ls` and
   never attached to a message.
 * Saving a code block shows the diff and asks before replacing a file. A new file is written without
@@ -327,7 +330,33 @@ server log.
   are bounded (2 MB files, 400 lines and 16,000 characters a call); a search is plain text, never a
   regular expression, and stops after 5,000 files, 64 MB or 8 seconds. The audit entry records the
   tool and the decision, never the path or the text, and the result reaches the model as untrusted text.
-* Code is never run: no shell command, no test, no generated code.
+* Code is never run by itself: there is no shell command, and the model has no way to start a
+  program. The owner can allow a few fixed commands for one folder, in a terminal and never from the
+  chat (`asble workspace allow FOLDER tests -- python -m pytest -q`, `app/workspace_commands.py`).
+  `/run tests` then shows the exact command, the program that starts, the folder and the time limit,
+  and runs it only after a yes; a chat with nobody to answer (a pipe) answers no. The command is the
+  one the owner wrote, word for word: no shell, so no pipes, wildcards or variables, and no argument
+  from the chat or the model (`/run` takes a name and nothing else). A bare program name is looked
+  up on PATH, never in the current folder; a path with a folder in it must stay inside the workspace.
+  It runs in the workspace with nothing on its standard input and no terminal to ask for a password
+  on, in a session of its own, for at most its time limit (300 s unless the owner chose otherwise,
+  at most 3600). At the limit or on Ctrl+C the command and every process it started are stopped, and
+  processes still running when the program ends are stopped too (on POSIX; on Windows only the
+  program itself is stopped). Environment variables whose names or values look like credentials are
+  left out (`*TOKEN`, `*SECRET*`, `*PASSWORD*`, `*_KEY`, `*AUTH*`, `ASBLE_*`, an address with a
+  password in it, ...), unless the owner names one with `--keep-env`. The output is shown with colour
+  and control codes removed, at most its first 8 KB and its last 56 KB, and it reaches the model only
+  after a second yes, as a program's output rather than instructions, in a fence it cannot close.
+  Each command offered writes a `command_run` audit entry (the folder, the name, the decision, the
+  exit code, the time), never the output; `asble workspace allow` and `disallow` write an
+  `admin_command` entry on a machine that runs the server.
+* This is not a sandbox. The command runs with the owner's rights and can read and change any of
+  their files, and running a project's tests runs the project's code, including code the model wrote
+  and the owner saved: allow commands only in folders whose code you are willing to run. Leaving
+  credentials out of the environment keeps them out of the command's output, not out of its reach
+  (a program can still read `~/.ssh` or a credentials file). A process that starts a session of its
+  own leaves the command's process group and cannot be stopped by Asble; `/run` says so when it
+  happens. Running tests in an isolated container (CODING "Tests in a sandbox") is not implemented.
 * The one program coding mode starts is `git`, for the read-only `/git status` and `/git diff`
   (`app/git_view.py`), with fixed arguments and never text from the model. A folder can bring Git
   settings that name programs, so for these calls the repository's own settings cannot run one:
@@ -366,5 +395,5 @@ server log.
   address-family and namespace restrictions were not.
 * Model behaviour (refusals, following the untrusted-data markers) has not been evaluated. The
   models are small, and they can follow instructions they find in documents or files.
-* Plugins have no sandbox (section 10).
+* Plugins have no sandbox (section 10), and neither has `/run` in coding mode (section 9).
 * No security contact has been set up yet (owner decision).

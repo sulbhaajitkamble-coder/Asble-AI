@@ -79,6 +79,7 @@ Inside the chat, type `/help` for the commands:
 | `/save [PATH]`, `/copy [N]` | save the conversation as Markdown, copy the last answer (or its code block N) |
 | `/code [N] PATH`, `/diff [N] PATH`, `/ls [FOLDER]` | save a code block of the last answer (asks first), show what it would change (writes nothing), list the workspace's files |
 | `/git status`, `/git diff [PATH]` | coding mode: the folder's Git state (changed files, staged or not, and the branch), or what changed since the last commit; read-only, and the model does not see it |
+| `/run`, `/run NAME` | coding mode: list the commands you allowed for the folder (`asble workspace allow`), or run one, word for word, after your yes; its output goes to the model only after a second yes |
 | `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created (shows the change, asks first; asks a second time before it deletes a file or loses edits made after the write) |
 | `/tools`, `/tools on\|off` | list the built-in tools; let the model ask for them (each call asks you first) |
 | `/theme`, `/theme default\|high-contrast` | show or change the colours, now and for later chats ([TUI_GUIDE.md](TUI_GUIDE.md#colours-and-the-high-contrast-theme)) |
@@ -116,9 +117,28 @@ asble code ~/projects/myapp
   usually hold secrets are never shown. They run `git` itself, read-only, with the folder's own Git
   settings unable to start a program (hooks, filters, fsmonitor and external diff programs are switched
   off for the call), and only a git from outside the folder.
-* **The code is never run**: no shell commands, no tests, no generated code. Read the code before you
-  run it. With `--tools`, only the built-in tools and the read-only file tools can run, each after you
-  say yes.
+* **The code is never run by itself**: there are no shell commands, and the model cannot start a
+  program. With `--tools`, only the built-in tools and the read-only file tools can run, each after you
+  say yes. Read the code before you run it.
+* **Commands you allowed.** To run the tests from the chat, allow the command once, in a terminal:
+
+  ```bash
+  asble workspace allow ~/projects/myapp tests -- python -m pytest -q
+  ```
+
+  Everything after `--` is the command, word for word: no shell, so no pipes, wildcards or variables;
+  put asble's own options (`--timeout SECONDS`, default 300, at most 3600; `--keep-env NAME`) before the
+  `--`. In the chat, `/run` lists the folder's commands and `/run tests` shows the command, the program
+  that starts and the time limit, and runs it only after your yes. `/run` takes a name and nothing
+  else: neither the chat nor the model can add an argument or allow a command. The output is shown
+  (colour codes removed; for a long one its first 8 KB and last 56 KB), and a second yes attaches it to
+  your next message, so you can ask the model about a failing test. Ctrl+C or the time limit stops the
+  command and everything it started. Environment variables that look like credentials (`GITHUB_TOKEN`,
+  `OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY`, `ASBLE_*`, a `DATABASE_URL` with a password, ...) are left
+  out; `--keep-env NAME` passes one on. **This is not a sandbox**: the command runs with your rights and
+  can change your files, and running the tests runs the project's code, including code the model wrote
+  and you saved. `asble workspace list` shows the allowed commands, `asble workspace disallow FOLDER
+  NAME` removes one.
 * `asble code` uses Qwen2.5-Coder-1.5B when it is installed and you named no model.
 
 ## Tools in the chat
@@ -165,7 +185,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | K | CHECKPOINTS | `checkpoints list`, `verify` | IMPLEMENTED |
 | L | CONVERSATIONS (alias `sessions`) | `conversations list` (`--tag TAG`), `search WORDS` (every word, in titles, messages and answers, on this computer; `--tag`), `show`, `title ID [TEXT]`, `tag ID TAG...`, `untag ID TAG...`, `export`, `export --all` (every conversation and your settings in one zip file), `delete`, `keep`, `clean` | IMPLEMENTED |
 | M | TOOLS | `tools list`, `run`, `log` (calculator, time, text statistics; in the chat a model asks for them with `/tools on`, each call after a yes) | IMPLEMENTED |
-| M | CODING MODE (`workspace`) | `code`, `workspace list`, `trust`, `untrust` | IMPLEMENTED |
+| M | CODING MODE (`workspace`) | `code`, `workspace list`, `trust`, `untrust`, `allow` (a command `/run` may run after a yes), `disallow` | IMPLEMENTED |
 | N | MEMORY | `memory add`, `list`, `search` (`--doc NAME` keeps to some documents), `refresh` (`--forget-missing`), `forget` (your documents, BM25 search, cited; a remote conversation uses all, some or none of them: `--memory`, `--memory-doc`, `/memory`; edited files are read again before each search; files over 20 MB are refused) | IMPLEMENTED |
 | O | STORAGE | `storage status`, `clean` (what interrupted downloads left, after a yes), `manifest`, `verify` | IMPLEMENTED |
 | O | BACKUPS (`backup`) | `backup create` (`--keep N`, `--encrypt`), `list`, `verify`, `restore` (`--dry-run` to see first), `timer` (each night, systemd), `new-passphrase` | IMPLEMENTED |

@@ -4,7 +4,8 @@
     asble -small | -medium | -big | -huge | -coder | -think | -r1 | -smol | -tiny ...
                                   chat with that model (any catalog name works: asble -qwen3-4b)
     asble run [MODEL] "question"  answer once and exit; piped text is added (cat app.py | asble run coder "review this")
-    asble code [FOLDER]           coding mode: talk about one folder's files; it asks before it writes, never runs code
+    asble code [FOLDER]           coding mode: talk about one folder's files; asks before it writes; /run runs only
+                                  a command you allowed (asble workspace allow), after your yes
     asble models                  every model: size, memory, licence, installed or not, fits this computer or not
     asble pull MODEL              download, verify and convert a model (it shows the size and licence and asks first);
                                   medium also gets this project's fine-tuned adapter (--no-adapter: not)
@@ -18,7 +19,8 @@
 -NAME means --model NAME when NAME is a model in the catalog.  The models are open models
 trained by their publishers (Qwen, DeepSeek, Hugging Face); Asble downloads them only when you say
 yes, checks every file against a pinned SHA-256, and runs them with its own engine on this
-computer's CPU.  It never runs what a model writes.
+computer's CPU.  It never runs what a model writes by itself: in coding mode, /run runs only a
+command you allowed for the folder, after your yes.
 """
 
 from __future__ import annotations
@@ -136,7 +138,8 @@ def build_parsers() -> dict[str, argparse.ArgumentParser]:
     run.add_argument("--show-thinking", action="store_true", help="also print the reasoning (to stderr)")
     code = make("code", "Coding mode: chat about the files of one folder.  /file attaches a file from it (never .env, "
                         "keys or credentials), /diff compares an answer's code with a file, /code saves it after "
-                        "asking.  The code is never run.")
+                        "asking.  The code is never run by itself: /run runs only a command you allowed for "
+                        "the folder (asble workspace allow), after your yes.")
     code.add_argument("folder", nargs="?", default=".", help="the project folder (default: this one)")
     _chat_options(code)
     _tools_option(code)

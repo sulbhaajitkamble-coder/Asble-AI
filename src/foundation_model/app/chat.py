@@ -399,7 +399,8 @@ class ChatApp:
                             "(/ls lists them) or, with /tools on, the ones it asks to read and you allow; "
                             + ("new files are saved without asking (a trusted folder), replacing "
                                "a file always asks" if self.workspace.trusted else
-                               "every save asks first") + ". The code it writes is never run.")
+                               "every save asks first") + ". The code it writes is never run by itself: /run "
+                            "runs only a command you allowed, after your yes.")
         tips = "/help commands · /model switch · /file attach · Alt+Enter new line · Ctrl+C stop"
         if self.screen.rich:
             from foundation_model.app.render import welcome_panel
@@ -571,8 +572,10 @@ class ChatApp:
                                  "Tab completes · Ctrl+C stops an answer · Ctrl+D quits")
         if self.workspace is not None:
             self.screen.note(f"Coding mode in {self.workspace.root}: /file reads only files inside it (never .env, "
-                             "keys or credentials), /code asks before it writes, and code is never run: Asble has "
-                             "no shell command, and code from the model is only shown or saved. /git shows the "
+                             "keys or credentials), /code asks before it writes, and code is never run by itself: "
+                             "Asble has no shell command, and code from the model is only shown or saved. /run runs "
+                             "only a command you allowed for this folder in a terminal (asble workspace allow), "
+                             "word for word, after your yes. /git shows the "
                              "folder's Git status and changes: it runs only git, read-only, with the repository's "
                              "own hooks, filters and diff programs switched off. With /tools on, the "
                              "model can also ask to list, read and search the files inside it, never the secret "
@@ -973,6 +976,100 @@ class ChatApp:
         where = self.workspace.relative(self.workspace.resolve(arg or "."))
         where = "the workspace" if where == "." else where
         self.screen.note(f"{total} file{'s' if total != 1 else ''} in {where}{more}. Attach one with /file PATH.")
+
+    def cmd_run(self, arg: str) -> None:
+        from foundation_model.app.workspace_commands import CommandError, allowed_commands, offered, run_command
+        from foundation_model.services.paths import Home, PlatformError
+
+        if self.workspace is None:
+            self.screen.note("/run runs a command you allowed for a coding workspace (asble workspace allow FOLDER "
+                             "NAME -- COMMAND, in a terminal); start one with asble code FOLDER.")
+            return
+        home = Home.of(self.store).root
+        try:
+            commands = allowed_commands(home, self.workspace.root)
+        except PlatformError as exc:  # the file was changed by hand into something that does not parse
+            self.screen.error(f"The allowed commands cannot be read, so /run runs nothing: {_one_line(str(exc), 300)}")
+            return
+        how = (f"Commands are allowed in a terminal, never from the chat: asble workspace allow "
+               f"{self.workspace.root} NAME -- COMMAND")
+        name = arg.strip()
+        if not name:
+            if not commands:
+                self.screen.note(f"No command is allowed for this folder, so /run runs nothing. {how}.")
+                return
+            self.screen.table("Allowed commands", ["Name", "Command", "Time limit"],
+                              [[c.name, c.text(), f"{c.timeout} s"] for c in commands.values()])
+            self.screen.note("/run NAME shows the command and runs it after your yes.")
+            return
+        command = commands.get(name)
+        if command is None:
+            known = ", ".join(commands) or "none"
+            self.screen.warn(f"{_one_line(name, 60)} is not a command allowed for this folder (allowed: {known}). "
+                             f"{how}.")
+            return
+        try:
+            program, dropped = offered(self.workspace, command)
+        except CommandError as exc:
+            self.screen.error(f"{command.name} cannot run: {exc}")
+            self._command_audit(command, "refused", reason="program not found")
+            return
+        left_out = (f"; {len(dropped)} environment variable{'s' if len(dropped) != 1 else ''} that look like "
+                    "credentials are left out" if dropped else "")
+        question = (f"Run {command.text()} in {self.workspace.root} (it starts {program}, runs with your rights "
+                    f"and can change files; at most {command.timeout} s{left_out})?")
+        try:
+            yes = self.screen.confirm(question, default=False, stop=True)
+        except (KeyboardInterrupt, EOFError):
+            self._command_audit(command, "declined", reason="stopped")
+            return
+        if not yes:
+            self.screen.note(f"{command.name} was not run.")
+            self._command_audit(command, "declined")
+            return
+        self.screen.note(f"Running {command.name}... (Ctrl+C stops it)")
+        try:
+            result = run_command(self.workspace, command, program=program)  # the program that was shown
+        except CommandError as exc:
+            self.screen.error(str(exc))
+            self._command_audit(command, "refused", reason="did not start")
+            return
+        self._command_audit(command, "ran", exit_code=result.code, seconds=round(result.seconds, 1),
+                            timed_out=result.timed_out, stopped=result.stopped, cut=result.cut_bytes > 0)
+        if result.output.strip():
+            self.screen.line(result.output.rstrip())
+        notes = [f"{command.name} {result.ending()}"]
+        if result.cut_bytes:
+            notes.append(f"{result.cut_bytes} bytes of output in the middle are not shown")
+        if result.left_running:
+            notes.append("processes it started were still running and were stopped")
+        if result.escaped:
+            notes.append("a process it started left its process group and still runs: Asble cannot stop it")
+        (self.screen.ok if result.ok else self.screen.warn)("; ".join(notes) + ".")
+        if not result.output.strip():
+            return
+        try:
+            attach = self.screen.confirm("Attach this output to your next message, so the model sees it?",
+                                         default=False)
+        except (KeyboardInterrupt, EOFError):
+            attach = False
+        if attach:
+            self.pending.append((Path(f"output of run {command.name}"), result.attachment(command)))
+            self.screen.ok("Attached; it goes with your next message.")
+
+    def _command_audit(self, command: Any, decision: str, **fields: Any) -> None:
+        """A ``command_run`` audit entry: the folder, the command's name and what happened, never the output."""
+        from foundation_model.services.audit import AuditLog
+        from foundation_model.services.paths import Home
+
+        assert self.workspace is not None
+        try:
+            AuditLog(Home.of(self.store).audit_dir).event("command_run", folder=str(self.workspace.root),
+                                                          command=command.name, decision=decision, **fields)
+        except OSError as exc:
+            if not self._audit_warned:
+                self._audit_warned = True
+                self.screen.warn(f"The audit log could not be written ({_one_line(str(exc), 160)}).")
 
     def cmd_git(self, arg: str) -> None:
         from foundation_model.app.git_view import GitError

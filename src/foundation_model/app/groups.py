@@ -2973,17 +2973,66 @@ def build_tools(parser: argparse.ArgumentParser, group: Group) -> None:
 # ---------------------------------------------------------------------------------- M coding workspaces
 def _workspace_list(args: argparse.Namespace) -> int:
     from foundation_model.app.workspace import trusted_folders
+    from foundation_model.app.workspace_commands import all_allowed
 
     folders = trusted_folders(_home(args).root)
+    commands = all_allowed(_home(args).root)
     if args.json:
-        _json([{"folder": folder, "trusted_at": when} for folder, when in sorted(folders.items())])
+        rows: list[dict[str, Any]] = [{"folder": folder, "trusted_at": when} for folder, when in sorted(folders.items())]
+        _json(rows if not getattr(args, "commands", False) else
+              [{"folder": folder, "name": c.name, "argv": list(c.argv), "timeout": c.timeout,
+                "keep_env": list(c.keep_env), "allowed_at": c.allowed_at}
+               for folder, named in commands.items() for c in named.values()])
         return 0
     if not folders:
         print("No trusted folders.  In coding mode (asble code FOLDER) every save asks first; "
               "asble workspace trust FOLDER lets new files be saved without asking.")
-        return 0
-    print(_table([[folder, when] for folder, when in sorted(folders.items())], ["trusted folder", "since"]))
-    print("\nIn these folders coding mode saves new files without asking; replacing a file always asks.")
+    else:
+        print(_table([[folder, when] for folder, when in sorted(folders.items())], ["trusted folder", "since"]))
+        print("\nIn these folders coding mode saves new files without asking; replacing a file always asks.")
+    rows_text = [[folder, c.name, c.text(), f"{c.timeout} s"] for folder, named in commands.items()
+                 for c in named.values()]
+    if rows_text:
+        print()
+        print(_table(rows_text, ["folder", "command", "runs", "time limit"]))
+        print("\nIn coding mode, /run NAME runs one of these in its folder, word for word, after your yes.")
+    else:
+        print("\nNo command is allowed: /run runs nothing.  asble workspace allow FOLDER NAME -- COMMAND allows one.")
+    return 0
+
+
+def _workspace_allow(args: argparse.Namespace) -> int:
+    from foundation_model.app.workspace import Workspace
+    from foundation_model.app.workspace_commands import allow, resolve_program
+
+    argv = list(args.command or [])
+    try:
+        root, command, replaced = allow(_home(args).root, args.folder, args.name, argv, timeout=args.timeout,
+                                        keep_env=args.keep_env or [])
+    except ValueError as exc:  # CommandError, WorkspaceError
+        raise PlatformError(str(exc)) from exc
+    record_change(_home(args), "workspace allow", command=command.name)
+    print(f"{'replaced' if replaced else 'allowed'} {command.name} in {root}: {command.text()} "
+          f"(at most {command.timeout} s)")
+    try:
+        resolve_program(Workspace.open(root), command.argv[0])
+    except ValueError as exc:  # CommandError: allowed all the same; /run refuses it until it is there
+        print(f"note: {exc} now; /run {command.name} refuses to start it until it is there")
+    print("In coding mode (asble code FOLDER), /run " + command.name + " shows this command and runs it after your "
+          "yes, word for word: neither the model nor the chat can run or change it.  Running a project's tests "
+          "runs its code, including code the model wrote and you saved.  asble workspace disallow FOLDER NAME "
+          "removes it.")
+    return 0
+
+
+def _workspace_disallow(args: argparse.Namespace) -> int:
+    from foundation_model.app.workspace_commands import disallow
+
+    if disallow(_home(args).root, args.folder, args.name):
+        record_change(_home(args), "workspace disallow", command=args.name)
+        print(f"{args.name} is no longer allowed in {args.folder}: /run cannot run it.")
+    else:
+        print(f"{args.name} was not allowed in {args.folder}; nothing changed.")
     return 0
 
 
@@ -2992,7 +3041,8 @@ def _workspace_trust(args: argparse.Namespace) -> int:
 
     root = trust(_home(args).root, args.folder)
     print(f"trusted {root}: coding mode saves new files there without asking.  Replacing a file still shows the "
-          "change and asks, and code is never run.  asble workspace untrust undoes this.")
+          "change and asks, and code runs only through /run: a command you allowed (asble workspace allow), "
+          "after your yes.  asble workspace untrust undoes this.")
     return 0
 
 
@@ -3008,12 +3058,31 @@ def _workspace_untrust(args: argparse.Namespace) -> int:
 
 def build_workspace(parser: argparse.ArgumentParser, group: Group) -> None:
     sub = _sub(parser, group)
-    _cmd(sub, group, "list", "Folders you trusted for coding mode.", _workspace_list, json_output=True)
+    listed = _cmd(sub, group, "list", "Folders you trusted for coding mode, and the commands /run may run.",
+                  _workspace_list, json_output=True)
+    listed.add_argument("--commands", action="store_true", help="with --json: the allowed commands")
     trust = _cmd(sub, group, "trust", "Let coding mode save new files in FOLDER without asking (replacing a file "
                  "always asks).", _workspace_trust)
     trust.add_argument("folder")
     untrust = _cmd(sub, group, "untrust", "Every save in FOLDER asks first again.", _workspace_untrust)
     untrust.add_argument("folder")
+    allowed = _cmd(sub, group, "allow", "Allow a command that /run may run in FOLDER after your yes: asble "
+                   "workspace allow FOLDER tests -- python -m pytest -q", _workspace_allow)
+    allowed.add_argument("folder")
+    allowed.add_argument("name", help="the name /run knows it by, such as tests")
+    allowed.add_argument("--timeout", type=int, default=300, metavar="SECONDS",
+                         help="stop it after this long (1 to 3600; default 300)")
+    allowed.add_argument("--keep-env", action="append", metavar="NAME",
+                         help="pass this environment variable on although its name looks like a credential")
+    allowed.set_defaults(command=None)  # the words after --: see _COMMAND_AFTER_DASHES
+    allowed.usage = ("%(prog)s [-h] [--timeout SECONDS] [--keep-env NAME] [--home HOME] FOLDER NAME "
+                     "-- PROGRAM [ARGUMENT ...]")
+    allowed.epilog = ("Everything after -- is the command, word for word: no shell, so no pipes, wildcards or "
+                      "variables.  Put asble's own options before the --.")
+    disallowed = _cmd(sub, group, "disallow", "/run can no longer run the command NAME in FOLDER.",
+                      _workspace_disallow)
+    disallowed.add_argument("folder")
+    disallowed.add_argument("name")
 
 
 # ======================================================================================== N MEMORY
@@ -3545,7 +3614,8 @@ GROUPS: list[Group] = [
     Group("M", "tools", "TOOLS", PARTIAL, "built-in tools you run yourself; no tool calling by models yet",
           aliases=("tool",), build=build_tools),
     Group("M", "workspace", "CODING MODE", IMPLEMENTED, "asble code FOLDER: reads only files you attach from the "
-          "folder, asks before it writes, never runs code", aliases=("workspaces",), build=build_workspace,
+          "folder, asks before it writes, runs only commands you allowed, after a yes", aliases=("workspaces",),
+          build=build_workspace,
           existing=("code",)),
     Group("N", "memory", "MEMORY", IMPLEMENTED, "your documents, searched with BM25 and cited in answers",
           build=build_memory),
@@ -3605,7 +3675,9 @@ EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
               ("asble tools run calculator --args '{\"expression\": \"17*23\"}'", "run a tool yourself"),
               ("asble tools log", "which tools ran, and when")),
     "workspace": (("asble workspace list", "the folders coding mode may save new files in without asking"),
-                  ("asble workspace trust ~/projects/site", "let coding mode save new files there without asking")),
+                  ("asble workspace trust ~/projects/site", "let coding mode save new files there without asking"),
+                  ("asble workspace allow ~/projects/site tests -- python -m pytest -q",
+                   "let /run tests run the tests there, after a yes")),
     "memory": (("asble memory add notes.md", "add a document to your memory"),
                ("asble memory search backup passphrase", "find passages in your documents")),
     "storage": (("asble storage status", "what is stored where, and how much space it takes"),
@@ -3730,6 +3802,40 @@ def suggest(word: str) -> list[str]:
     return difflib.get_close_matches(word, candidates, n=3, cutoff=0.6)
 
 
+# Commands that take a program and its arguments after ``--``, word for word.  The words are split off
+# before argparse runs: Python 3.11 and 3.12 drop a second ``--`` from them, and refuse options given
+# between the command's own words and the ``--``.
+_COMMAND_AFTER_DASHES = frozenset({("workspace", "allow")})
+
+
+class _MissingDashes(SystemExit):
+    """A command that takes a program after ``--`` was given one without it (the hint is printed)."""
+
+
+def parse_command(parser: argparse.ArgumentParser, group: Group, rest: Sequence[str]) -> argparse.Namespace:
+    """``rest`` (the words after ``asble GROUP``) parsed with ``group``'s ``parser``; exits as argparse
+    does on a mistake.  For a command in :data:`_COMMAND_AFTER_DASHES`, the words after the first
+    ``--`` are taken whole as ``args.command``."""
+    rest = list(rest)
+    words: list[str] | None = None
+    if rest and (group.name, rest[0]) in _COMMAND_AFTER_DASHES:
+        if "--" in rest:
+            cut = rest.index("--")
+            rest, words = rest[:cut], rest[cut + 1:]
+        else:
+            _known, extra = parser.parse_known_args(rest)
+            if extra:
+                import shlex
+
+                print(f"asble {group.name} {rest[0]}: put -- before the command, so that its options stay its "
+                      f"own: asble {group.name} {rest[0]} FOLDER NAME -- {shlex.join(extra)}", file=sys.stderr)
+                raise _MissingDashes(2)
+    args = parser.parse_args(rest)
+    if words is not None:
+        args.command = words
+    return args
+
+
 def dispatch(argv: Sequence[str]) -> int:
     """Run ``asble GROUP ...``; ``argv[0]`` is a group name or alias."""
     names = group_names()
@@ -3744,7 +3850,10 @@ def dispatch(argv: Sequence[str]) -> int:
         hint = f"; did you mean {' or '.join(close)}?" if close else ""
         print(f"asble {group.name}: no command {rest[0]!r}{hint}  (asble {group.name} --help)", file=sys.stderr)
         return 2
-    args = parser.parse_args(rest)
+    try:
+        args = parse_command(parser, group, rest)
+    except _MissingDashes:
+        return 2
     try:
         return int(args.func(args))
     except PlatformError as exc:

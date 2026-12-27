@@ -35,6 +35,7 @@ COMMANDS: dict[str, str] = {
                    "twice to delete a file or lose later edits)",
     "/ls": "/ls [FOLDER]  list the workspace's files (coding mode: asble code FOLDER)",
     "/git": "/git status|diff [PATH]  the workspace's Git state, or its changes since the last commit (read-only)",
+    "/run": "/run [NAME]  run a command you allowed for this workspace (asble workspace allow), after your yes",
     "/copy": "/copy [N]  copy the last answer, or its code block N, to the clipboard",
     "/tools": "/tools on|off  let the model ask for the calculator, clock or text statistics (each call asks you)",
     "/theme": "/theme [default|high-contrast]  colours; high-contrast: only your terminal's own, never dim (saved)",
@@ -44,6 +45,20 @@ COMMANDS: dict[str, str] = {
     "/info": "where this model comes from",
     "/exit": "quit (also Ctrl+D)",
 }
+
+
+def _run_names(app: Any) -> list[str]:
+    """The names /run can run: the commands allowed for the chat's workspace."""
+    workspace = getattr(app, "workspace", None)
+    if workspace is None:
+        return []
+    from foundation_model.app.workspace_commands import allowed_commands
+    from foundation_model.services.paths import Home, PlatformError
+
+    try:
+        return list(allowed_commands(Home.of(app.store).root, workspace.root))
+    except (OSError, ValueError, PlatformError):  # completion never breaks the input line
+        return []
 
 
 def _model_names(app: Any) -> list[tuple[str, str]]:
@@ -88,6 +103,10 @@ class SlashCompleter(Completer):  # type: ignore[misc,valid-type]
             for option in ("on", "off", "show"):
                 if option.startswith(arg):
                     yield Completion(option, start_position=-len(arg))
+        elif command == "/run":
+            for name in _run_names(self.app):
+                if name.startswith(arg.strip()):
+                    yield Completion(name, start_position=-len(arg))
         elif command == "/git":
             head, space, rest = arg.partition(" ")
             if not space:
