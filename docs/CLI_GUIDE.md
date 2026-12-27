@@ -159,7 +159,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | E | MODEL HUB | `hub search`, `trending`, `popular`, `recent` (`--license`, `--max-params`, `--max-size`), `inspect`, `providers`, `collections`, `favorites`; a 429 from the Hub is sent again once after the wait it asks for ([HUGGINGFACE_HUB.md](HUGGINGFACE_HUB.md)) | IMPLEMENTED |
 | F | PROFILES (`profile`, alias `profiles`) | `profile list`, `show`, `use`, `configure`, `create`, `delete` | IMPLEMENTED |
 | G | ROUTER | `router show`, `explain`, `set`, `external on\|off`, `kill-switch on\|off` | IMPLEMENTED |
-| H | PROVIDERS | `providers list`, `add` (`--monthly-budget USD` for a provider's own limit), `remove`, `token`, `models`, `check` | PARTIALLY IMPLEMENTED (no live paid provider tested) |
+| H | PROVIDERS | `providers list`, `add` (`--monthly-budget USD` for a provider's own limit, `--prices-checked DAY` for the day its prices were read), `remove`, `token`, `models`, `check` | PARTIALLY IMPLEMENTED (no live paid provider tested) |
 | I | TRAINING (`train`) | `train status`, `monitor`, `logs`, `compare`, `report`; `train start` stays locked | PARTIALLY IMPLEMENTED |
 | J | DATASETS | none here; dataset tools are in `fm data` | NOT IMPLEMENTED |
 | K | CHECKPOINTS | `checkpoints list`, `verify` | IMPLEMENTED |

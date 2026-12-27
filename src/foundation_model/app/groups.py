@@ -857,31 +857,47 @@ def _dollars(value: Any) -> str:
 
 
 def _providers_list(args: argparse.Namespace) -> int:
-    from foundation_model.services.providers import ProviderStore
+    from foundation_model.services.providers import PRICES_OLD_DAYS, ProviderStore, prices_age_days
     from foundation_model.services.usage import UsageLedger
 
     home = _home(args)
     store = ProviderStore(home)
     ledger = UsageLedger(home.usage_dir)
-    rows = [{**c.public(store.token(c) is not None), "spent_usd_this_month": round(ledger.spent_by_provider(c.name), 6)}
-            for c in store.all().values()]
+    configs = list(store.all().values())
+    rows = [{**c.public(store.token(c) is not None), "spent_usd_this_month": round(ledger.spent_by_provider(c.name), 6),
+             "prices_age_days": prices_age_days(c)} for c in configs]
     if args.json:
         _json(rows)
         return 0
-    table = [[r["name"], r["kind"], r["base_url"], r["token"], r["default_model"] or "-",
-              "free" if not r["billable"] else (f"${r['price_in_per_mtok']}/${r['price_out_per_mtok']} per M tokens"
-                                                if r["price_in_per_mtok"] is not None else "price not set"),
+
+    def price(r: dict[str, Any]) -> str:
+        if not r["billable"]:
+            return "free"
+        if r["price_in_per_mtok"] is None or r["price_out_per_mtok"] is None:
+            return "price not set"
+        age = r["prices_age_days"]
+        when = ("day checked not recorded" if age is None else
+                f"checked {r['prices_checked']}" + (f", {age} days ago" if age > PRICES_OLD_DAYS else ""))
+        return f"${r['price_in_per_mtok']}/${r['price_out_per_mtok']} per M tokens, {when}"
+
+    table = [[r["name"], r["kind"], r["base_url"], r["token"], r["default_model"] or "-", price(r),
               (f"${r['spent_usd_this_month']:.4f} of {_dollars(r['monthly_budget_usd'])}"
                if r["monthly_budget_usd"] is not None else "-"),
               "yes" if r["enabled"] else "no", r["privacy_url"] or "not recorded"] for r in rows]
     print(_table(table, ["name", "kind", "base URL", "token", "default model", "price", "own budget this month",
                          "enabled", "data-use policy"]))
+    stale = [r["name"] for r in rows if price(r).endswith(("days ago", "not recorded"))]
+    if stale:
+        print(f"\nPrices change, and Asble cannot read them from a provider: the prices of {', '.join(stale)} were "
+              f"checked more than {PRICES_OLD_DAYS} days ago, or on a day not recorded, and budgets are checked "
+              "against them. Check the provider's price page, then: asble providers add NAME --price-in USD "
+              "--price-out USD (or --prices-checked today if they are unchanged).")
     print("\nNothing is sent to a provider unless external routing is on (asble router show).")
     return 0
 
 
 def _providers_add(args: argparse.Namespace) -> int:
-    from foundation_model.services.providers import ProviderConfig, ProviderStore
+    from foundation_model.services.providers import ProviderConfig, ProviderStore, check_prices_checked
 
     home = _home(args)
     store = ProviderStore(home)
@@ -897,6 +913,12 @@ def _providers_add(args: argparse.Namespace) -> int:
             setattr(config, attr, value)
     if args.no_monthly_budget:
         config.monthly_budget_usd = None
+    if args.prices_checked is not None:
+        if config.price_in_per_mtok is None or config.price_out_per_mtok is None:
+            raise PlatformError(f"provider {config.name} has no prices to confirm; give --price-in and --price-out")
+        config.prices_checked = check_prices_checked(args.prices_checked)
+    elif args.price_in is not None or args.price_out is not None:
+        config.prices_checked = check_prices_checked("today")  # entered now: checked today
     if args.free:
         config.billable = False
     if args.disable:
@@ -905,7 +927,7 @@ def _providers_add(args: argparse.Namespace) -> int:
         config.enabled = True
     store.save(config)
     given = [name for name in ("url", "kind", "model", "price_in", "price_out", "token_env", "timeout", "privacy_url",
-                               "data_use", "monthly_budget") if getattr(args, name) is not None]
+                               "data_use", "monthly_budget", "prices_checked") if getattr(args, name) is not None]
     given += [name for name in ("free", "enable", "disable", "no_monthly_budget") if getattr(args, name)]
     record_change(home, "providers add", provider=config.name, created=existing is None, settings=sorted(given))
     print(f"saved provider {config.name} ({config.base_url}); set its token with: asble providers token {config.name}")
@@ -1001,6 +1023,9 @@ def build_providers(parser: argparse.ArgumentParser, group: Group) -> None:
     add.add_argument("--disable", action="store_true")
     add.add_argument("--privacy-url", help="the provider's data-use policy (https://), shown before routing is on")
     add.add_argument("--data-use", help="one line of what that policy says (kept, used for training, ...)")
+    add.add_argument("--prices-checked", metavar="DAY",
+                     help="the day you read the prices on the provider's page (YYYY-MM-DD, or today); giving "
+                          "--price-in or --price-out records today")
     add.add_argument("--monthly-budget", type=float, metavar="USD",
                      help="this provider's own limit a month, in US dollars, inside the router's monthly budget")
     add.add_argument("--no-monthly-budget", action="store_true",

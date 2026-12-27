@@ -33,6 +33,7 @@ over for a while (:mod:`.provider_health`).
 
 from __future__ import annotations
 
+import datetime
 import json
 import math
 import os
@@ -59,9 +60,12 @@ __all__ = [
     "ProviderStore",
     "check_base_url",
     "check_data_use",
+    "check_prices_checked",
     "check_privacy_url",
     "data_use_notice",
     "estimate_cost",
+    "price_note",
+    "prices_age_days",
 ]
 
 HF_ROUTER = "https://router.huggingface.co/v1"
@@ -77,6 +81,7 @@ DOWN_STATUSES = RETRY_STATUSES - {429}  # failing, not only busy: the provider i
 DEFAULT_RETRY_WAIT = 2.0  # seconds, when the provider names no time
 MAX_RETRY_WAIT = 20.0  # someone is waiting for the answer: a longer wait is reported, not waited for
 MAX_BUDGET_USD = 1_000_000.0  # a provider's own monthly budget: a typing mistake beyond this is refused
+PRICES_OLD_DAYS = 90  # prices entered or confirmed longer ago than this are called old: prices change
 
 
 class ProviderError(PlatformError):
@@ -110,6 +115,49 @@ def check_privacy_url(url: str) -> str:
     return value
 
 
+def _today() -> datetime.date:
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def check_prices_checked(value: str) -> str:
+    """The day the owner read a provider's prices, as ``YYYY-MM-DD`` (``today`` is today, in UTC); not a
+    day to come (one day of slack for a clock ahead of UTC) and not before 2000."""
+    text = value.strip().lower()
+    if text == "today":
+        return _today().isoformat()
+    try:
+        day = datetime.date.fromisoformat(text)
+    except ValueError:
+        day = None
+    if day is None or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        raise PlatformError(f"{value!r}: the day the prices were checked is YYYY-MM-DD, or today")
+    if day > _today() + datetime.timedelta(days=1) or day.year < 2000:
+        raise PlatformError(f"{value!r}: the day the prices were checked cannot be in the future (or before 2000)")
+    return day.isoformat()
+
+
+def prices_age_days(config: ProviderConfig, today: datetime.date | None = None) -> int | None:
+    """Days since the provider's prices were entered or confirmed, or None when no day is recorded."""
+    try:
+        day = datetime.date.fromisoformat(str(config.prices_checked))
+    except ValueError:
+        return None
+    return max(0, ((today or _today()) - day).days)
+
+
+def price_note(config: ProviderConfig, today: datetime.date | None = None) -> str:
+    """How current a billing provider's prices are, in a few words; empty when it does not bill or has no
+    prices.  The day is the one the owner entered or confirmed them: Asble cannot read a provider's prices."""
+    if not config.billable or config.price_in_per_mtok is None or config.price_out_per_mtok is None:
+        return ""
+    age = prices_age_days(config, today)
+    if age is None:
+        return "the day its prices were checked is not recorded"
+    if age > PRICES_OLD_DAYS:
+        return f"prices checked {config.prices_checked}, {age} days ago: they may have changed"
+    return f"prices checked {config.prices_checked}"
+
+
 def check_data_use(text: str) -> str:
     """A one-line note of what the provider's policy says, without control characters (it is printed)."""
     value = " ".join(text.split())
@@ -136,6 +184,7 @@ class ProviderConfig:
     privacy_url: str | None = None  # the provider's own data-use policy
     data_use: str | None = None  # one line of what that policy says, as the owner (or Hugging Face) put it
     monthly_budget_usd: float | None = None  # this provider's own limit, within the router's monthly budget
+    prices_checked: str | None = None  # YYYY-MM-DD: the day the owner entered or confirmed the prices
 
     @property
     def host(self) -> str:
@@ -208,6 +257,8 @@ class ProviderStore:
             if not math.isfinite(budget) or not 0 <= budget <= MAX_BUDGET_USD:
                 raise PlatformError(f"a provider's monthly budget is from 0 to {MAX_BUDGET_USD:g} US dollars")
             config.monthly_budget_usd = budget
+        if config.prices_checked is not None:
+            config.prices_checked = check_prices_checked(str(config.prices_checked))
         data = self._data()
         values = {k: v for k, v in asdict(config).items() if k != "name"}
         if config.name == "hf":  # Hugging Face's own statement stays the built-in one unless the owner changes it

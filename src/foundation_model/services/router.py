@@ -43,7 +43,7 @@ from foundation_model.services.backoff import wait_words
 from foundation_model.services.paths import Home, PlatformError, read_json, write_json
 from foundation_model.services.profiles import Profile, ProfileStore, parse_ref
 from foundation_model.services.provider_health import ProviderHealth
-from foundation_model.services.providers import ProviderConfig, ProviderStore, estimate_cost
+from foundation_model.services.providers import ProviderConfig, ProviderStore, estimate_cost, price_note
 
 __all__ = ["DEFAULT_ORDER", "RouteDecision", "Router", "RouterPolicy", "RouterStore", "classify",
            "kill_switch_active"]
@@ -287,9 +287,11 @@ class Router:
             last = "the last request" if down.failures == 1 else f"the last {down.failures} requests"
             return None, (f"provider {name} is passed over for {wait_words(down.wait)}: {last} found it down "
                           f"({down.reason})")
+        prices = price_note(config)
         return {"provider": name, "model": model, "config": config, "cost": cost,
                 "billable": config.billable, "max_tokens": tokens}, \
-            f"{name} is configured and allowed; estimated cost {'unknown' if cost is None else f'${cost:.4f}'}"
+            (f"{name} is configured and allowed; estimated cost {'unknown' if cost is None else f'${cost:.4f}'}"
+             + (f" ({prices})" if prices else ""))
 
     def _over_own_budget(self, config: ProviderConfig, cost: float | None) -> str | None:
         """Why a request of about ``cost`` dollars does not fit the provider's own monthly budget, or None."""

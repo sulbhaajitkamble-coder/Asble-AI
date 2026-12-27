@@ -43,6 +43,18 @@ Add a dedicated endpoint, with your own prices in US dollars per million tokens:
 asble providers add myendpoint --url https://my-endpoint.example/v1 --model my-model --price-in 0.20 --price-out 0.60
 ```
 
+Prices change, and Asble cannot read them from a provider, so each provider's prices carry the day
+you entered or confirmed them: giving `--price-in` or `--price-out` records today (in UTC), and
+`--prices-checked 2026-12-20` records the day you read them on the provider's page.
+`asble providers list` shows the day, and names the providers whose prices were checked more than
+90 days ago or on a day not recorded (prices entered before 27 December 2026 have none). Budgets are
+checked against these prices, and the router's reason for each external model says how current
+they are. When the prices have not changed, confirm them:
+
+```bash
+asble providers add myendpoint --prices-checked today
+```
+
 For your own endpoint that does not bill, use `--free` instead of prices:
 
 ```bash
