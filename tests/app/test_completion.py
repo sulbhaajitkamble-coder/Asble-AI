@@ -67,6 +67,16 @@ def test_group_commands_then_what_follows_them() -> None:
 
 
 @needs_bash
+def test_file_names_where_no_word_fits() -> None:
+    assert BASH is not None
+    done = subprocess.run([BASH, "--norc", "--noprofile", "-c", completion_script("bash") + "complete -p asble\n"],
+                          text=True, capture_output=True, check=False, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "complete -o default -F _asble_complete asble"  # bash falls back to file names
+    assert complete("asble", "conversations", "import", "") == []  # no word of its own: the files come from bash
+
+
+@needs_bash
 def test_code_completes_folders(tmp_path: Path) -> None:
     (tmp_path / "project").mkdir()
     (tmp_path / "notes.txt").write_text("not a folder")

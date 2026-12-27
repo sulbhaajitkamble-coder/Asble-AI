@@ -3788,7 +3788,8 @@ def completion_script(shell: str) -> str:
         ]) + "\n"
         if shell == "zsh":
             script += "autoload -U +X bashcompinit && bashcompinit\n"
-        return script + "complete -F _asble_complete asble\n"
+        # -o default: where no word fits (a file to import, a document to add), the shell offers file names
+        return script + "complete -o default -F _asble_complete asble\n"
 
     def array(words: list[str]) -> str:
         return "@(" + ", ".join(repr(word) for word in words) + ")"

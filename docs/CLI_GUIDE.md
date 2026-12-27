@@ -188,7 +188,8 @@ Guides for the groups:
 * **Shell completion**: completes groups and their commands, from the same registry, then what
   follows them: model names and aliases (`asble pull sm` Tab, `asble run --model th` Tab, `asble -cod`
   Tab), folders after `asble code`, the built-in profiles after `asble profile use`, `on` and `off`
-  after `asble router external`, and the commands of `asble server keys`. Names you made yourself
+  after `asble router external`, and the commands of `asble server keys`. Where no word fits, such as
+  the file of `asble conversations import FILE`, bash offers file names. Names you made yourself
   (your own profiles, providers, servers) are not offered: the script is written once and does not
   run asble while you type.
 
