@@ -56,8 +56,10 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   says yes to that specific call. Without an approver they are refused.
 * **Arguments** are validated against each tool's JSON schema (Draft 2020-12), and the tool
   name must match a strict pattern.
-* **Limits:** at most 8 calls per turn by default, a timeout per tool, and results truncated
-  to 20,000 characters. The timeout stops the caller from waiting, but Python cannot kill a
+* **Limits:** at most 8 calls per turn by default, each tool at most 10 times in any minute (a tool
+  can set its own number), a timeout per tool, and results truncated to 20,000 characters. A call
+  over the minute's limit is refused before any approver is asked, with the wait; calls that were
+  refused do not count. The timeout stops the caller from waiting, but Python cannot kill a
   thread, so tool handlers must be bounded themselves. The built-in ones are.
 * **Built-in tools** are local and read-only: a calculator (an AST whitelist evaluator, never
   `eval`, with limits on expression length, integer size and exponents), `current_time`,
@@ -69,8 +71,10 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   says yes to that exact call, shown with its arguments; control characters in what the model wrote
   are shown as `?`. A chat that cannot ask answers no, and Ctrl-C at the question stops the turn so
   nothing more runs. A tool that does not exist, or arguments that do not fit, are refused before
-  anyone is asked. At most 8 calls per reply are offered, and 4 replies with calls per answer. The
-  dispatcher's allowlist, argument check and time limit apply to every call. Results return as
+  anyone is asked. At most 8 calls per reply are offered, and 4 replies with calls per answer. Each
+  tool runs at most 10 times in any minute of a chat, so a model that calls one over and over is
+  stopped: the eleventh call is refused with the wait, without asking, and the audit entry says
+  `rate limit`. The dispatcher's allowlist, argument check and time limit apply to every call. Results return as
   untrusted tool messages. Only the three built-in tools are offered.
 * **Tool calls are audited.** Each call the chat decides on, and each `asble tools run`, writes a
   `tool_call` entry to the audit log: the tool, the decision (ran, declined, refused or not offered),

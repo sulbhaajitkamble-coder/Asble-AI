@@ -3,7 +3,8 @@
 ``/tools on`` (or ``asble --tools``) describes the tools to models whose chat format has tool-call
 markers.  When the model asks for one, the chat shows the exact call and asks; only a yes runs it,
 through the :class:`~foundation_model.tools.dispatcher.ToolDispatcher` (allowlist, argument check,
-time limit).  The result goes back to the model as untrusted data, and the model answers.  The tools
+time limit, and at most 10 calls of each tool in any minute: a call over that is refused before the
+owner is asked).  The result goes back to the model as untrusted data, and the model answers.  The tools
 are local and read-only: a calculator, the clock and text statistics, and in coding mode the file
 tools of :mod:`foundation_model.app.workspace_tools` (list, read and search the workspace).  Nothing
 runs without a yes, and a chat that cannot ask (piped input) answers no.
@@ -24,7 +25,7 @@ from foundation_model.conversation.messages import ToolCall
 from foundation_model.core.errors import ToolError
 from foundation_model.tools.builtin import default_registry
 from foundation_model.tools.dispatcher import ToolDispatcher, ToolResult
-from foundation_model.tools.permissions import ToolPolicy
+from foundation_model.tools.permissions import DEFAULT_CALLS_PER_MINUTE, ToolPolicy
 from foundation_model.tools.registry import ToolRegistry
 from foundation_model.tools.schemas import ToolSpec
 
@@ -39,7 +40,7 @@ DECLINED = "not run: the user said no"
 # not_offered: over a limit, or the owner stopped the turn first
 DECISIONS = ("ran", "declined", "refused", "not_offered")
 _REFUSED_BEFORE_RUNNING = {"ToolNotFoundError": "unknown tool", "ToolValidationError": "invalid arguments",
-                           "ToolPermissionError": "not allowed"}
+                           "ToolPermissionError": "not allowed", "ToolRateLimitError": "rate limit"}
 
 
 def audit_fields(tool: str | None, decision: str, *, source: str, result: ToolResult | None = None,
@@ -84,12 +85,15 @@ def _printable(text: str) -> str:
 class ChatTools:
     """The tools the chat offers a model, and how one of its calls is run."""
 
-    def __init__(self, registry: ToolRegistry | None = None, *, audit: Callable[..., None] | None = None) -> None:
+    def __init__(self, registry: ToolRegistry | None = None, *, audit: Callable[..., None] | None = None,
+                 calls_per_minute: int | None = DEFAULT_CALLS_PER_MINUTE) -> None:
         self.registry = registry or default_registry()
         self.audit = audit  # AuditLog.event, or None to record nothing
         self._approved: set[str] = set()
-        # The allowlist is the offered tools; a sensitive tool also needs this exact call approved.
-        policy = ToolPolicy.allow(self.registry.names(), approver=self._was_approved)
+        # The allowlist is the offered tools; a sensitive tool also needs this exact call approved; each tool
+        # runs at most calls_per_minute times in any minute (None: no limit).
+        policy = ToolPolicy.allow(self.registry.names(), approver=self._was_approved,
+                                  calls_per_minute=calls_per_minute)
         self.dispatcher = ToolDispatcher(self.registry, policy, max_workers=1)
 
     @property
@@ -118,6 +122,9 @@ class ChatTools:
         if call.name not in self.registry:
             return "unknown tool", f"there is no tool named {call.name!r}"
         spec = self.registry.get(call.name)
+        over = self.dispatcher.policy.over_limit(spec)
+        if over is not None:  # a model calling a tool over and over: refused before the owner is asked
+            return "rate limit", over
         try:
             arguments = spec.validate_arguments(call.arguments)
             if spec.check is not None:

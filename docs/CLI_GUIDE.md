@@ -128,7 +128,9 @@ When the model asks for one:
 * Ctrl-C at the question stops the answer, and nothing more runs;
 * a chat that cannot ask (piped input) answers no, so nothing runs. `asble run` never offers tools;
 * at most 8 calls in one reply are offered, and 4 replies with calls in one answer. After that the chat
-  stops asking.
+  stops asking;
+* each tool runs at most 10 times in any minute of a chat. The eleventh call is refused without asking,
+  and the model is told how long to wait.
 
 Only models whose chat format has tool-call markers can be given tools: the Qwen models. Others, such as
 DeepSeek-R1, say so and keep tools off. When you switch to one, it gets the conversation's answers

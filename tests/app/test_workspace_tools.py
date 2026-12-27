@@ -55,7 +55,7 @@ def tools(project: Path) -> Any:
     registry = default_registry()
     for spec in workspace_tools(Workspace.open(project)):
         registry.register(spec)
-    chat_tools = ChatTools(registry)
+    chat_tools = ChatTools(registry, calls_per_minute=None)  # these tests call each tool many times by hand
     yield chat_tools
     chat_tools.close()
 

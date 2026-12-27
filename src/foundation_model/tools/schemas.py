@@ -30,6 +30,8 @@ class ToolSpec:
     # outside the allowed folder, say): raises a ToolError saying why it cannot run.  The handler
     # must still enforce the same rules: this only saves asking about a call that would be refused.
     check: Callable[..., Any] | None = None
+    # Calls allowed in any 60 seconds; None: the policy's limit (10 by default)
+    max_calls_per_minute: int | None = None
 
     def __post_init__(self) -> None:
         if not TOOL_NAME.match(self.name):
@@ -38,6 +40,8 @@ class ToolSpec:
             raise ValueError("permission must be 'safe' or 'sensitive'")
         if not 0 < self.timeout_seconds <= 300:
             raise ValueError("timeout_seconds must be in (0, 300]")
+        if self.max_calls_per_minute is not None and not 1 <= self.max_calls_per_minute <= 10_000:
+            raise ValueError("max_calls_per_minute must be from 1 to 10000, or None")
         if self.parameters.get("type") != "object":
             raise ValueError("tool parameters must be a JSON schema of type 'object'")
         jsonschema.Draft202012Validator.check_schema(self.parameters)
