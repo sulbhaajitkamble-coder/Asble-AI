@@ -172,7 +172,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | P | API | `api endpoints`, `openapi`, `example` | IMPLEMENTED |
 | Q | SECURITY | `security audit`, `deps` (known vulnerabilities of the installed Python packages, from PyPI) | IMPLEMENTED |
 | R | MONITORING (`monitor`) | `monitor [--once] [--local] [--server NAME]`; for a server also its errors by status code, queue, last load time and latency per profile | IMPLEMENTED |
-| S | REMOTE CLIENT | `remote add`, `list`, `use`, `remove`, `test`, `status`, `models`, `usage`, `chat`, `ask`; with an admin key `remote profile use`, `load`, `unload`, `logs` | IMPLEMENTED |
+| S | REMOTE CLIENT | `remote add`, `list`, `use`, `remove`, `test`, `status`, `models`, `usage`, `chat`, `ask` (`--do-not-store`: the server keeps no line of the question in its usage ledger, and answers it with a model of its own); with an admin key `remote profile use`, `load`, `unload`, `logs` | IMPLEMENTED |
 | T | DEVELOPER (`dev`) | `dev completion`, `paths`, `version` | IMPLEMENTED |
 | T | PLUGINS | `plugins list`, `trust`, `untrust`, `run` | EXPERIMENTAL |
 

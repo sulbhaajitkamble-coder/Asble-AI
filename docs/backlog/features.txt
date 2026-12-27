@@ -279,7 +279,7 @@ Personal data flag in datasets | Dataset manifests flag personal data for review
 Retention for usage records | Delete usage records older than a set period | Less data kept | services/usage.py | S | | P2 | Records older than the period are removed | I
 Encrypted conversations | Encrypt saved conversations at rest | A stolen laptop reveals nothing | | M | Key management on the client | P2 | Saved conversations cannot be read without the key | N
 Encrypted backups | Encrypt backup archives | Backups can be stored off the machine safely | BACKUP | M | | P1 | A backup cannot be restored without its passphrase | I
-Do-not-store flag | A request flag that keeps even counts out of the ledger | Extra-private requests | | S | Still rate limited | P3 | A flagged request leaves no ledger line | N
+Do-not-store flag | A request flag that keeps even counts out of the ledger | Extra-private requests | | S | Still rate limited | P3 | A flagged request leaves no ledger line | I
 Export my data | Export all of one user's conversations and settings | Portability | SESSIONS | S | | P2 | One command writes everything to an archive | I
 Wipe command | Remove all state after confirmation | A clean exit | | S | Needs a separate confirmation | P2 | After wiping, the home holds nothing of the owner's | N
 Privacy notice for providers | Each provider's data use shown before routing is turned on | Informed decisions | PROVIDERS | S | | P1 | `asble router external on` shows the provider's policy link | I

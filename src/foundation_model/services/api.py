@@ -67,7 +67,7 @@ from foundation_model.services.provider_health import ProviderHealth
 from foundation_model.services.providers import OpenAICompatibleClient, ProviderError, estimate_cost
 from foundation_model.services.ratelimit import FailureBlocker, RateLimiter
 from foundation_model.services.registry import model_records, record_for
-from foundation_model.services.router import RouteDecision, Router, kill_switch_active
+from foundation_model.services.router import NOT_STORED_REASON, RouteDecision, Router, kill_switch_active
 from foundation_model.services.training_status import training_status
 from foundation_model.services.usage import UsageLedger, UsageRecord
 from foundation_model.serving.app import (
@@ -206,6 +206,9 @@ class AsbleOptions(BaseModel):
 
     allow_external: bool = False  # this request may be sent to an external provider
     private: bool = False  # never send this request outside this server, whatever the router policy says
+    # leave no line in the usage ledger, not even its counts; answered on this server only (as a private
+    # request), since an external request must be recorded for the budget; still rate limited
+    do_not_store: bool = False
     think: bool | None = None  # reasoning on or off, for models that can switch
     adapter: bool | None = None  # apply the model's LoRA adapter (default: yes, if one is installed)
     default_system: bool = True  # add Asble's honest system prompt when the request has none
@@ -268,6 +271,7 @@ class _Options:
     tools: list[dict[str, Any]] = field(default_factory=list)  # described to the model; calls are returned, never run
     parallel_tool_calls: bool = True
     json_object: bool = False  # JSON output mode: the answer can only be one JSON object
+    store: bool = True  # False for asble.do_not_store: no line in the usage ledger
 
 
 # ---------------------------------------------------------------------------------- middleware
@@ -453,6 +457,7 @@ def _options_from(req: Any, key: KeyRecord, settings: PlatformSettings, default_
     options.max_new_tokens = limit or min(default_max, settings.max_new_tokens_limit)
     extra: AsbleOptions = getattr(req, "asble", None) or AsbleOptions()
     options.think, options.default_system, options.context = extra.think, extra.default_system, extra.context
+    options.store = not extra.do_not_store
     definitions = getattr(req, "tool_definitions", None)  # chat requests only
     if definitions is not None:
         try:
@@ -758,7 +763,11 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         return {"x-asble-location": "external", "x-asble-provider": decision.provider or "?"}
 
     def record_usage(rid: str, key: KeyRecord, decision: RouteDecision, status: int, *, prompt: int = 0,
-                     completion: int = 0, cost: float = 0.0, endpoint: str, started: float) -> None:
+                     completion: int = 0, cost: float = 0.0, endpoint: str, started: float,
+                     stored: bool = True) -> None:
+        ctx.count(requests=1, errors=1 if status >= 400 else 0)  # the counters in memory count every request
+        if not stored:  # asble.do_not_store: no line in the ledger, not even the counts
+            return
         ctx.usage.record(UsageRecord(request_id=rid, key=key.name, key_id=key.id,
                                      model=decision.model or decision.ref or "?",
                                      location="external" if decision.location == "external" else ctx.here(),
@@ -769,7 +778,6 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                      estimated_cost_usd=(round(decision.estimated_cost_usd, 6)
                                                          if decision.location == "external"
                                                          and decision.estimated_cost_usd is not None else None)))
-        ctx.count(requests=1, errors=1 if status >= 400 else 0)
 
     @contextmanager
     def counted_if_refused() -> Iterator[None]:
@@ -783,9 +791,12 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
 
     def decide(model: str | None, messages: list[Any], options: _Options, allow_external: bool,
                adapter: bool | None, *, private: bool = False) -> RouteDecision:
+        # a request that is not stored never goes outside; the reason says which of the two flags kept it here
+        reason = {"private_reason": NOT_STORED_REASON} if not options.store and not private else {}
+        private = private or not options.store
         decision = ctx.router.decide(model, messages, consent_external=allow_external and not private,
                                      max_tokens=options.max_new_tokens, adapter=adapter, context=options.context,
-                                     private=private)
+                                     private=private, **reason)
         if not decision.ok:
             raise APIError(decision.status, decision.error or "no model could take this request",
                            "invalid_request_error" if decision.status == 404 else "server_error",
@@ -842,7 +853,11 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             profile_guess = ctx.router.resolve_requested(req.model)[0] if req.model is None or req.model.startswith(
                 "asble") else None
             options = _options_from(req, key, settings, profile_guess.max_new_tokens if profile_guess else 1024)
-            decision = decide(req.model, messages, options, extra.allow_external, extra.adapter, private=extra.private)
+            decision = decide(req.model, messages, options, extra.allow_external, extra.adapter,
+                              private=extra.private)
+            if decision.location == "external" and not options.store:  # the router never does this; kept closed
+                raise APIError(400, "a do-not-store request is answered on this server only: an external request is "
+                                    "recorded for the budget", code="unsupported_parameter")
             if decision.location == "external" and (options.tools or any(m.tool_calls or m.role == "tool"
                                                                          for m in messages)):
                 raise APIError(400, "tools work with this server's own models only: an external provider is never "
@@ -858,7 +873,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             events = await run_in_threadpool(lambda: list(_local_chat_events(ctx, decision, messages, options)))
         except Exception as exc:
             status, error_text, error_kind = _platform_error(exc)
-            record_usage(rid, key, decision, status, endpoint="chat", started=started)
+            record_usage(rid, key, decision, status, endpoint="chat", started=started, stored=options.store)
             raise APIError(status, error_text, error_kind, _error_code(exc)) from exc
         from foundation_model.conversation.chatml import parse_tool_calls_text
         from foundation_model.safety.json_output import redact_json_text
@@ -887,7 +902,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         if reasoning:
             message["reasoning_content"] = reasoning
         record_usage(rid, key, decision, 200, prompt=done["prompt_tokens"], completion=done["completion_tokens"],
-                     endpoint="chat", started=started)
+                     endpoint="chat", started=started, stored=options.store)
         ctx.count(prompt_tokens=done["prompt_tokens"], completion_tokens=done["completion_tokens"],
                   reading_seconds=done["reading_seconds"], writing_seconds=done["writing_seconds"])
         ctx.latency.record(decision.profile, decision.model, time.monotonic() - started,
@@ -900,7 +915,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                                     "reused_prompt_tokens": done["reused_prompt_tokens"],
                                                     "dropped_messages": start["dropped_messages"],
                                                     "output_findings": len(findings),
-                                                    **({"tool_calls": tool_info} if tool_info else {})})}
+                                                    **({"tool_calls": tool_info} if tool_info else {}),
+                                                    **({} if options.store else {"stored": False})})}
 
     def _local_stream(rid: str, key: KeyRecord, decision: RouteDecision, messages: list[Any], options: _Options,
                       started: float, *, include_usage: bool) -> StreamingResponse:
@@ -920,7 +936,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             if kind == "start":
                 return [{**head, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""},
                                               "finish_reason": None}], "asble": route_info(decision, rid, {
-                                                  "dropped_messages": value["dropped_messages"]})}]
+                                                  "dropped_messages": value["dropped_messages"],
+                                                  **({} if options.store else {"stored": False})})}]
             if kind == "reasoning":
                 return [{**head, "choices": [{"index": 0, "delta": {"reasoning_content": value}, "finish_reason": None}]}]
             if kind == "answer":
@@ -950,7 +967,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                          "timing": {k: value[k] for k in ("reading_seconds", "writing_seconds")},
                                          "reused_prompt_tokens": value["reused_prompt_tokens"],
                                          "output_findings": len(redactor.findings),
-                                         **({"tool_calls": tool_info} if tool_info else {})})}
+                                         **({"tool_calls": tool_info} if tool_info else {}),
+                                         **({} if options.store else {"stored": False})})}
             if include_usage:
                 final["usage"] = {"prompt_tokens": value["prompt_tokens"], "completion_tokens": value["completion_tokens"],
                                   "total_tokens": value["prompt_tokens"] + value["completion_tokens"]}
@@ -961,7 +979,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             done = state["done"]
             status = 200 if done else (_platform_error(error)[0] if error else 499)
             record_usage(rid, key, decision, status, prompt=done["prompt_tokens"] if done else 0,
-                         completion=done["completion_tokens"] if done else 0, endpoint="chat-stream", started=started)
+                         completion=done["completion_tokens"] if done else 0, endpoint="chat-stream", started=started,
+                         stored=options.store)
             if done:
                 ctx.count(prompt_tokens=done["prompt_tokens"], completion_tokens=done["completion_tokens"],
                           reading_seconds=done["reading_seconds"], writing_seconds=done["writing_seconds"])
@@ -1120,7 +1139,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                code="unsupported_parameter")
             options = _options_from(req, key, settings, 256)
             extra = req.asble or AsbleOptions()
-            decision = decide(req.model, [Message("user", prompts[0])], options, False, extra.adapter)
+            decision = decide(req.model, [Message("user", prompts[0])], options, False, extra.adapter,
+                              private=extra.private)
             if decision.location != "server":
                 raise APIError(400, "raw completions run only on models on this server", code="unsupported_parameter")
 
@@ -1142,16 +1162,16 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             text, prompt_tokens, completion_tokens, finish = await run_in_threadpool(run)
         except Exception as exc:
             status, message, kind = _platform_error(exc)
-            record_usage(rid, key, decision, status, endpoint="completions", started=started)
+            record_usage(rid, key, decision, status, endpoint="completions", started=started, stored=options.store)
             raise APIError(status, message, kind, _error_code(exc)) from exc
         record_usage(rid, key, decision, 200, prompt=prompt_tokens, completion=completion_tokens, endpoint="completions",
-                     started=started)
+                     started=started, stored=options.store)
         ctx.latency.record(decision.profile, decision.model, time.monotonic() - started)  # no first-token time here
         return {"id": f"cmpl-{rid}", "object": "text_completion", "created": int(time.time()), "model": decision.model,
                 "choices": [{"index": 0, "text": text, "logprobs": None, "finish_reason": _finish(finish) or "stop"}],
                 "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
                           "total_tokens": prompt_tokens + completion_tokens},
-                "asble": route_info(decision, rid)}
+                "asble": route_info(decision, rid, None if options.store else {"stored": False})}
 
     @app.post("/v1/tokenize")
     async def tokenize(req: PlatformTokenizeRequest, key: KeyRecord = chat_key) -> dict[str, Any]:

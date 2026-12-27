@@ -251,7 +251,10 @@ server log.
   token or prompt text. Entries name the API key involved by its name (`key_name`). A refused key
   that was once real, revoked or expired, is named in its `auth_failed` entry: a retired key still in
   use may have been copied. The usage ledger records each request's key id, from which
-  `asble server keys list` shows when each key was last used. Events written while answering a
+  `asble server keys list` shows when each key was last used. A request sent with
+  `"asble": {"do_not_store": true}` leaves no ledger line at all; it is still rate limited, it is
+  answered on the server only (never by an external provider, whose use must be recorded for the
+  budget), and the security events above are still written for it (API_GUIDE.md). Events written while answering a
   request carry its `request_id` (the response's `X-Request-ID`). `asble server logs` searches the
   current and rotated files by kind, time and key name; the admin API takes the same filters.
   An `admin_command` entry is written by these commands when they change something on a machine

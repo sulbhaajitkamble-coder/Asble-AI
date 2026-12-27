@@ -45,11 +45,16 @@ from foundation_model.services.profiles import Profile, ProfileStore, parse_ref
 from foundation_model.services.provider_health import ProviderHealth
 from foundation_model.services.providers import ProviderConfig, ProviderStore, estimate_cost, price_note
 
-__all__ = ["DEFAULT_ORDER", "RouteDecision", "Router", "RouterPolicy", "RouterStore", "classify",
-           "kill_switch_active"]
+__all__ = ["DEFAULT_ORDER", "NOT_STORED_REASON", "PRIVATE_REASON", "RouteDecision", "Router", "RouterPolicy",
+           "RouterStore", "classify", "kill_switch_active"]
 
 DEFAULT_ORDER = ("selected", "task", "profile", "fallback", "external")
 _STEPS = set(DEFAULT_ORDER)
+
+# why a private request passes over an external model: the client's private flag, or do_not_store
+PRIVATE_REASON = "this conversation is private: it is never sent outside this server"
+NOT_STORED_REASON = ("this request is not to be stored (do_not_store), and a request sent outside is recorded "
+                     "for the budget: it is answered on this server only")
 
 _CODE_RULES = (
     ("a fenced code block", re.compile(r"```")),
@@ -347,7 +352,8 @@ class Router:
     # ------------------------------------------------------------------ deciding
     def decide(self, requested: str | None, messages: Sequence[Any], *, consent_external: bool = False,
                max_tokens: int = 1024, adapter: bool | None = None, context: int | None = None,
-               private: bool = False) -> RouteDecision:
+               private: bool = False, private_reason: str = PRIVATE_REASON) -> RouteDecision:
+        """``private_reason`` says why a private request passes over an external model."""
         try:
             profile, selected = self.resolve_requested(requested)
         except PlatformError as exc:
@@ -404,8 +410,8 @@ class Router:
                                      ref=candidate.ref, model=installed.name, step=candidate.step,
                                      fallback=not first, adapter=use_adapter, task=task, installed=installed)
             if private:
-                reasons.append(f"{candidate.step}: {candidate.ref} runs at an external provider, and this "
-                               "conversation is private: it is never sent outside this server")
+                reasons.append(f"{candidate.step}: {candidate.ref} runs at an external provider, and "
+                               f"{private_reason}")
                 first = False
                 continue
             external, why = self._external(candidate.ref, policy, consent=consent_external,

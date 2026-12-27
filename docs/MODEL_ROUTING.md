@@ -48,6 +48,11 @@ conversation marked private stays private, also when it is resumed (its earlier 
 message); `/new` starts one that is not. A server older than the client refuses the field rather
 than ignore it, so privacy fails closed.
 
+**A request that is not to be stored** (`"asble": {"do_not_store": true}`, `asble remote ask
+--do-not-store`) is routed as a private one: a request sent outside is recorded in the usage ledger
+for the budget, and this one leaves no line there, so every external model is passed over, with that
+reason (see API_GUIDE.md).
+
 **A model you named is never replaced by another** unless you set `fallback_from_selected`. When the
 profile's own model cannot be used and a fallback answers, the decision says `fallback: true`. The client
 then shows why, for example: `fallback, because profile: qwen3-4b is not installed on this server`.

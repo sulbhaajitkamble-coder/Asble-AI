@@ -277,11 +277,12 @@ class RemoteClient:
 
     def chat(self, messages: list[dict[str, Any]], *, model: str | None = None, max_tokens: int | None = None,
              think: bool | None = None, allow_external: bool = False, temperature: float | None = None,
-             private: bool = False, json_object: bool = False) -> dict[str, Any]:
+             private: bool = False, json_object: bool = False, do_not_store: bool = False) -> dict[str, Any]:
         """One answer, not streamed.  ``json_object`` asks for JSON output mode: the answer can only be one
-        JSON object (the messages must ask for JSON)."""
+        JSON object (the messages must ask for JSON).  ``do_not_store`` asks the server to leave no line in
+        its usage ledger (answered on the server only)."""
         body = self._body(messages, model, max_tokens, think, allow_external, temperature, stream=False,
-                          private=private)
+                          private=private, do_not_store=do_not_store)
         if json_object:
             body["response_format"] = {"type": "json_object"}
         return as_dict(self._request("POST", "/v1/chat/completions", json_body=body))
@@ -289,7 +290,7 @@ class RemoteClient:
     @staticmethod
     def _body(messages: list[dict[str, Any]], model: str | None, max_tokens: int | None, think: bool | None,
               allow_external: bool, temperature: float | None, *, stream: bool,
-              private: bool = False) -> dict[str, Any]:
+              private: bool = False, do_not_store: bool = False) -> dict[str, Any]:
         body: dict[str, Any] = {"messages": messages, "stream": stream}
         if stream:
             body["stream_options"] = {"include_usage": True}
@@ -303,9 +304,11 @@ class RemoteClient:
         options: dict[str, Any] = {}
         if think is not None:
             options["think"] = think
+        if do_not_store:  # answered on the server only; an older server refuses the field (422): fails closed
+            options["do_not_store"] = True
         if private:  # an older server refuses the field (422) rather than ignore it: privacy fails closed
             options["private"] = True
-        elif allow_external:
+        elif allow_external and not do_not_store:
             options["allow_external"] = True
         if options:
             body["asble"] = options
@@ -313,13 +316,14 @@ class RemoteClient:
 
     def stream_chat(self, messages: list[dict[str, Any]], *, model: str | None = None, max_tokens: int | None = None,
                     think: bool | None = None, allow_external: bool = False,
-                    temperature: float | None = None, private: bool = False) -> Iterator[StreamEvent]:
+                    temperature: float | None = None, private: bool = False,
+                    do_not_store: bool = False) -> Iterator[StreamEvent]:
         """The answer as it is written.  Closing the iterator closes the connection, and the server
         stops writing after its current token."""
         import httpx
 
         body = self._body(messages, model, max_tokens, think, allow_external, temperature, stream=True,
-                          private=private)
+                          private=private, do_not_store=do_not_store)
         for attempt in range(RETRIES):
             started = False
             try:

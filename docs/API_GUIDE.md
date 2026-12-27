@@ -91,6 +91,22 @@ Asble's own options go in an `asble` object:
 | `default_system` | `true` | add Asble's honest system prompt when the request has none |
 | `context` | profile's | conversation length in tokens (256–262,144) |
 | `private` | `false` | never send this conversation to an external provider, whatever routing allows |
+| `do_not_store` | `false` | leave no line in the server's usage ledger, not even the counts; answered on the server only |
+
+**A request that leaves no ledger line.** With `"asble": {"do_not_store": true}` (on
+`/v1/chat/completions` and `/v1/completions`) the server writes no line in its usage ledger for the
+request: not its tokens, not its key, not even that it was made. It is answered by a model on this
+server and never sent to an external provider, because a request sent outside must be recorded to
+keep the budget: `allow_external` has no effect, and a profile or a model that only an external
+provider has is refused with that reason. The answer says `"stored": false` in its `asble` field
+(in a stream, in the first and the last chunk). What still happens: the request counts against the
+key's rate limit and in the figures the server keeps in memory (requests, errors by status code,
+latency per profile: `/api/v1/server/metrics`, `/metrics`), which a restart clears; security events,
+such as a refused key or a blocked address, are still written to the audit log; and if the server
+has to load a model to answer, the load is recorded (`model_loaded`, which names the model, not the
+key or the request). A key's last use (`asble server keys list`) is read from the ledger, so such a
+request does not change it, and `asble server usage` does not count it. A server older than the
+client refuses the field (422) rather than ignore it. `asble remote ask --do-not-store` sends it.
 
 A message may carry `"untrusted": true` (an Asble extension) when its text is not the user's own words:
 a document, a web page, an email. The server writes such a message, and every `tool` message, as data.

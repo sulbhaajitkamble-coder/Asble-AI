@@ -1468,9 +1468,10 @@ def _stream_answer(client: Any, messages: list[dict[str, Any]], args: argparse.N
     route: dict[str, Any] = {}
     done: dict[str, Any] = {}
     in_reasoning = False
+    unstored: dict[str, Any] = {"do_not_store": True} if getattr(args, "do_not_store", False) else {}
     stream = client.stream_chat(messages, model=args.model, think=None if args.think is None else args.think == "on",
                                 allow_external=args.allow_external, max_tokens=args.max_tokens,
-                                private=bool(getattr(args, "private", False)))
+                                private=bool(getattr(args, "private", False)), **unstored)
     try:
         for event in stream:
             if event.kind == "route":
@@ -1514,6 +1515,9 @@ def _piped_input(*, wait: float | None, limit: int = 256 * 1024) -> str:
 
 def _remote_ask(args: argparse.Namespace) -> int:
     _no_external_if_private(args)
+    if args.do_not_store and args.allow_external:
+        raise PlatformError("--do-not-store and --allow-external contradict each other: a question that leaves no "
+                            "line in the server's usage ledger is answered on the server only")
     home = _home(args)
     client = _remote_store(args).client(args.server)
     question = " ".join(args.question)
@@ -1532,7 +1536,7 @@ def _remote_ask(args: argparse.Namespace) -> int:
     if args.json or args.json_object:
         reply = client.chat(messages, model=args.model, think=None if args.think is None else args.think == "on",
                             allow_external=args.allow_external, max_tokens=args.max_tokens, private=args.private,
-                            json_object=args.json_object)
+                            json_object=args.json_object, do_not_store=args.do_not_store)
         if args.json:
             _json(reply)  # its asble field says where the answer came from
             return 0
@@ -1552,6 +1556,8 @@ def _remote_ask(args: argparse.Namespace) -> int:
         soft, plain = _soft(sys.stderr, args)
         print(soft + _footer(route or as_dict(done.get("asble")), done, client.config.name, None) + plain,
               file=sys.stderr)
+        if args.do_not_store and (route or as_dict(done.get("asble"))).get("stored") is False:
+            print(soft + "not recorded in the server's usage ledger" + plain, file=sys.stderr)
     return 0
 
 
@@ -1862,6 +1868,9 @@ def build_remote(parser: argparse.ArgumentParser, group: Group) -> None:
     ask.add_argument("--stdin", action="store_true",
                      help="wait for piped text however long it takes (otherwise only text that starts within 2 s)")
     ask.add_argument("--hide-thinking", action="store_true")
+    ask.add_argument("--do-not-store", action="store_true",
+                     help="leave no line in the server's usage ledger, not even the counts: answered by a model on "
+                          "the server, never sent outside (still rate limited)")
     ask.add_argument("--json-object", action="store_true",
                      help="JSON output mode: the answer can only be one JSON object, and only it is printed (for "
                           "programs). Ask for JSON in the question, with the fields you want; a cut-off answer "
