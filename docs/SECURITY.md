@@ -334,8 +334,9 @@ server log.
   is the one on PATH, never one inside the folder, and `GIT_DIR`-style variables are left out. A test
   builds a folder whose settings name a program in each of these places, checks that plain git runs
   it there, and checks that `/git` runs none. `/git diff` never shows the contents of a file that usually
-  holds secrets, only its name; output is bounded (200 files, 2,000 lines, 4 MB, 20 seconds); and nothing
-  of it is given to the model.
+  holds secrets, only its name; output is bounded (200 files, 2,000 lines, 4 MB, 20 seconds), and when
+  the list of changed files is longer than that, `/git diff` asks for a file or folder instead of showing
+  changes of files it could not check; and nothing of it is given to the model.
 
 ## 10. Plugins (`services/plugins.py`), experimental
 

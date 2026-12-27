@@ -167,6 +167,48 @@ def test_rows_lines_bytes_and_time_are_bounded(tmp_path: Path, monkeypatch: pyte
     assert time.monotonic() - started < 10
 
 
+FAKE_GIT = r"""#!/bin/sh
+# Writes more than the test's limit, then keeps running: /git always stops it in the middle.
+case " $* " in
+  *" --show-prefix "*) echo ""; exit 0;;
+  *" --verify "*) echo 0123456789abcdef0123456789abcdef01234567; exit 0;;
+  *" config "*) exit 0;;
+  *" --name-status "*)
+    if [ "$FAKE_GIT_MANY" = 1 ]; then
+      i=0; while [ $i -lt 400 ]; do printf 'M\0f%03d.txt\0' $i; i=$((i+1)); done; exec sleep 30
+    fi
+    printf 'M\0a.txt\0'; exit 0;;
+  *" diff "*) i=0; while [ $i -lt 400 ]; do echo "+changed line $i"; i=$((i+1)); done; exec sleep 30;;
+  *" status "*) printf '## main\0'; i=0; while [ $i -lt 400 ]; do printf '?? new%03d.txt\0' $i; i=$((i+1)); done
+    exec sleep 30;;
+esac
+exit 1
+"""
+
+
+def test_output_cut_on_purpose_is_shown_whatever_git_exits_with(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cutting the output stops git, so its exit code says nothing then: what was read is shown.  But when
+    the list of changed files is cut, a file past the cut was not checked for secrets: no diff then."""
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder / "a.txt").write_text("a\n")
+    fake = executable(tmp_path / "fakebin" / "git", FAKE_GIT)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(git_view, "MAX_OUTPUT_BYTES", 600)
+    started = time.monotonic()
+    status = git_status(Workspace.open(folder))
+    assert status.cut and status.branch == "On branch main." and 0 < len(status.changes) < 400
+    assert all(change.not_staged == "new, not tracked" for change in status.changes)
+    diff = git_diff(Workspace.open(folder))
+    assert diff.cut and diff.files == 1 and diff.text.startswith("+changed line 0\n+changed line 1\n")
+    assert len(diff.text.encode()) <= 600 and diff.text.endswith(tuple("0123456789"))  # whole lines only
+    monkeypatch.setenv("FAKE_GIT_MANY", "1")
+    with pytest.raises(GitError, match="more files changed than /git diff can check for files that hold secrets"):
+        git_diff(Workspace.open(folder))
+    assert time.monotonic() - started < 20  # each git was stopped, not waited for
+
+
 # ----------------------------------------------------------------------------------- what it never does
 def test_a_repository_cannot_make_git_run_a_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     marker = tmp_path / "RAN"

@@ -104,7 +104,7 @@ def git_status(workspace: Workspace, *, limit: int = MAX_STATUS_ROWS) -> GitStat
                                    ["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal",
                                     "--ignore-submodules=all", "--", "."],
                                    settings=_filter_settings(program, workspace.root))
-    if code != 0:
+    if code != 0 and not cut:  # a cut output stopped git early: its exit code then says nothing
         raise GitError(f"git status failed: {message or f'exit code {code}'}")
     fields = out.split(b"\0")
     if cut:
@@ -158,6 +158,9 @@ def git_diff(workspace: Workspace, path: str | None = None, *, max_lines: int = 
     settings = _filter_settings(program, root)
     code, out, cut, message = _run(program, root, ["diff", "HEAD", *_DIFF_OPTIONS, "--name-status", "-z", "--",
                                                    pathspec], settings=settings)
+    if cut:  # a file past the cut could not be checked for secrets
+        raise GitError("more files changed than /git diff can check for files that hold secrets; name a file or a "
+                       "folder: /git diff PATH")
     if code != 0:
         raise GitError(f"git diff failed: {message or f'exit code {code}'}")
     files, names = _changed(out, cut)
@@ -171,7 +174,7 @@ def git_diff(workspace: Workspace, path: str | None = None, *, max_lines: int = 
     excluded = [f":(exclude,literal){name}" for name in secret]
     code, out, cut, message = _run(program, root, ["diff", "HEAD", *_DIFF_OPTIONS, "--", pathspec, *excluded],
                                    settings=settings)
-    if code != 0:
+    if code != 0 and not cut:  # a cut output stopped git early: its exit code then says nothing
         raise GitError(f"git diff failed: {message or f'exit code {code}'}")
     text = out.decode("utf-8", "replace")
     if cut:
@@ -275,7 +278,10 @@ def _filter_settings(program: str, root: Path) -> list[str]:
                 if scope in _REPOSITORY_SCOPES]
     else:  # a git older than 2.26 cannot say where a setting comes from: empty every filter
         code, out, cut, message = _run(program, root, ["config", "--list", "-z"], limit=8 * 1024 * 1024)
-        if code != 0 or cut:
+        if cut:
+            raise GitError("this repository's Git settings are larger than /git reads (8 MB); use git in your own "
+                           "terminal if you trust this folder")
+        if code != 0:
             raise GitError(f"could not read the repository's Git settings: {message or f'exit code {code}'}")
         keys = [entry.split(b"\n", 1)[0] for entry in out.split(b"\0") if entry]
     drivers = set()
