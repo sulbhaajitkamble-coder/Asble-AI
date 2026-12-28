@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/asble-logo-dark.png">
+    <img src="docs/assets/asble-logo.png" alt="Asble logo" width="220">
+  </picture>
+</p>
+
 # Asble AI
 
 **Asble AI By Maitreya**
