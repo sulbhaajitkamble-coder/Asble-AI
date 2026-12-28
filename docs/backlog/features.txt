@@ -107,7 +107,7 @@ Prompt reuse between turns | Keep the previous turn's cache and read only new to
 Reasoning display | Show a model's thinking dimmed, then fold it | Readable answers from reasoning models | app/render.py | S | | P2 | `/think show` shows the last reasoning again | I
 LoRA adapter at inference | Apply an adapter beside the original weights | The original model is never changed | adapters/ | M | | P0 | Answers with and without the adapter are both available | I
 Merged adapter copy | Merge an adapter into a separate copy of the weights | A faster PRO profile | adapters/ | M | The original checkpoint is never overwritten: `fm checkpoint merge-adapter` only reads the base and the adapter and writes a new directory; tested on tiny models, not yet timed on real weights | P1 | The merged copy matches the unmerged answers and writes faster | P
-Speculative decoding | Draft with a small model and check with a large one | Faster answers from larger models | | L | | P2 | Same output as normal decoding, measured faster | N
+Speculative decoding | Draft with a small model and check with a large one | Faster answers from larger models | | L | | P2 | Same output as normal decoding, measured faster | P
 Beam search | Search several continuations | Better answers for some tasks | | M | | P3 | Beam search returns the highest-scoring sequence (tested) | N
 Prefix caching across requests | Reuse the cache for a shared system prompt | Faster first tokens for every client | | L | Caches must never mix two users' text | P2 | A repeated system prompt is read once | N
 Sliding-window cache trimming | Keep only the window for local attention layers | Less memory for long conversations | | M | | P2 | Memory stays flat past the window length | N

@@ -24,6 +24,8 @@ Design notes
 * **Memory** — the KV-cache size is estimated before allocation and refused if it would
   exceed the free memory; an out-of-memory error during decoding frees the cache and is
   re-raised as :class:`GenerationMemoryError`.
+* **Lookahead** — one prompt at a time can propose the tokens that followed the reply's last
+  few tokens earlier on and check them in one call (:mod:`~foundation_model.generation.lookahead`).
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ from foundation_model.core.metadata import WeightsStatus
 from foundation_model.core.precision import dtype_name
 from foundation_model.generation.config import GenerationConfig
 from foundation_model.generation.json_mode import JsonConstraint, TokenBytes
+from foundation_model.generation.lookahead import LookaheadStats, PromptLookup
 from foundation_model.generation.processors import DecodingState
 from foundation_model.generation.sampling import build_processors, make_generators, sample_next_tokens
 from foundation_model.generation.stopping import FinishReason
@@ -51,6 +54,7 @@ from foundation_model.generation.streaming import StreamChunk, TextAccumulator
 from foundation_model.tokenizer.interface import BaseTokenizer
 
 _SEED_SOURCE = random.SystemRandom()
+MAX_LOOKAHEAD = 32
 _OOM_TYPES: tuple[type[BaseException], ...] = tuple(
     t for t in (getattr(torch, "OutOfMemoryError", None), getattr(torch.cuda, "OutOfMemoryError", None)) if t is not None
 )
@@ -73,10 +77,13 @@ class EngineOptions:
     cache: str = "dynamic"  # "dynamic" (grows) or "static" (pre-allocated)
     max_batch_size: int = 32
     memory_safety_fraction: float = 0.9
+    lookahead_tokens: int = 0  # most tokens proposed by copying and checked in one call (0: off; one prompt only)
 
     def validate(self) -> EngineOptions:
         if self.cache not in ("dynamic", "static"):
             raise GenerationError("EngineOptions.cache must be 'dynamic' or 'static'")
+        if not 0 <= self.lookahead_tokens <= MAX_LOOKAHEAD:
+            raise GenerationError(f"lookahead_tokens must be between 0 and {MAX_LOOKAHEAD}")
         if self.max_batch_size < 1:
             raise GenerationError("max_batch_size must be >= 1")
         if not 0.0 < self.memory_safety_fraction <= 1.0:
@@ -106,6 +113,7 @@ class GenerationResult:
     stop_detail: str | None = None
     logprobs: list[float] | None = None
     elapsed_seconds: float = 0.0
+    lookahead: dict[str, int] | None = None  # calls, tokens proposed and kept, when lookahead was on
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -187,9 +195,13 @@ class DecodeSession:
         prompt_cache: PromptCache | None = None,
         prefill_chunk: int | None = None,
         on_prefill: Callable[[int, int], None] | None = None,
+        lookahead: int | None = None,
     ) -> None:
         if len(configs) != len(prompts):
             raise GenerationError("need exactly one GenerationConfig per prompt")
+        want_lookahead = engine.options.lookahead_tokens if lookahead is None else lookahead
+        if not 0 <= want_lookahead <= MAX_LOOKAHEAD:
+            raise GenerationError(f"lookahead must be between 0 and {MAX_LOOKAHEAD}")
         if prompt_cache is not None and (len(prompts) != 1 or engine.options.cache != "dynamic"):
             raise GenerationError("a PromptCache works with one prompt at a time and the dynamic KV cache")
         if prefill_chunk is not None and prefill_chunk < 1:
@@ -217,6 +229,10 @@ class DecodeSession:
         self._next_logits: torch.Tensor | None = None
         self._generators: list[torch.Generator] | None = None
         self._cache_len = 0
+        self._proposer: PromptLookup | None = None  # lookahead (one prompt only)
+        self._lookahead_max = self._lookahead_size = 0
+        self._banned: int | None = None  # a proposed token the model did not keep: not drawn next
+        self.lookahead_stats: LookaheadStats | None = None
         if not self._active:
             return
 
@@ -245,6 +261,11 @@ class DecodeSession:
             self._json = [JsonConstraint(token_bytes, stop_ids=self._stop_ids) if c.json_object else None
                           for c in self.configs]
         batch = len(live_prompts)
+        if want_lookahead and batch == 1 and self._json is None and not self._want_logprobs:
+            self._proposer = PromptLookup(live_prompts[0])
+            self._lookahead_max = want_lookahead
+            self._lookahead_size = min(want_lookahead, 4)
+            self.lookahead_stats = LookaheadStats()
         max_prompt = max(len(p) for p in live_prompts)
         self._cache_len = max_prompt
         capacity = min(engine.max_seq_len, max_prompt + max(self.configs[i].max_new_tokens for i in self._active))
@@ -306,6 +327,10 @@ class DecodeSession:
             return self._finish_all(FinishReason.TIME_LIMIT)
         assert self._next_logits is not None
         scores = plain = self._processors(self._next_logits, self._state)
+        if self._banned is not None:  # drawn from what is left once the token the model did not keep is out
+            scores = scores.clone()
+            scores[0, self._banned] = float("-inf")
+            self._banned = None
         if self._json is not None:
             scores = plain.clone()
             for pos, row_index in enumerate(self._active):
@@ -327,46 +352,23 @@ class DecodeSession:
         keep: list[int] = []
         context_full = self._cache_len + 1 > self.engine.max_seq_len
         for pos, (row_index, token) in enumerate(zip(self._active, tokens.tolist(), strict=True)):
-            row = self.rows[row_index]
-            row_config = self.configs[row_index]
-            row.sampled += 1
-            logprob = chosen_logprobs[pos] if chosen_logprobs is not None and row_config.return_logprobs else None
-            finish: FinishReason | None = None
-            if token in self._stop_ids:
-                finish = FinishReason.STOP
-                row.stop_detail = f"stop_token:{token}"
-                delta = row.text.finish()
-            else:
-                row.tokens.append(token)
-                if logprob is not None:
-                    row.logprobs.append(logprob)
-                delta = row.text.push(token)
-                constraint = self._json[row_index] if self._json is not None else None
-                if constraint is not None:
-                    constraint.advance(token)
-                if row.text.stopped:
-                    finish = FinishReason.STOP
-                    row.stop_detail = "stop_sequence"
-                elif constraint is not None and constraint.complete:  # the JSON object is closed: the answer ends
-                    finish = FinishReason.STOP
-                    row.stop_detail = "json_object_complete"
-                    delta += row.text.finish()
-                elif row.sampled >= row_config.max_new_tokens:
-                    finish = FinishReason.LENGTH
-                elif context_full:
-                    finish = FinishReason.CONTEXT_LENGTH
-                if finish is not None and finish is not FinishReason.STOP:
-                    delta += row.text.finish()
-            if finish is not None:
-                row.finish_reason = finish
-            else:
+            logprob = chosen_logprobs[pos] if chosen_logprobs is not None and self.configs[row_index].return_logprobs \
+                else None
+            events.append(self._emit(row_index, token, logprob, context_full))
+            if self.rows[row_index].finish_reason is None:
                 keep.append(pos)
-            events.append(TokenEvent(row_index, token, delta, finish, logprob, is_stop_token=token in self._stop_ids))
 
         if not keep:
             self._active = []
             self.close()
             return events
+
+        if self._proposer is not None:  # one row, still going: check the tokens that followed last time
+            token = int(tokens[0])
+            self._proposer.append(token)
+            proposals = self._proposals(self.rows[self._active[0]])
+            if proposals:
+                return self._check_proposals(token, proposals, events)
 
         if len(keep) < len(self._active):
             # Drop finished rows from the cache and from every per-row tensor.
@@ -389,6 +391,107 @@ class DecodeSession:
         if self._fed is not None:
             self._fed.append(int(tokens[0]))
         self._cache_len += 1
+        return events
+
+    def _emit(self, row_index: int, token: int, logprob: float | None, context_full: bool) -> TokenEvent:
+        """Add one chosen token to its row: text, stop checks, length limits.  Sets the row's
+        ``finish_reason`` when the token ends it."""
+        row = self.rows[row_index]
+        row_config = self.configs[row_index]
+        row.sampled += 1
+        finish: FinishReason | None = None
+        if token in self._stop_ids:
+            finish = FinishReason.STOP
+            row.stop_detail = f"stop_token:{token}"
+            delta = row.text.finish()
+        else:
+            row.tokens.append(token)
+            if logprob is not None:
+                row.logprobs.append(logprob)
+            delta = row.text.push(token)
+            constraint = self._json[row_index] if self._json is not None else None
+            if constraint is not None:
+                constraint.advance(token)
+            if row.text.stopped:
+                finish = FinishReason.STOP
+                row.stop_detail = "stop_sequence"
+            elif constraint is not None and constraint.complete:  # the JSON object is closed: the answer ends
+                finish = FinishReason.STOP
+                row.stop_detail = "json_object_complete"
+                delta += row.text.finish()
+            elif row.sampled >= row_config.max_new_tokens:
+                finish = FinishReason.LENGTH
+            elif context_full:
+                finish = FinishReason.CONTEXT_LENGTH
+            if finish is not None and finish is not FinishReason.STOP:
+                delta += row.text.finish()
+        if finish is not None:
+            row.finish_reason = finish
+        return TokenEvent(row_index, token, delta, finish, logprob, is_stop_token=token in self._stop_ids)
+
+    def _proposals(self, row: _Row) -> list[int]:
+        """Tokens to check after the one just chosen: no more than the row may still write, and
+        no more than fit in the context window with it."""
+        assert self._proposer is not None
+        room = min(self._lookahead_size, self.configs[row.index].max_new_tokens - row.sampled,
+                   self.engine.max_seq_len - self._cache_len - 1)
+        return self._proposer.propose(room)
+
+    def _check_proposals(self, token: int, proposals: list[int], events: list[TokenEvent]) -> list[TokenEvent]:
+        """Read ``token`` and the proposals in one call, keep the proposals the model would have
+        chosen itself (greedy) or keeps by its own probability (sampling), and drop the rest
+        from the cache.  The scores after the last kept token pick the next token."""
+        assert self._proposer is not None and self._cache is not None and self.lookahead_stats is not None
+        row_index = self._active[0]
+        row = self.rows[row_index]
+        device = self.engine.device
+        base = self._cache_len  # positions held before ``token``
+        ids = torch.tensor([[token, *proposals]], dtype=torch.long, device=device)
+        mask = torch.cat([self._mask, torch.ones((1, len(proposals) + 1), dtype=self._mask.dtype,
+                                                 device=self._mask.device)], dim=1)
+        self._consistent = False
+        logits = self.engine.forward(ids, mask, self._cache, self, keep=len(proposals) + 1)
+        self._consistent = True
+        if self._fed is not None:
+            self._fed.append(token)
+        kept = 0
+        for i, proposed in enumerate(proposals):
+            scores = self._processors(logits[:, i, :], self._state)
+            if self.config.greedy:
+                agreed = int(scores[0].argmax()) == proposed
+            else:
+                assert self._generators is not None
+                generator = self._generators[0]
+                draw = float(torch.rand(1, generator=generator, device=generator.device))
+                agreed = draw < float(torch.softmax(scores[0], dim=-1)[proposed])
+                if not agreed:
+                    self._banned = proposed
+            if not agreed:
+                break
+            kept += 1
+            self._state.update(torch.tensor([proposed], dtype=torch.long, device=device))
+            self._proposer.append(proposed)
+            events.append(self._emit(row_index, proposed, None, context_full=False))  # _proposals left room
+            if row.finish_reason is not None:
+                break
+            if self._fed is not None:
+                self._fed.append(proposed)
+        stats = self.lookahead_stats
+        stats.calls += 1
+        stats.proposed += len(proposals)
+        stats.accepted += kept
+        self._lookahead_size = (min(self._lookahead_max, self._lookahead_size + 2) if kept == len(proposals)
+                                else max(1, self._lookahead_size - 1))
+        if row.finish_reason is not None:  # the token that ended the row is not kept in the cache
+            self._cache.crop(base + kept)
+            self._cache_len = base + kept
+            self._active = []
+            self.close()
+            return events
+        self._cache.crop(base + 1 + kept)
+        self._cache_len = base + 1 + kept
+        self._mask = mask[:, : self._cache_len]
+        self._next_logits = logits[:, kept, :]
         return events
 
     def _finish_all(self, reason: FinishReason) -> list[TokenEvent]:
@@ -427,6 +530,7 @@ class DecodeSession:
                     stop_detail=row.stop_detail,
                     logprobs=list(row.logprobs) if self.configs[row.index].return_logprobs else None,
                     elapsed_seconds=elapsed,
+                    lookahead=self.lookahead_stats.to_dict() if self.lookahead_stats is not None else None,
                 )
             )
         return out
@@ -536,12 +640,14 @@ class GenerationEngine:
         return DynamicKVCache(cfg.num_layers)
 
     def forward(
-        self, input_ids: torch.Tensor, attention_mask: torch.Tensor, cache: KVCache | None, session: DecodeSession
+        self, input_ids: torch.Tensor, attention_mask: torch.Tensor, cache: KVCache | None, session: DecodeSession,
+        keep: int = 1,
     ) -> torch.Tensor:
-        """One model call; returns float32 logits ``(B, V)`` for the last position."""
+        """One model call; returns float32 logits ``(B, V)`` for the last position, or
+        ``(B, keep, V)`` for the last ``keep`` positions when ``keep > 1``."""
         try:
             with torch.inference_mode():
-                out = self.model(input_ids, attention_mask=attention_mask, kv_cache=cache, logits_to_keep=1)
+                out = self.model(input_ids, attention_mask=attention_mask, kv_cache=cache, logits_to_keep=keep)
         except BaseException as exc:
             if is_out_of_memory(exc):
                 session.close()
@@ -552,6 +658,8 @@ class GenerationEngine:
                     "reduce the batch size, prompt length or max_new_tokens"
                 ) from exc
             raise
+        if keep > 1:
+            return out.logits[:, -keep:, :].float()
         return out.logits[:, -1, :].float()
 
     # ----------------------------------------------------------------------------------
@@ -563,6 +671,7 @@ class GenerationEngine:
         prompt_cache: PromptCache | None = None,
         prefill_chunk: int | None = None,
         on_prefill: Callable[[int, int], None] | None = None,
+        lookahead: int | None = None,
     ) -> DecodeSession:
         """Begin decoding ``prompts``.
 
@@ -570,6 +679,10 @@ class GenerationEngine:
         agree on :meth:`GenerationConfig.batch_key`; length limits, stop sequences, seeds,
         logprobs and special-token display may differ.  A row's output depends only on
         its own prompt and config, never on the other rows of the batch.
+
+        ``lookahead`` (default: :attr:`EngineOptions.lookahead_tokens`) is the most tokens to
+        propose by copying and check in one call; it applies to one prompt without JSON mode
+        or logprobs, and is ignored otherwise.
         """
         checked = self.validate_prompts(prompts)
         if config is None or isinstance(config, GenerationConfig):
@@ -581,7 +694,7 @@ class GenerationEngine:
             if len({c.batch_key() for c in configs}) > 1:
                 raise GenerationError("rows with different sampling settings cannot share a batch")
         return DecodeSession(self, checked, configs, prompt_cache=prompt_cache, prefill_chunk=prefill_chunk,
-                             on_prefill=on_prefill)
+                             on_prefill=on_prefill, lookahead=lookahead)
 
     def generate_batch(
         self,
@@ -608,6 +721,7 @@ class GenerationEngine:
         prompt_cache: PromptCache | None = None,
         prefill_chunk: int | None = None,
         on_prefill: Callable[[int, int], None] | None = None,
+        lookahead: int | None = None,
     ) -> Iterator[StreamChunk]:
         """Yield text deltas for one prompt as tokens are generated.
 
@@ -618,7 +732,7 @@ class GenerationEngine:
         ``token_ids`` that :meth:`generate` returns (terminating stop tokens excluded).
         """
         session = self.start([prompt_ids], config, prompt_cache=prompt_cache, prefill_chunk=prefill_chunk,
-                             on_prefill=on_prefill)
+                             on_prefill=on_prefill, lookahead=lookahead)
         warning = self.weights_status.warning
         row = session.rows[0]
         pending: list[int] = []
