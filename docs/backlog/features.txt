@@ -616,7 +616,7 @@ Licensed public benchmarks | Run public benchmarks the owner may use | Comparabl
 Code-execution scoring | Run generated code against tests | Score code answers | | M | Best-effort sandbox only, for disposable containers | P3 | Scores code with the sandbox, opt-in | P
 Hardened sandbox | Run scored code in a container or VM | Safe code scoring | | L | | P2 | Scored code cannot reach the host or network | N
 Long-context tests | Needle retrieval and perplexity by position | Real context claims | | M | | P2 | Results at 8k and 32k tokens | N
-Safety evaluation | Refusals and prompt-injection resistance | Know how models behave | | M | | P1 | A saved report on a fixed set of prompts | N
+Safety evaluation | Refusals and prompt-injection resistance | Know how models behave | | M | | P1 | A saved report on a fixed set of prompts | P
 Evaluation on the VPS | Run the quick checks on the VPS itself | Figures for the real server | DEPLOY | S | | P1 | A report from the VPS | N
 Release regression suite | A fixed set of checks before each release | No silent quality loss | | M | | P2 | A release is blocked on a drop beyond a set margin | P
 Human ratings | Collect the owner's ratings of answers | Measure what matters to the owner | | M | Ratings stay local | P3 | Ratings are saved and summarised | N
