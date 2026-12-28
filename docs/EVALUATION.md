@@ -122,7 +122,8 @@ The speed is in `generation` (`fm eval tasks`, the chat checks and `scripts/eval
 seconds, tokens written, tokens per second) and in `speed` for `fm eval replies` (seconds, reply
 tokens scored per second). `asble bench` records the peak memory next to its speeds and next to
 the estimate the server loads models by (`estimated_memory_bytes`), and the training preflight its
-`peak_rss_gib_during_preflight`. Other programs running at the same time
+peak before its passes and during them (`peak_rss_gib_before_passes`, `peak_rss_gib_during_passes`;
+see [TRAINING_GUIDE.md](TRAINING_GUIDE.md)). Other programs running at the same time
 slow a measurement down, so a speed is read next to the machine it was measured on, not alone.
 
 ```bash

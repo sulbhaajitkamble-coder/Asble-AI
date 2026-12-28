@@ -207,6 +207,16 @@ Every step is a deliberate owner action; none of it runs automatically.
    ```bash
    fm train preflight --config runs/my-run.yaml --micro-batches 8 --out runs/my-run.preflight.json
    ```
+   It times the passes on the run's first micro-batches. For memory it also passes the
+   training set's two largest micro-batches (`--longest N`; one pass over the data finds them),
+   and on Linux it resets the peak mark once the model has loaded. `peak_rss_gib_before_passes`
+   is then the loading's peak, `peak_rss_gib_during_passes` the passes' own, and
+   `estimated_training_rss_gib` the larger of the loading's peak and the passes' peak plus
+   AdamW's state and the gradients. It checks that no weight changed with a SHA-256 of every
+   weight. A long run holds somewhat more than its passes: Run 4's preflight (one thread)
+   estimates 3.50 GiB, and the run (four threads) peaked at 3.86 GiB. The same measurement made
+   by a script for Run 5 gave 10.3 GiB for the passes; the run peaked at 10.84 GiB. Leave at
+   least 15% of the memory to spare.
    Start with `debug`, `small` or `research`.
 2. **Prepare data you are allowed to use.** Put the files locally, then create a manifest
    skeleton:

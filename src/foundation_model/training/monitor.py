@@ -21,15 +21,14 @@ from __future__ import annotations
 
 import json
 import math
-import resource
 import statistics
-import sys
 import time
 from collections import Counter, deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from foundation_model.core.device import peak_memory_bytes
 from foundation_model.training.config import MonitorConfig
 
 
@@ -126,8 +125,8 @@ def current_rss_gib() -> float | None:
 
 
 def peak_rss_gib() -> float:
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return peak / 2**30 if sys.platform == "darwin" else peak / 2**20  # bytes on macOS, KiB on Linux
+    """The most memory this process has held so far, in GiB (0.0 where the system does not say)."""
+    return (peak_memory_bytes() or 0) / 2**30
 
 
 def memory_usage(device_type: str = "cpu") -> dict[str, float | None]:

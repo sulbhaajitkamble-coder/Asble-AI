@@ -260,15 +260,62 @@ def test_preflight_measures_without_updating_weights_or_saving(tmp_path: Path):
     estimates = report["estimates"]
     assert estimates["total_tokens"] == 10 * 2 * 2 * 64 and estimates["evaluations"] == 2
     assert estimates["seconds_per_optimizer_step_repeat"] > 0 and estimates["fits_wall_clock_budget_repeat"] is True
+    # Memory: the whole preflight's peak, the peak up to the passes (loading), the passes' own, and
+    # the estimate for training: the passes' peak plus AdamW's state and the gradients it keeps.
+    whole, before, passes = (estimates[key] for key in ("peak_rss_gib_during_preflight", "peak_rss_gib_before_passes",
+                                                        "peak_rss_gib_during_passes"))
+    assert report["longest_micro_batches"] == [] and report["micro_batch_input_tokens"] is None  # pretraining
+    assert 0 < before <= whole
+    if sys.platform.startswith("linux"):
+        assert passes is not None and 0 < passes <= whole
+        held = 779648 * (8 + 4) / 2**30  # fp32 AdamW m and v, and fp32 gradients
+        assert estimates["estimated_training_rss_gib"] == pytest.approx(max(before, passes + held), abs=2e-3)
     assert report["dataset_authorization_problems"]  # unreviewed data is reported (not enforced here)
     assert not (tmp_path / "out").exists()  # nothing was saved
     assert training_runs_started() == 0
+
+
+def test_the_weights_fingerprint_sees_a_one_ulp_change_in_any_weight():
+    import torch
+
+    from foundation_model.training.trainer import _weights_fingerprint
+
+    torch.manual_seed(0)
+    module = torch.nn.Sequential(torch.nn.Linear(4, 3), torch.nn.Linear(3, 2)).to(torch.bfloat16)
+    module.register_parameter("turned", torch.nn.Parameter(torch.randn(3, 5).t()))  # float32, not contiguous
+    first = _weights_fingerprint(module)
+    assert first == _weights_fingerprint(module) and len(first) == 64
+    for name, p in module.named_parameters():
+        corner = (0,) * p.dim()
+        with torch.no_grad():
+            old = p[corner].clone()
+            p[corner] = torch.nextafter(old, torch.tensor(float("inf"), dtype=p.dtype))
+            assert _weights_fingerprint(module) != first, name
+            p[corner] = old
+    assert _weights_fingerprint(module) == first
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the peak memory mark is reset on Linux only")
+def test_the_weights_fingerprint_reads_the_weights_without_copying_them():
+    import torch
+
+    from foundation_model.core.device import peak_memory_since_reset, reset_peak_memory
+    from foundation_model.training.trainer import _weights_fingerprint
+
+    module = torch.nn.Module()
+    module.register_parameter("w", torch.nn.Parameter(torch.ones(32 * 2**20, dtype=torch.bfloat16)))  # 64 MiB
+    assert reset_peak_memory()
+    start = peak_memory_since_reset()
+    _weights_fingerprint(module)
+    assert peak_memory_since_reset() - start < 16 * 2**20  # sums of float64 copies once held 512 MiB here
 
 
 def test_preflight_rejects_bad_requests(tmp_path: Path):
     config = _run_config(tmp_path)
     with pytest.raises(ConfigError):
         preflight(config, micro_batches=0)
+    with pytest.raises(ConfigError, match=r"longest must be in 0\.\.5"):
+        preflight(config, micro_batches=1, longest=6)
     with pytest.raises(ConfigError):
         preflight(_run_config(tmp_path, stage="rl"), micro_batches=1)
     no_data = _run_config(tmp_path, data={"format": "jsonl"})

@@ -214,10 +214,12 @@ def test_quantized_blocks_are_float32_where_bf16_is_slow(monkeypatch: pytest.Mon
         assert ((got.float() - exact).norm() / exact.norm()).item() < 0.01
 
 
-def test_peak_memory_is_none_where_the_system_does_not_say(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_peak_memory_is_none_where_the_system_does_not_say(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     import sys
 
-    from foundation_model.core.device import peak_memory_bytes
+    from foundation_model.core import device
 
-    monkeypatch.setitem(sys.modules, "resource", None)  # as on Windows: import resource fails
-    assert peak_memory_bytes() is None
+    monkeypatch.setattr(device, "_PROC_STATUS", tmp_path / "no-proc" / "status")  # as on Windows: no /proc
+    monkeypatch.setitem(sys.modules, "resource", None)  # and import resource fails
+    assert device.peak_memory_bytes() is None
+    assert device.reset_peak_memory() is False and device.peak_memory_since_reset() is None

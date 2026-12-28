@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import io
 import json
+import math
+import sys
 from pathlib import Path
 
 import pytest
@@ -275,6 +277,16 @@ def test_preflight_measures_lora_without_updating_or_saving(tmp_path: Path) -> N
     assert report["trainable_parameters"] == attach_lora(tiny_model(), SMALL).num_parameters()
     assert report["trainable_parameters"] < report["parameters"]
     assert report["estimates"]["checkpoint_size_mib"] < 1
+    # For memory, the passes also ran on the training set's two largest micro-batches, found in one
+    # unshuffled pass over it, largest first.
+    spread, largest = report["micro_batch_input_tokens"], report["longest_micro_batches"]
+    assert spread["max"] >= spread["p90"] >= spread["median"] > 0 and spread["micro_batches"] >= 2
+    assert len(largest) == 2 and largest[0]["input_tokens"] == spread["max"] >= largest[1]["input_tokens"]
+    assert all(p["seconds"] > 0 and math.isfinite(p["loss"]) and p["width"] > 0 for p in largest)
+    if sys.platform.startswith("linux"):
+        assert report["estimates"]["peak_rss_gib_during_passes"] >= max(p["peak_rss_gib"] for p in largest) > 0
+    skipped = preflight(config, micro_batches=1, longest=0)
+    assert skipped["longest_micro_batches"] == [] and skipped["micro_batch_input_tokens"] is None
     assert not (tmp_path / "out").exists()
     assert training_runs_started() == 0
 

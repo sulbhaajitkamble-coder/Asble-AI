@@ -225,7 +225,7 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     for activity in busy:
         print(f"Note: training run {activity['run_id']} is active ({activity['because']}): this preflight shares the "
               "CPU and memory with it, so its times are slower than the run would see on its own.", file=sys.stderr)
-    result = preflight(config, micro_batches=args.micro_batches, device=args.device)
+    result = preflight(config, micro_batches=args.micro_batches, device=args.device, longest=args.longest)
     if busy:
         result["active_runs_during_preflight"] = [a["run_id"] for a in busy]
     out = Path(args.out) if args.out else None
@@ -308,6 +308,9 @@ def add_train_parser(subparsers: argparse._SubParsersAction) -> None:  # type: i
     f.add_argument("--config", required=True)
     f.add_argument("--override", action="append", default=[], metavar="KEY=VALUE")
     f.add_argument("--micro-batches", type=int, default=3, help="forward/backward passes to time (1-20)")
+    f.add_argument("--longest", type=int, default=2,
+                   help="also pass the training set's N largest micro-batches, for memory (0-5, default 2; "
+                        "finding them takes one pass over the training data)")
     f.add_argument("--device")
     f.add_argument("--out", help="write the JSON report here")
     f.set_defaults(func=cmd_preflight)

@@ -52,15 +52,63 @@ def cpu_model() -> str:
     return platform.processor() or "unknown"
 
 
-def peak_memory_bytes() -> int | None:
-    """The most memory this process has held so far (its peak resident set), or None where the
-    system does not say (Windows)."""
+_PROC_STATUS = Path("/proc/self/status")
+_CLEAR_REFS = Path("/proc/self/clear_refs")
+_EARLIER_PEAK = 0  # bytes: this process's peak before the last reset_peak_memory()
+
+
+def _kernel_peak() -> int | None:
+    """The kernel's record of this process's peak resident set, in bytes.  On Linux, VmHWM: the
+    process's own memory, since it started or since the last reset.  getrusage's ru_maxrss, used
+    where there is no VmHWM (macOS), also counts on Linux the memory of the program that started
+    the process: a child of a program holding 1 GiB reports at least 1 GiB."""
+    try:
+        with _PROC_STATUS.open(encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
     try:
         import resource
     except ImportError:
         return None
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return int(peak if sys.platform == "darwin" else peak * 1024)  # bytes on macOS, KiB on Linux
+
+
+def peak_memory_bytes() -> int | None:
+    """The most memory this process has held so far (its peak resident set), or None where the
+    system does not say (Windows).  ``reset_peak_memory`` does not lower it."""
+    peak = _kernel_peak()
+    return None if peak is None else max(peak, _EARLIER_PEAK)
+
+
+def reset_peak_memory() -> bool:
+    """Start a new peak mark: ``peak_memory_since_reset`` then gives the most memory this process
+    holds from now on, for one stretch of work (a few training passes once the model has loaded).
+
+    Linux only: it writes 5 to /proc/self/clear_refs, which sets the kernel's peak resident set for
+    the process (VmHWM, and getrusage's figure) to what the process holds now, so the earlier peak
+    is kept here, for ``peak_memory_bytes``.  Returns False, having changed nothing, on other
+    systems or where the file cannot be written."""
+    global _EARLIER_PEAK
+    before = _kernel_peak()
+    if before is None or not sys.platform.startswith("linux"):
+        return False
+    try:
+        with _CLEAR_REFS.open("w", encoding="ascii") as handle:
+            handle.write("5")
+    except OSError:
+        return False
+    _EARLIER_PEAK = max(_EARLIER_PEAK, before)
+    return True
+
+
+def peak_memory_since_reset() -> int | None:
+    """The most memory this process has held since the last ``reset_peak_memory`` (since it
+    started, if there was none), or None where the system does not say."""
+    return _kernel_peak()
 
 
 def describe_system() -> dict[str, Any]:

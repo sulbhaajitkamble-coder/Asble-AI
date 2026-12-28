@@ -31,6 +31,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import gc
+import hashlib
 import json
 import math
 import random
@@ -56,6 +57,7 @@ from foundation_model.architecture.experts.moe import MoEFeedForward
 from foundation_model.architecture.model.language_model import FoundationLM
 from foundation_model.conversation.chatml import chat_template_for
 from foundation_model.core.config import load_model_config
+from foundation_model.core.device import peak_memory_bytes, peak_memory_since_reset, reset_peak_memory
 from foundation_model.core.errors import CheckpointError, ConfigError, DatasetError, TrainingLockedError
 from foundation_model.core.metadata import utc_now_iso
 from foundation_model.data.manifests import DatasetManifest
@@ -88,13 +90,13 @@ from foundation_model.training.monitor import (
     append_jsonl,
     current_rss_gib,
     memory_usage,
-    peak_rss_gib,
 )
 from foundation_model.training.optimizer import build_optimizer
 from foundation_model.training.run_lock import hold_run_lock, refuse_if_active
 from foundation_model.training.scheduler import build_scheduler
 
 MAX_PREFLIGHT_MICRO_BATCHES = 20
+MAX_PREFLIGHT_LONGEST = 5  # the run's largest micro-batches, measured for memory
 
 
 @dataclass
@@ -621,24 +623,66 @@ class Trainer:
 # --------------------------------------------------------------------------------------
 
 
-def _weights_fingerprint(model: torch.nn.Module) -> tuple[float, float]:
-    total = sq = 0.0
+def _weights_fingerprint(module: torch.nn.Module) -> str:
+    """SHA-256 of every parameter's name, shape, dtype and bytes: any change to any weight changes it.
+
+    It reads the weights where they are: a parameter is copied only if it is not contiguous or not
+    on the CPU, one parameter at a time (summing float64 copies, as this once did, held two float64
+    copies of the largest weight: 6 GiB for qwen3-4b's embedding)."""
+    digest = hashlib.sha256()
     with torch.no_grad():
-        for p in model.parameters():
-            d = p.detach().double()
-            total += float(d.sum())
-            sq += float((d * d).sum())
-    return total, sq
+        for name, p in module.named_parameters():
+            flat = p.detach().cpu().contiguous().reshape(-1)
+            digest.update(f"{name}|{tuple(p.shape)}|{p.dtype}|".encode())
+            if flat.numel():
+                digest.update(flat.view(torch.uint8).numpy())
+    return digest.hexdigest()
 
 
-def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | None = None) -> dict[str, Any]:
+def _micro_batch_size(batch: dict[str, Any]) -> tuple[int, int]:
+    """A micro-batch's input tokens (both sides of a preference pair) and its width."""
+    parts = [batch["chosen"], batch["rejected"]] if "chosen" in batch else [batch]
+    return sum(int(p["input_ids"].numel()) for p in parts), max(int(p["input_ids"].shape[-1]) for p in parts)
+
+
+def _largest_micro_batches(trainer: Trainer, tokenizer: Any, ctx: DistributedContext,
+                           count: int) -> tuple[list[tuple[tuple[int, int], dict[str, Any]]], dict[str, Any]]:
+    """The ``count`` largest micro-batches of one pass over the training data, unshuffled, by input
+    tokens and then width, and the spread of the micro-batches' sizes in input tokens.
+
+    The largest is also the largest any shuffled order makes: the micro-batch that holds the
+    longest example is padded to it either way."""
+    sizes: list[int] = []
+    largest: list[tuple[tuple[int, int], dict[str, Any]]] = []
+    for batch in trainer._batches(tokenizer, trainer.config.train_manifests(), ctx, infinite=False, authorize=False,
+                                  shuffle=False, drop_last=False):
+        size = _micro_batch_size(batch)
+        sizes.append(size[0])
+        if count and (len(largest) < count or size > largest[-1][0]):
+            largest = sorted([*largest, (size, batch)], key=lambda item: item[0], reverse=True)[:count]
+    ordered = sorted(sizes)
+    spread = {"micro_batches": len(ordered), "mean": round(float(np.mean(ordered)), 1) if ordered else None,
+              "median": ordered[len(ordered) // 2] if ordered else None,
+              "p90": ordered[int(0.9 * len(ordered))] if ordered else None, "max": ordered[-1] if ordered else None}
+    return largest, spread
+
+
+def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | None = None,
+              longest: int = 2) -> dict[str, Any]:
     """Forward/backward passes on the run's data with **no optimizer**; returns measurements and estimates.
 
-    Weights are never updated (checked with a fingerprint before and after) and nothing is
-    written.  Dataset authorization problems are reported, not enforced: no training happens.
+    Weights are never updated (checked with a SHA-256 of every weight before and after) and nothing
+    is written.  Dataset authorization problems are reported, not enforced: no training happens.
+    The memory figures separate the passes from the loading: on Linux the peak mark is reset once the
+    model has loaded, so ``peak_rss_gib_during_passes`` is the most memory held while the passes ran.
+    The passes are timed on the run's first micro-batches; for memory, the ``longest`` largest
+    micro-batches of the whole training set are passed too (one pass over the data finds them; not
+    for pretraining, whose micro-batches are all ``seq_len`` long; 0 skips them and that pass).
     """
     if not 1 <= micro_batches <= MAX_PREFLIGHT_MICRO_BATCHES:
         raise ConfigError(f"micro_batches must be in 1..{MAX_PREFLIGHT_MICRO_BATCHES}")
+    if not 0 <= longest <= MAX_PREFLIGHT_LONGEST:
+        raise ConfigError(f"longest must be in 0..{MAX_PREFLIGHT_LONGEST}")
     cfg = config
     if cfg.stage in ("tokenizer", "rl"):
         raise ConfigError(f"preflight supports pretraining, sft and preference, not {cfg.stage!r}")
@@ -676,6 +720,10 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     before = (_weights_fingerprint(model), _weights_fingerprint(adapters) if adapters is not None else None)
     ctx = DistributedContext()
     batches = trainer._batches(tokenizer, cfg.train_manifests(), ctx, authorize=False)
+    largest, spread = (_largest_micro_batches(trainer, tokenizer, ctx, longest)
+                       if longest and cfg.stage != "pretraining" else ([], None))
+    peak_before_passes = peak_memory_bytes() or 0  # loading the model, the fingerprint and the scan
+    passes_peak_measured = reset_peak_memory()  # Linux: from here on, the passes' own peak
 
     def forward_backward(batch: dict[str, Any]) -> tuple[float, float, int]:
         start = time.perf_counter()
@@ -705,6 +753,19 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     # data.pad_to_multiple_of), so the repeat pass is its steady state; the first pass is an
     # upper bound.
     repeat_times = [forward_backward(batch)[0] for batch in measured]
+    passes_peak = (peak_memory_since_reset() or 0) if passes_peak_measured else None
+    gib = 2**30
+    longest_passes: list[dict[str, Any]] = []
+    for (size, width), batch in largest:  # for memory: the run's largest micro-batches, each once
+        marked = reset_peak_memory()
+        elapsed, loss_value, _n = forward_backward(batch)
+        peak = peak_memory_since_reset() if marked else None
+        longest_passes.append({"input_tokens": size, "width": width, "seconds": round(elapsed, 3),
+                               "loss": round(loss_value, 4),
+                               "peak_rss_gib": round(peak / gib, 3) if peak is not None else None})
+        passes_peak = max(passes_peak, peak) if passes_peak is not None and peak is not None else None
+        if not math.isfinite(loss_value):
+            report.setdefault("problems", []).append(f"largest micro-batch ({size} tokens): non-finite loss {loss_value}")
     after = (_weights_fingerprint(model), _weights_fingerprint(adapters) if adapters is not None else None)
 
     def hours(micro_s: float) -> float:
@@ -720,6 +781,14 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     bytes_per_param = 4 if adapters is not None else next(model.parameters()).element_size()
     ckpt_mib = trainable_params * (bytes_per_param + (8 if cfg.checkpoint.save_optimizer else 0)) / 2**20
     retained = cfg.checkpoint.keep_last + int(cfg.checkpoint.save_original) + int(cfg.checkpoint.track_best) + 1
+    whole_peak = peak_memory_bytes() or 0
+    # What training holds besides the passes: AdamW's m and v, and the gradients, which are kept from
+    # one micro-batch to the next while they accumulate (the preflight frees them after each pass).
+    held = trainable_params * 8 + sum(p.numel() * p.element_size()
+                                      for p in (adapters if adapters is not None else model).parameters()
+                                      if p.requires_grad)
+    training_peak = (max(peak_before_passes, passes_peak + held) if passes_peak is not None
+                     else whole_peak + held)
     report.update({
         "device": str(dev), "precision": cfg.precision, "threads": torch.get_num_threads(), "parameters": params,
         "environment": math_environment(),
@@ -732,6 +801,8 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
         "input_tokens_per_second": round(float(np.sum(input_tokens)) / float(np.sum(times)), 1),
         "input_tokens_per_second_repeat": round(float(np.sum(input_tokens)) / float(np.sum(repeat_times)), 1),
         "input_lengths": [int(t) for t in input_tokens],
+        "micro_batch_input_tokens": spread,
+        "longest_micro_batches": longest_passes,
         "estimates": {
             "seconds_per_optimizer_step": round(step_s, 3),
             "seconds_per_optimizer_step_repeat": round(repeat_s * cfg.gradient_accumulation_steps, 3),
@@ -743,13 +814,20 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
             "fits_wall_clock_budget": total_h <= cfg.hardware_budget.max_wall_clock_hours,
             "hours_total_repeat": round(repeat_h, 3),
             "fits_wall_clock_budget_repeat": repeat_h <= cfg.hardware_budget.max_wall_clock_hours,
-            "peak_rss_gib_during_preflight": round(peak_rss_gib(), 3),
-            "estimated_training_rss_gib": round(peak_rss_gib() + trainable_params * 8 / 2**30, 3),
+            "peak_rss_gib_during_preflight": round(whole_peak / gib, 3),
+            "peak_rss_gib_before_passes": round(peak_before_passes / gib, 3),
+            "peak_rss_gib_during_passes": round(passes_peak / gib, 3) if passes_peak is not None else None,
+            "estimated_training_rss_gib": round(training_peak / gib, 3),
             "checkpoint_size_mib": round(ckpt_mib, 1),
             "checkpoints_retained_max": retained,
             "checkpoint_disk_mib_max": round(ckpt_mib * retained, 1),
             "assumptions": "optimizer-step cost (AdamW) not measured; eval forward ~1/3 of a training micro-batch; "
-                           "AdamW state 8 bytes per trainable parameter (fp32 m and v); hours_total uses the first "
+                           "estimated_training_rss_gib is the larger of the peak before the passes (loading) and "
+                           "the passes' own peak plus AdamW state (8 bytes per trainable parameter, fp32 m and v) "
+                           "and the trainable parameters' gradients (where the passes' peak cannot be measured, "
+                           "the whole preflight's peak plus the same); the passes' peak includes the run's "
+                           "largest micro-batches (longest_micro_batches); memory that the allocator keeps over a "
+                           "long run, evaluations and checkpoint writes are not measured; hours_total uses the first "
                            "pass over the measured micro-batches (each shape new), hours_total_repeat the second "
                            "pass over the same ones (shapes already seen, as in most of a long run)",
         },
@@ -757,4 +835,4 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     return report
 
 
-__all__ = ["MAX_PREFLIGHT_MICRO_BATCHES", "Trainer", "TrainingSummary", "preflight", "run_chat_template"]
+__all__ = ["MAX_PREFLIGHT_LONGEST", "MAX_PREFLIGHT_MICRO_BATCHES", "Trainer", "TrainingSummary", "preflight", "run_chat_template"]
