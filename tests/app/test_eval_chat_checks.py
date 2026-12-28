@@ -85,5 +85,7 @@ def test_the_memory_peak_is_taken_after_the_last_reply(tmp_path: Path, tiny_chec
     checkpoint = next(p for name, p in tiny_checkpoints.items() if "qwen3" not in name)
     assert script.main(["--checkpoint", str(checkpoint), "--checks", str(checks), "--max-new-tokens", "3",
                         "--threads", "1", "--out", str(out)]) == 0
-    recorded = json.loads(out.read_text(encoding="utf-8"))["environment"]["peak_memory_bytes"]
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["model"]["quantization"] is None  # the model at its own precision
+    recorded = report["environment"]["peak_memory_bytes"]
     assert readings_before_last_reply and recorded == (readings_before_last_reply[-1] + 1) * 2**30  # read after it

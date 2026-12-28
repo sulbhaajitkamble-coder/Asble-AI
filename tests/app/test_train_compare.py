@@ -24,9 +24,10 @@ DECODING = {"direct": {"strategy": "greedy", "mode": "direct", "instruction": "R
                           "system_prompt": "You are Asble.", "max_new_tokens": 512}}
 
 
-def _model(adapter: str | None = None, *, checkpoint: str = "artifacts/models/base-m", weights: str = "aa11") -> dict[str, Any]:
+def _model(adapter: str | None = None, *, checkpoint: str = "artifacts/models/base-m", weights: str = "aa11",
+           quantization: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"name": "m", "checkpoint": checkpoint, "weights_sha256": weights, "dtype": "bfloat16",
-            "adapter": {"path": adapter, "trained": True} if adapter else None}
+            "adapter": {"path": adapter, "trained": True} if adapter else None, "quantization": quantization}
 
 
 def _tasks(mode: str, correct: int, n: int = 10, *, test: str = "t1", thinking: Any = "off", **model: Any) -> dict[str, Any]:
@@ -183,3 +184,23 @@ def test_reports_kept_in_a_folder_of_their_own_are_read(tmp_path: Path) -> None:
     [row] = run_results(run_report(run), load_measurements([tmp_path / "artifacts" / "reports"]))["measurements"]
     assert row["file"] == "run12/run_direct.json" and row["before_file"] == "run12-base/base_direct.json"
     assert row["result"]["correct"] == 8 and row["before"]["correct"] == 5 and row["change_points"] == 30.0
+
+
+def test_a_result_on_an_int4_copy_is_a_line_of_its_own(tmp_path: Path) -> None:
+    adapter = "artifacts/runs/run-013-q-lora/checkpoints/step_000000005"
+    run = _run(tmp_path, "run-013-q-lora", best="step_000000005")
+    copy: dict[str, Any] = {"checkpoint": "/scratch/copies/int4", "weights": "cc33",
+            "quantization": {"method": "int4", "group_size": 128, "include_lm_head": False}}
+    _write(tmp_path, "run_direct.json", _tasks("direct", 8, adapter=adapter))
+    _write(tmp_path, "base_direct.json", _tasks("direct", 5))
+    # Measured later on the int4 copy: it must not take the place of the full-precision result.
+    _write(tmp_path, "run_direct_int4.json", {**_tasks("direct", 7, adapter=adapter, **copy),
+                                              "created_at": "2026-12-25T10:00:00+00:00"})
+    _write(tmp_path, "base_direct_int4.json", _tasks("direct", 6, **copy))
+    rows = run_results(run_report(run), load_measurements([tmp_path / "artifacts" / "reports"]))["measurements"]
+    assert [r["measurement"] for r in rows] == ["direct answers", "direct answers, int4 copy"]
+    full, quantized = rows
+    assert full["precision"] is None and full["result"]["correct"] == 8 and full["before"]["correct"] == 5
+    assert quantized["precision"] == "int4" and quantized["result"]["correct"] == 7
+    assert quantized["before"]["correct"] == 6 and quantized["before_file"] == "base_direct_int4.json"
+    assert quantized["before_model"] == "int4" and quantized["change_points"] == 10.0

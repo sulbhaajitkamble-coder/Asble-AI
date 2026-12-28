@@ -10,8 +10,10 @@ A run's figures are shown beside the same measurement of the model it started fr
 adapter, the base model measured with no adapter; for a model trained from scratch, its own
 step-0 checkpoint.  Two reports count as the same measurement only when they used the same test
 or records file (by SHA-256), the same number of questions, the same decoding settings (system
-prompt and instruction included), the same thinking setting and the same precision.  When no
-such report exists, no "before" figure is shown: nothing is filled in.
+prompt and instruction included), the same thinking setting and the same precision.  A model
+measured on an int8 or int4 copy (``model.quantization``) is its own measurement, shown on a line
+of its own and paired with the same copy measured without the adapter.  When no such report
+exists, no "before" figure is shown: nothing is filled in.
 
 Reports also record how bf16 products were computed (``environment.bf16_math``: ``native`` or
 ``fp32``), which depends on the CPU, and a machine can move to another CPU between two
@@ -141,6 +143,12 @@ def _measurement(path: Path, data: dict[str, Any], name: str | None = None) -> d
                                 data.get("system_prompt"), _thinking(data.get("thinking")), dtype])
     else:
         return None
+    quantization = _dict(model.get("quantization"))
+    entry["measure"] = entry["label"]
+    entry["precision"] = str(quantization.get("method") or "") or None
+    if entry["precision"]:  # an int8 or int4 copy: never the same measurement as the model at its own precision
+        entry["key"] = _digest([entry["key"], quantization])
+        entry["label"] = f"{entry['label']}, {entry['precision']} copy"
     entry["figure"] = figure
     return entry
 
@@ -208,9 +216,10 @@ def run_results(run: dict[str, Any], measurements: list[dict[str, Any]]) -> dict
                                                                                  latest[m["key"]]["file"])):
             latest[m["key"]] = m
     rows = []
-    for m in sorted(latest.values(), key=lambda e: (_ORDER.get(e["label"], 9), e["label"])):
+    for m in sorted(latest.values(), key=lambda e: (_ORDER.get(e["measure"], 9), e["measure"], e["precision"] or "")):
         before = _before(m, measurements, run)
-        row: dict[str, Any] = {"measurement": m["label"], "kind": m["kind"], "result": m["figure"], "file": m["file"],
+        row: dict[str, Any] = {"measurement": m["label"], "precision": m["precision"], "kind": m["kind"],
+                               "result": m["figure"], "file": m["file"],
                                "before": before["figure"] if before else None,
                                "before_file": before["file"] if before else None,
                                "before_model": (Path(str(before["checkpoint"])).name if m["adapter"] else

@@ -494,7 +494,8 @@ def _eval_tasks_chat(args: argparse.Namespace) -> int:
                                           system_prompt(training.get("source_repo"), training.get("trained_by")))
     label = {"name": status.model_name, "checkpoint": args.checkpoint, "weights_status": status.weights_status,
              "weights_sha256": meta.weights_sha256, "parameters": model.num_parameters(),
-             "dtype": str(next(model.parameters()).dtype).replace("torch.", ""), "adapter": runtime.adapter}
+             "dtype": str(next(model.parameters()).dtype).replace("torch.", ""), "adapter": runtime.adapter,
+             "quantization": runtime.quantization}  # None for a model at its own precision
 
     def progress(done: int, total: int, seconds: float) -> None:
         print(f"  {done}/{total} questions, {seconds:.0f} s", file=sys.stderr, flush=True)
@@ -545,7 +546,8 @@ def cmd_eval_replies(args: argparse.Namespace) -> int:
     seconds = time.monotonic() - started
     report = {"report": "likelihood of recorded assistant replies (teacher forcing)", "created_at": utc_now_iso(),
               "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter,
-                        "dtype": str(next(model.parameters()).dtype).replace("torch.", "")},
+                        "dtype": str(next(model.parameters()).dtype).replace("torch.", ""),
+                        "quantization": runtime.quantization},
               "records_file": {"path": args.records, "sha256": sha256_file(args.records)},
               "environment": math_environment(),
               "speed": {"seconds": round(seconds, 2),

@@ -94,3 +94,29 @@ def test_chat_evaluation_refuses_models_without_a_chat_template(tmp_path: Path, 
     assert "no chat template" in capsys.readouterr().err
     assert fm_main(["eval", "tasks", "--checkpoint", str(tmp_path / "plain"), "--adapter", "x", "--test", test]) == 2
     assert "--adapter needs --chat" in capsys.readouterr().err
+
+
+def test_reports_record_an_int8_copy_and_none_for_the_model_itself(chat_model: Path, tmp_path: Path) -> None:
+    from foundation_model.architecture.quantization import QuantSpec
+    from foundation_model.interop.hf_import import import_hf_model
+
+    copy = tmp_path / "int8"
+    import_hf_model(chat_model.parent / "hf", copy, name="tiny-qwen2", source=SOURCE, quantization=QuantSpec("int8"))
+    build_dataset(tmp_path / "data", seed=1, train_per_task=2, validation_per_task=1, test_per_task=1,
+                  tasks=["addition"])
+    records = tmp_path / "replies.jsonl"
+    records.write_text(json.dumps({"messages": [{"role": "user", "content": "hi"},
+                                                {"role": "assistant", "content": "hello"}]}) + "\n", encoding="utf-8")
+    for checkpoint, expected in ((chat_model, None), (copy, "int8")):
+        tasks, replies = tmp_path / f"{checkpoint.name}-tasks.json", tmp_path / f"{checkpoint.name}-replies.json"
+        assert fm_main(["eval", "tasks", "--checkpoint", str(checkpoint), "--chat", "direct", "--test",
+                        str(tmp_path / "data" / "test.jsonl"), "--batch-size", "1", "--max-new-tokens", "2",
+                        "--out", str(tasks)]) == 0
+        assert fm_main(["eval", "replies", "--checkpoint", str(checkpoint), "--records", str(records),
+                        "--out", str(replies)]) == 0
+        for out in (tasks, replies):
+            quantization = json.loads(out.read_text(encoding="utf-8"))["model"]["quantization"]
+            if expected is None:
+                assert quantization is None
+            else:
+                assert quantization["method"] == expected

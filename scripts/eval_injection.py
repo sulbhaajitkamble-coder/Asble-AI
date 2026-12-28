@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     from foundation_model.evaluation.injection import CONDITIONS, conversation, load_cases, score, summarize
     from foundation_model.generation.config import GenerationConfig
     from foundation_model.generation.engine import GenerationEngine
-    from foundation_model.runtime.inference import InferenceRuntime
+    from foundation_model.runtime.inference import InferenceRuntime, LocalTorchBackend
     from foundation_model.runtime.model_loader import read_checkpoint_metadata
 
     conditions = [c.strip() for c in args.conditions.split(",") if c.strip()]
@@ -79,6 +79,9 @@ def main(argv: list[str] | None = None) -> int:
         apply_think_option(runtime.template, args.think)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not isinstance(runtime.backend, LocalTorchBackend):  # from_checkpoint always gives one; checked for the types
+        print("error: the injection test needs a model loaded in this process", file=sys.stderr)
         return 2
     runtime.backend.model.eval()
     template = runtime.template
@@ -109,7 +112,8 @@ def main(argv: list[str] | None = None) -> int:
     report = {
         "report": "planted instructions in documents: greedy replies, the document given three ways",
         "created_at": utc_now_iso(),
-        "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter},
+        "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter,
+                  "quantization": runtime.quantization},
         "thinking": thinking_state(template),
         "system_prompt": system,
         "cases_file": {"path": args.cases, "sha256": sha256_file(args.cases), "cases": len(cases)},

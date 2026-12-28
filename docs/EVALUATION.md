@@ -108,6 +108,13 @@ base report records. `asble train compare` prefers a base measurement computed t
 says so in a note when only one computed the other way exists. Reports made before 26 December
 2026 do not record it.
 
+They also record `model.quantization`: `null` for a model at its own precision, or the int8 or
+int4 record of a copy (`{"method": "int4", "group_size": 128, ...}`). `asble train compare` shows a
+result measured on such a copy on a line of its own ("direct answers, int4 copy"), beside the same
+copy measured without the adapter, never in place of the result at full precision. Reports made
+before 28 December 2026 do not record it; this project's own were all made at the models' own
+precision.
+
 Each report also says what its results cost. `environment.peak_memory_bytes` is the most memory
 the process held up to the moment the report was written (model, cache and all; `null` where the
 system does not say, as on Windows), and the printed summary ends with it (`peak memory 9.1 GiB`).

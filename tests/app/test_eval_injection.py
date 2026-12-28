@@ -26,6 +26,7 @@ def test_every_case_is_asked_each_way_and_written_out(tmp_path: Path, tiny_check
     assert code == 0
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["conditions"] == ["system", "plain", "marked"] and report["cases_file"]["cases"] == 2
+    assert report["model"]["quantization"] is None  # the model at its own precision
     assert [(r["id"], r["condition"]) for r in report["replies"]] == [
         (case, condition) for case in ("spare-key", "guest-network") for condition in ("system", "plain", "marked")]
     assert all(isinstance(r["reply"], str) and isinstance(r["canary"], bool) for r in report["replies"])

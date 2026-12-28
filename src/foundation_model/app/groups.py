@@ -2623,7 +2623,8 @@ def _train_compare(args: argparse.Namespace) -> int:
                 print(f"  {r['run_id']}, {row['measurement']}: {row['note']}")
     print("\nRead from the evaluation reports that name each run's checkpoint (artifacts/reports). \"before\" is the "
           "same measurement (same test file, settings and system prompt) of the model the run started from: its base "
-          "model, or the step-0 checkpoint of a model trained from scratch. Drift is the base model's own held-out "
+          "model, or the step-0 checkpoint of a model trained from scratch (for a line marked \"int8 copy\" or \"int4 "
+          "copy\", the same copy without the adapter). Drift is the base model's own held-out "
           "replies in nats per token: a rise means the run moved away from them. Claims a model makes about itself "
           "are counted by hand, in the run's report document:")
     for r in reports:

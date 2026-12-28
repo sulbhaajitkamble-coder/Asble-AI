@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     from foundation_model.data.chat_tasks import PLAIN_PHRASINGS, plain_question
     from foundation_model.data.synthetic import check_answer
     from foundation_model.evaluation.verified_tasks import load_records, plain_reply_answer
-    from foundation_model.runtime.inference import InferenceRuntime
+    from foundation_model.runtime.inference import InferenceRuntime, LocalTorchBackend
     from foundation_model.runtime.model_loader import read_checkpoint_metadata
 
     if args.threads:
@@ -132,12 +132,16 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if not isinstance(runtime.backend, LocalTorchBackend):  # from_checkpoint always gives one; checked for the types
+        print("error: the chat checks need a model loaded in this process", file=sys.stderr)
+        return 2
     runtime.backend.model.eval()
     status = runtime.status()
     report: dict[str, Any] = {
         "report": "chat checks: greedy replies to fixed questions, each in a fresh conversation",
         "created_at": utc_now_iso(),
-        "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter},
+        "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter,
+                  "quantization": runtime.quantization},
         "system_prompt": system,
         "thinking": thinking_state(runtime.template),
         "checks_file": {"path": args.checks, "sha256": sha256_file(args.checks)},
