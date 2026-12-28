@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from foundation_model.training.data_versions import dataset_labels, read_datasets
 from foundation_model.training.run_lock import find_run_dirs, run_activity
 
 __all__ = ["ENABLE_FLAGS", "LOCKED_MESSAGE", "find_run_dirs", "lock_status", "run_metrics", "run_report", "training_status"]
@@ -83,6 +84,9 @@ def run_report(run_dir: Path) -> dict[str, Any]:
                               "approval": _approval(run_dir)}
     if activity:
         report["active_because"] = activity["because"]
+    datasets = read_datasets(run_dir)
+    if datasets is not None:
+        report["datasets"] = dataset_labels(datasets)
     if summary:
         for key in ("stage", "steps_completed", "tokens_seen", "stopped_because", "started_at", "finished_at",
                     "last_loss", "best_eval_loss", "mean_tokens_per_second", "warnings"):

@@ -13,6 +13,9 @@ An approved run:
   checkpoint, so the starting model is never overwritten;
 * resumes from its own ``latest`` checkpoint when restarted (``resume_from`` is only the
   starting point of a *new* run, e.g. the base model of a fine-tuning stage);
+* trains only on data whose files match the sha256 their reviewed manifests record, writes the
+  names, versions and hashes of its data to ``datasets.json``, and refuses to resume when they
+  have changed since it started;
 * stops gracefully, with a checkpoint, on ``fm train stop`` (a ``STOP`` file), SIGINT/SIGTERM,
   the wall-clock / device-hour / memory limits, out-of-memory, a dataset error, repeated
   non-finite losses or gradients (such steps are skipped, never applied) or, optionally,
@@ -80,6 +83,7 @@ from foundation_model.training.checkpointing import (
 )
 from foundation_model.training.config import TrainingConfig
 from foundation_model.training.control import StopController
+from foundation_model.training.data_versions import dataset_labels, record_datasets
 from foundation_model.training.distributed import DistributedContext, all_reduce_mean, init_process_group, wrap_model
 from foundation_model.training.loss import IGNORE_INDEX, causal_lm_loss, dpo_loss, sequence_logprobs
 from foundation_model.training.mixed_precision import autocast, make_grad_scaler, make_precision_plan
@@ -115,6 +119,7 @@ class TrainingSummary:
     original_checkpoint: str | None = None
     warnings: dict[str, int] = field(default_factory=dict)
     mean_tokens_per_second: float | None = None
+    datasets: list[str] = field(default_factory=list)  # "train: NAME VERSION", ...; details in datasets.json
 
 
 def micro_batch_weights(batches: list[dict[str, Any]], *, per_token: bool) -> list[float] | None:
@@ -277,6 +282,11 @@ class Trainer:
         tokenizer = load_tokenizer(cfg.tokenizer)
         if ctx.is_main:
             (out_dir / f"run_config.{cfg.sha256()[:12]}.json").write_text(json.dumps(cfg.to_dict(), indent=2) + "\n", encoding="utf-8")
+        # Before any model is loaded: the data must be authorized and unchanged since it was reviewed,
+        # and a resumed run must still have the data it started with.
+        datasets = self._dataset_versions(authorize=True)
+        if ctx.is_main:
+            record_datasets(out_dir, datasets, resuming=latest_checkpoint(out_dir) is not None)
 
         adapters: LoRAAdapters | None = None
         base: dict[str, Any] | None = None
@@ -474,7 +484,8 @@ class Trainer:
         summary = TrainingSummary(cfg.run_id, cfg.stage, step, tokens_seen, stopped, final_ckpt, started_at,
                                   last_loss=last_loss, best_checkpoint=str(best) if best else None, best_eval_loss=best_eval,
                                   original_checkpoint=original or (str(c) if (c := checkpoint_for_role(out_dir, "original")) else None),
-                                  warnings=dict(monitor.counts), mean_tokens_per_second=round(meter.overall_rate(), 1))
+                                  warnings=dict(monitor.counts), mean_tokens_per_second=round(meter.overall_rate(), 1),
+                                  datasets=dataset_labels(datasets))
         if ctx.is_main:
             (out_dir / "training_summary.json").write_text(json.dumps(asdict(summary), indent=2) + "\n", encoding="utf-8")
         return summary
@@ -514,6 +525,8 @@ class Trainer:
             raise ConfigError("no dataset manifest configured")
         manifest = DatasetManifest.load(path)
         problems = manifest.training_problems()
+        if authorize and not problems:  # the files must be the ones that were reviewed
+            problems = manifest.problems(check_files=True, verify_hashes=True)
         if authorize and not problems:
             from foundation_model.data.personal_data import personal_data_problem
 
@@ -522,6 +535,22 @@ class Trainer:
         if problems and authorize:
             raise TrainingLockedError(f"dataset {manifest.name!r} is not authorized for training: " + "; ".join(problems))
         return manifest
+
+    def _dataset_versions(self, *, authorize: bool) -> dict[str, Any]:
+        """The run's data: each manifest's name, version and file hashes (``DatasetManifest.version_record``).
+
+        With ``authorize`` every manifest must pass the checks training applies (see ``_manifest``), the
+        validation manifest included, because evaluation reads it the same way."""
+        cfg = self.config
+        train = []
+        for raw, weight in cfg.train_manifests():
+            manifest = self._manifest(raw, authorize=authorize)
+            train.append({"weight": weight, **manifest.version_record(cfg.resolve_path(raw))})  # type: ignore[arg-type]
+        validation = None
+        if cfg.data.validation_manifest:
+            manifest = self._manifest(cfg.data.validation_manifest, authorize=authorize)
+            validation = manifest.version_record(cfg.resolve_path(cfg.data.validation_manifest))  # type: ignore[arg-type]
+        return {"train": train, "validation": validation}
 
     def _single_stream(self, tokenizer: Any, manifest: DatasetManifest, ctx: DistributedContext, *,
                        infinite: bool, seed: int, shuffle: bool) -> Iterator[Any]:
@@ -694,8 +723,12 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
         "readiness_problems": cfg.readiness_problems(),
     }
     trainer = Trainer(cfg, request=None)
-    report["dataset_authorization_problems"] = {
-        str(path): trainer._manifest(path, authorize=False).training_problems() for path, _w in cfg.train_manifests()}
+    report["dataset_authorization_problems"] = {}
+    for path, _w in cfg.train_manifests():
+        manifest = trainer._manifest(path, authorize=False)
+        report["dataset_authorization_problems"][str(path)] = (
+            manifest.training_problems() + manifest.problems(check_files=True, verify_hashes=True))
+    report["datasets"] = trainer._dataset_versions(authorize=False)
     kind = device or cfg.hardware_budget.device_type
     if kind == "unspecified" or (kind == "cuda" and not torch.cuda.is_available()):
         kind = "cpu"

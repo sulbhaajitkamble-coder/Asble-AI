@@ -401,8 +401,10 @@ def test_a_base_model_above_the_large_model_guard_is_trained_on_only_when_the_co
         preflight(config, micro_batches=1)
     with pytest.raises(ConfigError, match="set allow_large_model: true in the run configuration"):
         _dry_run(monkeypatch, config)
-    # refused before any step: only the copy of the run's configuration was written, no checkpoint
-    assert [p.name for p in (tmp_path / "out").iterdir()] == [f"run_config.{config.sha256()[:12]}.json"]
+    # refused before any step: only the copy of the run's configuration and the record of its data were
+    # written, no checkpoint
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == [
+        "datasets.json", f"run_config.{config.sha256()[:12]}.json"]
     assert preflight(asked, micro_batches=1)["weights_unchanged"] is True
     summary = _dry_run(monkeypatch, _lora_config(tmp_path, allow_large_model=True, max_steps=2))
     assert summary.steps_completed == 2 and training_runs_started() == 0

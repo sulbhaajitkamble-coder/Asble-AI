@@ -422,6 +422,17 @@ def _dry_run(monkeypatch: pytest.MonkeyPatch, config: TrainingConfig):
     return trainer_module.Trainer(config, request)._run_approved()
 
 
+def _rehash(manifest_path: Path) -> None:
+    """Records the files' current sha256 in the manifest, as re-creating it after a review would."""
+    from foundation_model.core.config import sha256_file
+    from foundation_model.data.manifests import DatasetManifest
+
+    manifest = DatasetManifest.load(manifest_path)
+    for entry in manifest.files:
+        entry.sha256 = sha256_file(manifest.resolve(entry))
+    manifest.save(manifest_path)
+
+
 def _authorize_test_copy(tmp_path: Path) -> None:
     """Marks the test's OWN temporary synthetic manifests as reviewed (test fixture only)."""
     import yaml
@@ -453,6 +464,7 @@ def test_loop_and_validation_refuse_personal_data_the_owner_has_not_reviewed(tmp
     rows = [json.loads(line) for line in train.read_text(encoding="utf-8").splitlines()]
     rows[3]["text"] += " Questions? Write to anna.kowalska@qx7-fixture-mail.de."
     train.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    _rehash(tmp_path / "data" / "train.manifest.yaml")  # the owner re-created the manifest for the new file
     with pytest.raises(TrainingLockedError, match=r"1 of .* records look like they contain personal data"):
         _dry_run(monkeypatch, config)
     check = [c for c in validate_training_config(config).checks if "personal data" in c.name]
@@ -463,6 +475,26 @@ def test_loop_and_validation_refuse_personal_data_the_owner_has_not_reviewed(tmp
     manifest.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     check = [c for c in validate_training_config(config).checks if "personal data" in c.name]
     assert check[0].passed  # the owner reviewed it and decided
+
+
+def test_an_approved_run_refuses_data_changed_after_its_manifest_was_written(tmp_path: Path,
+                                                                             monkeypatch: pytest.MonkeyPatch):
+    from foundation_model.core.errors import TrainingLockedError
+
+    config = _run_config(tmp_path, max_steps=2, precision="fp32")
+    _authorize_test_copy(tmp_path)
+    train = tmp_path / "data" / "train.jsonl"
+    train.write_text(train.read_text(encoding="utf-8") + json.dumps({"text": "12 + 30 = 41"}) + "\n", encoding="utf-8")
+    with pytest.raises(TrainingLockedError, match=r"train\.jsonl: sha256 mismatch"):
+        _dry_run(monkeypatch, config)
+    out = tmp_path / "out"
+    assert not (out / "datasets.json").exists() and not (out / "checkpoints").exists()  # refused before any model
+    # The preflight still measures (it trains nothing) and says why a run would be refused.
+    report = preflight(config, micro_batches=1, longest=0)
+    problems = report["dataset_authorization_problems"][str(tmp_path / "data" / "train.manifest.yaml")]
+    assert any("sha256 mismatch" in p for p in problems)
+    assert report["datasets"]["train"][0]["files"][0]["path"] == "train.jsonl"
+    assert training_runs_started() == 0
 
 
 def test_loop_dry_run_logs_evaluates_rotates_checkpoints_and_resumes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -487,6 +519,36 @@ def test_loop_dry_run_logs_evaluates_rotates_checkpoints_and_resumes(tmp_path: P
     original, final = out / "checkpoints" / "step_000000000", out / "checkpoints" / "step_000000006"
     assert compare_checkpoints(original, final)["tensor_comparison"]["identical"]  # no weight was updated
     assert json.loads((out / "training_summary.json").read_text())["steps_completed"] == 6
+    # The run recorded the exact data it used, and its summary names it.
+    from foundation_model.core.config import sha256_file
+    from foundation_model.data.manifests import DatasetManifest
+
+    recorded = json.loads((out / "datasets.json").read_text(encoding="utf-8"))
+    manifest = DatasetManifest.load(tmp_path / "data" / "train.manifest.yaml")
+    (train_record,) = recorded["train"]
+    assert train_record["name"] == manifest.name and train_record["version"] == manifest.version
+    assert train_record["manifest_sha256"] == sha256_file(tmp_path / "data" / "train.manifest.yaml")
+    assert [f["sha256"] for f in train_record["files"]] == [f.sha256 for f in manifest.files]
+    assert train_record["files"][0]["bytes"] == (tmp_path / "data" / "train.jsonl").stat().st_size
+    assert recorded["validation"]["files"][0]["path"] == "validation.jsonl"
+    assert summary.datasets == [f"train: {manifest.name} {manifest.version}",
+                                f"validation: {recorded['validation']['name']} {recorded['validation']['version']}"]
+    from foundation_model.services.training_status import run_report
+
+    assert run_report(out)["datasets"] == summary.datasets
+
+    # Resuming on changed data is refused, even when the manifest was re-created for it (its hashes
+    # match the new file), because the run would fast-forward its examples into other data.
+    train, manifest_path = tmp_path / "data" / "train.jsonl", tmp_path / "data" / "train.manifest.yaml"
+    kept = train.read_bytes(), manifest_path.read_bytes()
+    train.write_text(train.read_text(encoding="utf-8") + json.dumps({"text": "2 + 2 = 4"}) + "\n", encoding="utf-8")
+    _rehash(manifest_path)
+    rows_before = len(read_jsonl(out / "metrics.jsonl"))
+    with pytest.raises(DatasetError, match="the data changed since this run started"):
+        _dry_run(monkeypatch, _run_config(tmp_path, **{**extra, "max_steps": 9}))
+    assert len(read_jsonl(out / "metrics.jsonl")) == rows_before  # nothing ran
+    train.write_bytes(kept[0])
+    manifest_path.write_bytes(kept[1])
 
     resumed = _dry_run(monkeypatch, _run_config(tmp_path, **{**extra, "max_steps": 9}))
     assert (resumed.steps_completed, resumed.stopped_because) == (9, "max_steps")

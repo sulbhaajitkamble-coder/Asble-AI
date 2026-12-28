@@ -600,7 +600,7 @@ Datasets group in asble | Dataset commands in the asble CLI | One command for ev
 Scalable deduplication | On-disk MinHash index | Corpora larger than memory | | L | | P3 | Deduplicates a corpus larger than memory | N
 Data cards | A data card for each dataset | Clear documentation of data | | S | | P2 | Each manifest has a data card | N
 Personal data scan | Flag likely personal data automatically | Personal data is noticed | PRIVACY | M | Heuristic; the owner still decides | P2 | A sample with an email address is flagged | I
-Dataset versions | Version datasets with hashes | Reproducible training | | S | | P2 | A run records the dataset version it used | N
+Dataset versions | Version datasets with hashes | Reproducible training | | S | | P2 | A run records the dataset version it used | I
 
 == EVAL: Evaluation
 deps: evaluation/

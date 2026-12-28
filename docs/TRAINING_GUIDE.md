@@ -227,6 +227,13 @@ Every step is a deliberate owner action; none of it runs automatically.
    ```bash
    fm data validate data/my-corpus/manifest.yaml --verify-hashes
    ```
+   The manifest records each file's SHA-256, and an approved run checks every training and
+   validation file against it before it loads a model: a file changed after the review is
+   refused, so create the manifest again after changing the data, and review it again. The run
+   writes the names, versions and hashes of its data to `datasets.json` in its folder, and
+   `asble train status` names them. A run that stopped can be resumed only on the same data,
+   because it continues its fixed order of examples where it stopped; to train on new data,
+   start a new run.
 3. **Check that no evaluation example is in it.** `fm data overlap` reads the training files and
    the evaluation sets, and lists every evaluation example a training record contains. It exits
    1 if it finds one:

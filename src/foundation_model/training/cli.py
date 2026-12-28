@@ -294,7 +294,8 @@ def add_train_parser(subparsers: argparse._SubParsersAction) -> None:  # type: i
     v.add_argument("--config", required=True)
     v.add_argument("--override", action="append", default=[], metavar="KEY=VALUE")
     v.add_argument("--out")
-    v.add_argument("--verify-hashes", action="store_true", help="hash every data file (reads all bytes)")
+    v.add_argument("--verify-hashes", action="store_true",
+                   help="hash every data file (reads all bytes); an approved run always does, and refuses a changed file")
     v.set_defaults(func=cmd_validate)
     a = sub.add_parser("approval-template", help="write a NON-approving approval record template")
     a.add_argument("--config", required=True)

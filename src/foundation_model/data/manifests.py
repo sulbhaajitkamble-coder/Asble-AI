@@ -165,6 +165,20 @@ class DatasetManifest:
                           "has not reviewed the personal data")
         return issues
 
+    def version_record(self, path: str | Path) -> dict[str, Any]:
+        """What identifies this dataset's content: its name and version, the manifest's own sha256 and,
+        for each file, the sha256 the manifest records and the file's size.
+
+        The file hashes are the manifest's: check them against the files first
+        (``problems(verify_hashes=True)``), as training does."""
+        files = []
+        for entry in self.files:
+            file = self.resolve(entry)
+            files.append({"path": entry.path, "sha256": entry.sha256, "bytes": file.stat().st_size if file.is_file() else None,
+                          "num_records": entry.num_records})
+        return {"manifest": str(path), "manifest_sha256": sha256_file(path), "name": self.name, "version": self.version,
+                "files": files}
+
     def personal_data_reviewed(self) -> bool:
         """True when the owner has said the data holds personal data and named who reviewed it."""
         return self.provenance.contains_personal_data == "yes" and bool(self.provenance.personal_data_reviewed_by.strip())
