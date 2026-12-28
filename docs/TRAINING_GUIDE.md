@@ -234,6 +234,12 @@ Every step is a deliberate owner action; none of it runs automatically.
    `asble train status` names them. A run that stopped can be resumed only on the same data,
    because it continues its fixed order of examples where it stopped; to train on new data,
    start a new run.
+   Write a data card for the dataset: one Markdown page with its licence, provenance and review,
+   counts read from the files, the hash check and the personal-data scan (it quotes no record):
+   ```bash
+   fm data card data/my-corpus/manifest.yaml --out data/my-corpus/DATA_CARD.md
+   ```
+   The cards of the datasets this project trained on are in [data_cards](data_cards/README.md).
 3. **Check that no evaluation example is in it.** `fm data overlap` reads the training files and
    the evaluation sets, and lists every evaluation example a training record contains. It exits
    1 if it finds one:

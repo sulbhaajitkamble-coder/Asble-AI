@@ -245,6 +245,23 @@ def cmd_data_validate(args: argparse.Namespace) -> int:
     return 0 if not problems else 1
 
 
+def cmd_data_card(args: argparse.Namespace) -> int:
+    from foundation_model.data.data_card import data_card
+
+    card = data_card(args.manifest, max_records=args.max_records)
+    if not args.out:
+        print(card, end="")
+        return 0
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        print(f"{out} exists; refusing to overwrite (add --force to replace it)", file=sys.stderr)
+        return 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(card, encoding="utf-8")
+    print(f"Wrote {out}")
+    return 0
+
+
 def cmd_data_prepare(args: argparse.Namespace) -> int:
     from foundation_model.data.manifests import DatasetManifest
     from foundation_model.data.pipeline import PipelineConfig, prepare_dataset
@@ -702,6 +719,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("manifest")
     p.add_argument("--verify-hashes", action="store_true")
     p.set_defaults(func=cmd_data_validate)
+    p = dsub.add_parser("card", help="a Markdown data card for a manifest: licence, provenance, review, counts read "
+                                     "from the files, hash and personal-data checks (reads only; quotes no record)")
+    p.add_argument("manifest")
+    p.add_argument("--out", help="write the card to this file (default: print it)")
+    p.add_argument("--force", action="store_true", help="with --out: replace an existing file")
+    p.add_argument("--max-records", type=int, help="read at most this many records (default: all)")
+    p.set_defaults(func=cmd_data_card)
     p = dsub.add_parser("prepare", help="filter/dedup/split/tokenize an AUTHORIZED manifest (needs --confirm)")
     p.add_argument("manifest")
     p.add_argument("--tokenizer", default="byte_level")

@@ -598,7 +598,7 @@ Licence review record | The owner records a licence review for each dataset | On
 Dataset preparation | `fm data prepare` runs the filters, deduplication and packing on a manifest's files | One command from raw files to training data | | S | | P2 | `fm data prepare` writes the prepared dataset | I
 Datasets group in asble | Dataset commands in the asble CLI | One command for everything | CLI | M | | P3 | `asble datasets list` shows manifests | N
 Scalable deduplication | On-disk MinHash index | Corpora larger than memory | | L | | P3 | Deduplicates a corpus larger than memory | N
-Data cards | A data card for each dataset | Clear documentation of data | | S | | P2 | Each manifest has a data card | N
+Data cards | A data card for each dataset | Clear documentation of data | | S | | P2 | Each manifest has a data card | I
 Personal data scan | Flag likely personal data automatically | Personal data is noticed | PRIVACY | M | Heuristic; the owner still decides | P2 | A sample with an email address is flagged | I
 Dataset versions | Version datasets with hashes | Reproducible training | | S | | P2 | A run records the dataset version it used | I
 
