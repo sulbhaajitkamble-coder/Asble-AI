@@ -23,13 +23,6 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-# Read and run: the system's programs and libraries. Read: a few system files most programs need,
-# and with network access the ones that name hosts, resolvers and certificates.
-SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
-SYSTEM_FILES = ("/etc/ld.so.cache", "/etc/localtime")
-NETWORK_FILES = ("/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/etc/resolv.conf", "/etc/hosts",
-                 "/etc/nsswitch.conf", "/etc/gai.conf", "/etc/host.conf", "/etc/protocols", "/etc/services")
-
 
 def _say(message: str) -> int:
     print(f"asble plugins: {message}", file=sys.stderr)
@@ -62,9 +55,9 @@ def main(raw: list[str]) -> int:
     name, debug, network = spec["name"], bool(spec["debug"]), bool(spec["network"])
     folder = Path(spec["plugin_dir"])
     asble_home, user_home = Path(spec["asble_home"]), Path(spec["user_home"])
-    read = [folder, *map(Path, spec["read"]), *map(Path, SYSTEM_FILES)]
+    read = [folder, *map(Path, spec["read"]), *map(Path, sandbox.SYSTEM_FILES)]
     if network:
-        read += map(Path, NETWORK_FILES)
+        read += map(Path, sandbox.NETWORK_FILES)
     named, notes = named_paths(arguments, asble_home=asble_home, user_home=user_home)  # what the owner named
     for note in notes:
         print(f"({note})", file=sys.stderr)
@@ -79,7 +72,7 @@ def main(raw: list[str]) -> int:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:
         sandbox.restrict(sandbox.Policy(read=read, write=[Path(p) for p in spec["write"]],
-                                        run=[Path(p) for p in SYSTEM], network=network))
+                                        run=[Path(p) for p in sandbox.SYSTEM], network=network))
         sandbox.verify([asble_home, user_home, Path("/")], network=network)
     except sandbox.SandboxError as exc:
         return _say(f"plugin {name} did not run: its sandbox could not be set up ({exc})")

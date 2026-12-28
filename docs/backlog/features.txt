@@ -511,7 +511,7 @@ Folder listing | /ls lists the folder | See what can be attached | | S | | P2 | 
 Coder model by default | Use Qwen2.5-Coder-1.5B when installed and no model is named | Better code answers | | S | | P2 | `asble code` starts the coder model | I
 Approved commands | Run allowlisted commands after approval | Run tests from the chat | | L | Every command needs approval; generated commands never run on their own | P1 | An allowlisted command runs only after a yes | I
 Second confirmation for destructive actions | Ask again before deleting or overwriting many files | Mistakes are hard to make | | S | | P1 | A delete needs two confirmations | I
-Tests in a sandbox | Run a project's tests in an isolated container | Check changes safely | EVAL | L | Container isolation; no network | P2 | Tests run without access to the host | N
+Tests in a sandbox | Run a project's tests in a sandbox | Check changes safely | services/command_runner.py, services/sandbox.py | L | Landlock and seccomp on Linux, not a container; no network unless given; elsewhere it runs with the owner's rights and says so | P2 | Tests run without access to the host | I
 Several files in one change | Propose edits to several files together | Larger refactors | | M | Each file still shows a diff | P2 | A multi-file change applies only after a yes | I
 Read-only Git view | Show status and diffs of the folder's Git repository | Context for changes | | S | Read-only | P2 | /git status shows the working tree state | I
 Undo the last write | Restore the file a write replaced | Easy recovery | app/chat.py | S | | P1 | /undo-write restores the previous content | I

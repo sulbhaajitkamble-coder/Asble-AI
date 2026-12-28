@@ -169,6 +169,38 @@ def test_variables_that_look_like_credentials(name: str, value: str, secret: boo
     assert looks_like_a_credential(name, value) is secret
 
 
+def test_git_settings_in_the_environment_are_kept_or_left_out_pair_by_pair(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in [name for name in os.environ if name.startswith("GIT_CONFIG")]:
+        monkeypatch.delenv(name)
+    settings = [("credential.interactive", "never"),
+                ("http.https://example.org/.extraheader", "Authorization: Basic eDp5"),
+                ("url.https://example.org/.insteadOf", "git@example.org:"),
+                ("url.https://user:hunter2@example.org/.insteadOf", "https://example.org/"),
+                ("sendemail.smtpPass", "hunter2"),
+                ("credential.helper", "!f() { echo password=hunter2; }; f"),
+                ("core.autocrlf", "input")]
+    monkeypatch.setenv("GIT_CONFIG_COUNT", str(len(settings)))
+    for index, (key, value) in enumerate(settings):
+        monkeypatch.setenv(f"GIT_CONFIG_KEY_{index}", key)
+        monkeypatch.setenv(f"GIT_CONFIG_VALUE_{index}", value)
+    monkeypatch.setenv("GIT_CONFIG_KEY_9", "beyond.count")  # past the count: Git does not read it
+
+    def pairs(env: dict[str, str]) -> list[tuple[str, str]]:
+        return [(env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"]) for i in range(int(env["GIT_CONFIG_COUNT"]))]
+
+    env, dropped = child_environment()
+    assert pairs(env) == [("credential.interactive", "never"), ("url.https://example.org/.insteadOf", "git@example.org:"),
+                          ("core.autocrlf", "input")]  # numbered again, so Git still reads every one of them
+    assert not {"GIT_CONFIG_KEY_3", "GIT_CONFIG_KEY_9"} & set(env)
+    assert {f"GIT_CONFIG_{half}_{i}" for half in ("KEY", "VALUE") for i in (1, 3, 4, 5)} | {"GIT_CONFIG_KEY_9"} <= set(
+        dropped)  # each secret pair whole
+    kept, _ = child_environment(keep=("GIT_CONFIG_VALUE_4",))  # one the owner kept with --keep-env
+    assert ("sendemail.smtpPass", "hunter2") in pairs(kept) and len(pairs(kept)) == 4
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "many")  # not a count Git reads: all of them left out
+    env, dropped = child_environment()
+    assert not any(name.startswith("GIT_CONFIG") for name in env) and "GIT_CONFIG_COUNT" in dropped
+
+
 def test_a_command_runs_in_the_folder_with_no_input_and_without_credentials(
         project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in (("MY_API_KEY", "k"), ("GITHUB_TOKEN", "t"), ("KEEP_TOKEN", "kept"),

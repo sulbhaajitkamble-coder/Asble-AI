@@ -86,7 +86,7 @@ read. Plugins are sandboxed on Linux, on x86-64 and ARM64, from Linux 5.13 with 
 
 | | A sandboxed plugin |
 |---|---|
-| **reads** | its own folder; the files and folders named on its command line (each word, and the value of each `--option=value`, that names something that exists; relative names count from the folder you ran `asble` in); the paths it asks for in `plugin.json` and those the owner gives with `--read`; Python and the packages installed with Asble; the system's programs and libraries (`/usr`, `/bin`, `/lib`, ...), `/etc/ld.so.cache` and `/etc/localtime` |
+| **reads** | its own folder; the files and folders named on its command line (each word, and the value of each `--option=value`, that names something that exists; relative names count from the folder you ran `asble` in); the paths it asks for in `plugin.json` and those the owner gives with `--read`; Python and the packages installed with Asble; the system's programs and libraries (`/usr`, `/bin`, `/lib`, ...), `/etc/ld.so.cache`, `/etc/localtime`, `/etc/ssl/openssl.cnf` and `/etc/mime.types` |
 | **changes** | its data folder; the paths it asks to change and those the owner gives with `--write` |
 | **runs** | programs in the system's folders. What they do stays in the same sandbox |
 | **network** | none: no socket of any kind, so no internet, no local server and no SSH agent, Docker or desktop socket. With `"network": true`, IPv4 and IPv6 sockets (connections to any host, and listening), the proxy settings, and the files that name resolvers, hosts and certificates; Unix sockets stay closed |

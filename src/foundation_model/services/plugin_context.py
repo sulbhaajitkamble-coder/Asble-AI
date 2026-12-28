@@ -65,8 +65,8 @@ def within(path: Path, folder: Path) -> bool:
     return path == folder or folder in path.parents
 
 
-def refusal(path: Path, *, asble_home: Path, user_home: Path, purpose: str) -> str:
-    """Why ``path`` (resolved) may not be given to a plugin's sandbox, or "" when it may.
+def refusal(path: Path, *, asble_home: Path, user_home: Path, purpose: str, who: str = "a plugin") -> str:
+    """Why ``path`` (resolved) may not be given to a plugin's sandbox (or to ``who``'s), or "" when it may.
 
     ``purpose`` is ``named`` (a word on the plugin's command line), ``read`` or ``write`` (asked for in
     plugin.json, or given with ``--read`` or ``--write``) or ``runtime`` (Python's own files). Never
@@ -86,7 +86,7 @@ def refusal(path: Path, *, asble_home: Path, user_home: Path, purpose: str) -> s
         if any(within(path, asble_home / name) for name in _NEVER):
             return "it holds Asble's saved credentials or backups"
         if purpose == "write":
-            return "a plugin may not change Asble's own files"
+            return f"{who} may not change Asble's own files"
         if purpose == "named":
             return "it is in Asble's home; to give it anyway, add --read PATH before the plugin's name"
     return ""

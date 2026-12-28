@@ -150,18 +150,27 @@ asble code ~/projects/myapp
   ```
 
   Everything after `--` is the command, word for word: no shell, so no pipes, wildcards or variables;
-  put asble's own options (`--timeout SECONDS`, default 300, at most 3600; `--keep-env NAME`) before the
-  `--`. In the chat, `/run` lists the folder's commands and `/run tests` shows the command, the program
+  put asble's own options (`--timeout SECONDS`, default 300, at most 3600; `--keep-env NAME`; and the
+  sandbox's `--read PATH`, `--write PATH`, `--network`, `--no-sandbox`) before the `--`. In the chat, `/run` lists the folder's commands and `/run tests` shows the command, the program
   that starts and the time limit, and runs it only after your yes. `/run` takes a name and nothing
   else: neither the chat nor the model can add an argument or allow a command. The output is shown
   (colour codes removed; for a long one its first 8 KB and last 56 KB), and a second yes attaches it to
   your next message, so you can ask the model about a failing test. Ctrl+C or the time limit stops the
   command and everything it started. Environment variables that look like credentials (`GITHUB_TOKEN`,
   `OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY`, `ASBLE_*`, a `DATABASE_URL` with a password, ...) are left
-  out; `--keep-env NAME` passes one on. **This is not a sandbox**: the command runs with your rights and
-  can change your files, and running the tests runs the project's code, including code the model wrote
-  and you saved. `asble workspace list` shows the allowed commands, `asble workspace disallow FOLDER
-  NAME` removes one.
+  out; `--keep-env NAME` passes one on. **On Linux the command runs in a sandbox**: it can change only the
+  folder and a temporary folder of its own, read the system's programs and its program's own
+  installation (a virtual environment, `/opt/node22`), and has no network; the rest of your home
+  folder, Asble's home and other programs' sockets are closed. Give it more when you allow it:
+  `--read PATH`, `--write PATH`, `--network`. On macOS and Windows, on a Linux kernel without Landlock,
+  or with `--no-sandbox`, it runs with your rights and can change your files; `/run` says which before
+  it asks. Either way, running the tests runs the project's code, including code the model wrote and you
+  saved. `asble workspace list` shows the allowed commands and whether each runs in a sandbox,
+  `asble workspace disallow FOLDER NAME` removes one.
+
+  ```bash
+  asble workspace allow ~/projects/myapp tests --read ~/data/fixtures -- python -m pytest -q
+  ```
 * `asble code` uses Qwen2.5-Coder-1.5B when it is installed and you named no model.
 
 ## Tools in the chat

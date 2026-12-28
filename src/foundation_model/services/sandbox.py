@@ -1,4 +1,5 @@
-"""A sandbox for code that Asble runs for the owner but did not write: its plugins (Linux only).
+"""A sandbox for code that Asble runs for the owner but did not write: its plugins, and the commands
+coding mode runs in a project (its tests, which run code the model may have written). Linux only.
 
 Two features of the Linux kernel that any user may use. Every program the sandboxed code starts
 inherits both, and neither can be lifted from inside:
@@ -18,7 +19,8 @@ inherits both, and neither can be lifted from inside:
 
 What it does not hide: which files exist, with their sizes and times (``stat`` is not restricted), and
 the CPU and memory the code uses. :func:`restrict` applies the sandbox to the calling process for good;
-Asble calls it only in a child process started for that purpose (``services/plugin_runner.py``).
+Asble calls it only in a child process started for that purpose (``services/plugin_runner.py`` for a
+plugin, ``services/command_runner.py`` for a command).
 """
 
 from __future__ import annotations
@@ -36,7 +38,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-__all__ = ["Policy", "SandboxError", "Support", "restrict", "seccomp_program", "support", "verify"]
+__all__ = ["CERTIFICATE_VARIABLES", "NETWORK_FILES", "SYSTEM", "SYSTEM_FILES", "Policy", "SandboxError", "Support",
+           "restrict", "seccomp_program", "support", "verify"]
+
+# What every sandbox gives. Read and start programs: the system's programs and libraries. Read: the
+# system files that most programs read when they start (the dynamic linker's cache, the time zone,
+# OpenSSL's settings, the table of file types); with network access also those that name hosts,
+# resolvers and certificates. None of them is secret: every account on the machine may read them.
+SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
+SYSTEM_FILES = ("/etc/ld.so.cache", "/etc/localtime", "/etc/ssl/openssl.cnf", "/etc/mime.types")
+NETWORK_FILES = ("/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/etc/resolv.conf", "/etc/hosts",
+                 "/etc/nsswitch.conf", "/etc/gai.conf", "/etc/host.conf", "/etc/protocols", "/etc/services")
+# Variables that name the certificates a program checks its connections with
+CERTIFICATE_VARIABLES = ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
 
 
 class SandboxError(RuntimeError):
@@ -133,7 +147,7 @@ def _prctl(libc: ctypes.CDLL, option: int, arg: object = 0) -> int:
 def support() -> Support:
     """Whether :func:`restrict` can work here; it asks the kernel and changes nothing."""
     if not sys.platform.startswith("linux"):
-        return Support(False, reason="plugins can be sandboxed only on Linux")
+        return Support(False, reason="a sandbox can be made only on Linux")
     machine = platform.machine()
     if machine not in _MACHINES or sys.byteorder != "little":
         return Support(False, reason=f"the sandbox knows the system calls of x86-64 and ARM64 only, not {machine}")

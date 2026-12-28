@@ -1304,7 +1304,13 @@ class ChatApp:
                              "before you type.")
 
     def cmd_run(self, arg: str) -> None:
-        from foundation_model.app.workspace_commands import CommandError, allowed_commands, offered, run_command
+        from foundation_model.app.workspace_commands import (
+            CommandError,
+            allowed_commands,
+            offered,
+            run_command,
+            sandbox_plan,
+        )
         from foundation_model.services.paths import Home, PlatformError
 
         if self.workspace is None:
@@ -1340,10 +1346,16 @@ class ChatApp:
             self.screen.error(f"{command.name} cannot run: {exc}")
             self._command_audit(command, "refused", reason="program not found")
             return
+        try:
+            plan = sandbox_plan(self.workspace, command, program, home=home)
+        except CommandError as exc:
+            self.screen.error(f"{command.name} cannot run: {exc}")
+            self._command_audit(command, "refused", reason="sandbox")
+            return
         left_out = (f"; {len(dropped)} environment variable{'s' if len(dropped) != 1 else ''} that look like "
                     "credentials are left out" if dropped else "")
-        question = (f"Run {command.text()} in {self.workspace.root} (it starts {program}, runs with your rights "
-                    f"and can change files; at most {command.timeout} s{left_out})?")
+        question = (f"Run {command.text()} in {self.workspace.root} (it starts {program} "
+                    f"{plan.describe(self.workspace.root)}; at most {command.timeout} s{left_out})?")
         try:
             yes = self.screen.confirm(question, default=False, stop=True)
         except (KeyboardInterrupt, EOFError):
@@ -1355,13 +1367,14 @@ class ChatApp:
             return
         self.screen.note(f"Running {command.name}... (Ctrl+C stops it)")
         try:
-            result = run_command(self.workspace, command, program=program)  # the program that was shown
+            result = run_command(self.workspace, command, program=program, plan=plan)  # as it was shown
         except CommandError as exc:
             self.screen.error(str(exc))
             self._command_audit(command, "refused", reason="did not start")
             return
         self._command_audit(command, "ran", exit_code=result.code, seconds=round(result.seconds, 1),
-                            timed_out=result.timed_out, stopped=result.stopped, cut=result.cut_bytes > 0)
+                            timed_out=result.timed_out, stopped=result.stopped, cut=result.cut_bytes > 0,
+                            sandbox=result.sandboxed)
         if result.output.strip():
             self.screen.line(result.output.rstrip())
         notes = [f"{command.name} {result.ending()}"]
@@ -1372,6 +1385,11 @@ class ChatApp:
         if result.escaped:
             notes.append("a process it started left its process group and still runs: Asble cannot stop it")
         (self.screen.ok if result.ok else self.screen.warn)("; ".join(notes) + ".")
+        if result.refused_in_sandbox:
+            self.screen.note(f"It ran in a sandbox, and something was refused to it. If it needs a file or folder "
+                             f"outside {self.workspace.root}, or the network, allow it again in a terminal with "
+                             f"--read PATH, --write PATH or --network (asble workspace allow {self.workspace.root} "
+                             f"{command.name} --read PATH -- {command.text()}).")
         if not result.output.strip():
             return
         try:

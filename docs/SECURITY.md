@@ -393,19 +393,66 @@ server log.
   processes still running when the program ends are stopped too (on POSIX; on Windows only the
   program itself is stopped). Environment variables whose names or values look like credentials are
   left out (`*TOKEN`, `*SECRET*`, `*PASSWORD*`, `*_KEY`, `*AUTH*`, `ASBLE_*`, an address with a
-  password in it, ...), unless the owner names one with `--keep-env`. The output is shown with colour
+  password in it, ...), unless the owner names one with `--keep-env`. Git's settings in the environment
+  (`GIT_CONFIG_COUNT` with `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n`) are judged pair by pair: a pair
+  that holds a credential (`http.extraHeader`, `*.smtpPass`, an address with a password, a helper that
+  hands one over) is left out whole, and the others are numbered again, as Git will not start with
+  half a pair. The output is shown with colour
   and control codes removed, at most its first 8 KB and its last 56 KB, and it reaches the model only
   after a second yes, as a program's output rather than instructions, in a fence it cannot close.
   Each command offered writes a `command_run` audit entry (the folder, the name, the decision, the
   exit code, the time), never the output; `asble workspace allow` and `disallow` write an
   `admin_command` entry on a machine that runs the server.
-* This is not a sandbox. The command runs with the owner's rights and can read and change any of
-  their files, and running a project's tests runs the project's code, including code the model wrote
-  and the owner saved: allow commands only in folders whose code you are willing to run. Leaving
-  credentials out of the environment keeps them out of the command's output, not out of its reach
-  (a program can still read `~/.ssh` or a credentials file). A process that starts a session of its
-  own leaves the command's process group and cannot be stopped by Asble; `/run` says so when it
-  happens. Running tests in an isolated container (CODING "Tests in a sandbox") is not implemented.
+* **On Linux the command runs in a sandbox**: the Landlock and seccomp sandbox that plugins run in
+  (`services/sandbox.py`, below), applied by `services/command_runner.py`. Asble starts the runner as
+  `python -I -B`; it restricts itself, checks that the sandbox holds (no_new_privs and the filter are
+  in place, ASBLE_HOME, the owner's home folder and `/` cannot be opened, and without the network a
+  UDP socket cannot be made), and only then replaces itself with the command's program, which keeps
+  the sandbox, as does everything it starts; otherwise nothing of the command runs (exit code 126).
+  * Read, change and start programs: the workspace folder and a temporary folder of the command's own
+    (`TMPDIR`, mode 0700, deleted after the run; caches go there too unless the cache folder is
+    writable). Read and start programs: the system's program and library folders (`/usr`, `/bin`,
+    `/sbin`, `/lib*`) and the installation the program belongs to: for `.venv/bin/python` the virtual
+    environment and the Python it was made from, for `/opt/node22/bin/node` that folder, and for a
+    script also the program its first line names (`#!/usr/bin/env node`); never the home folder,
+    `/opt` or `~/.local` as a whole. Read: `/etc/ld.so.cache`, `/etc/localtime`,
+    `/etc/ssl/openssl.cnf` and `/etc/mime.types`, and `/dev/null`, `/dev/zero` and `/dev/urandom`.
+  * Everything else is closed: the rest of the home folder (`~/.ssh`, `~/.aws`, ...), ASBLE_HOME,
+    `/tmp`, `/proc`, `/dev/shm` (so Python's multiprocessing locks are refused), `/etc/passwd`, and
+    Git's `/etc/gitconfig` and `~/.gitconfig` (Git is told to skip them, with `GIT_CONFIG_NOSYSTEM`
+    and `GIT_CONFIG_GLOBAL`, unless the owner gave them). No socket: no network, no Unix socket (SSH
+    agent, Docker, the desktop bus). The other seccomp rules of the plugin sandbox apply too, and core
+    files are off.
+  * The owner gives more when allowing the command, in a terminal and never from the chat:
+    `--read PATH` (read, and start programs in it), `--write PATH` (read and change) and `--network`
+    (IPv4 and IPv6 sockets, and the files that name resolvers, hosts and certificates). The rules of a
+    plugin's paths apply: never `/`, the home folder or a folder that holds it, a folder that holds
+    ASBLE_HOME, or ASBLE_HOME's `credentials/` and `backups/`, and nothing in ASBLE_HOME to change.
+    Paths are resolved when the command is allowed and checked again before each run; a workspace
+    that holds ASBLE_HOME is not given to a sandboxed command. `/run tests` says, before it asks, what
+    the command can change and read and whether it has the network, and when the output of a failed
+    run says something was refused, it names `--read`, `--write` and `--network`.
+  * The sandbox is not a container or a virtual machine: the command shares the machine's kernel, can
+    see which files exist with their sizes and times (`stat` is not restricted) though not read them,
+    and sees the other processes (it cannot trace them, and on Landlock 6 and later cannot signal
+    them); it is limited in time but not in memory or CPU.
+* Where no sandbox can be made (macOS, Windows, a Linux kernel without Landlock or seccomp) or the
+  owner allowed the command with `--no-sandbox`, it runs with the owner's rights, can read and change
+  any of their files and use the network, and the question `/run` asks says so, and why. Either way,
+  running a project's tests runs the project's code, including code the model wrote and the owner
+  saved: allow commands only in folders whose code you are willing to run. Outside the sandbox,
+  leaving credentials out of the environment keeps them out of the command's output, not out of its
+  reach (a program can still read `~/.ssh` or a credentials file). A process that starts a session of
+  its own leaves the command's process group and cannot be stopped by Asble; `/run` says so when it
+  happens.
+* `tests/app/test_command_sandbox.py` (14 tests) runs real commands in the sandbox: writes only in the
+  folder; another folder, Asble's keys, the home folder, `/tmp`, `/`, `/etc/passwd`, `/proc` and every
+  socket refused; its temporary folder used and then deleted; a project's pytest run (files, a
+  temporary folder, asyncio, a subprocess) passing; `--read`, `--write` and `--network` giving exactly
+  that; every refused path; a path given earlier checked again; a workspace that holds ASBLE_HOME
+  refused; the run without a sandbox saying so; a command allowed before sandboxes runs in one; the
+  folders a program gets; a script's interpreter; Git with and without the owner's settings; the
+  runner starting nothing when the sandbox does not hold, and naming a program that cannot start.
 * The one program coding mode starts is `git`, for the read-only `/git status` and `/git diff`
   (`app/git_view.py`), with fixed arguments and never text from the model. A folder can bring Git
   settings that name programs, so for these calls the repository's own settings cannot run one:
@@ -432,7 +479,8 @@ server log.
   * sets no_new_privs and applies a **Landlock** ruleset. Read and execute: the system's program and
     library folders (`/usr`, `/bin`, `/sbin`, `/lib*`). Read: the plugin's folder, the files and
     folders named on its command line, the paths it declared in `plugin.json` or the owner gave with
-    `--read`, Python's and Asble's own folders, `/etc/ld.so.cache` and `/etc/localtime` (with the
+    `--read`, Python's and Asble's own folders, `/etc/ld.so.cache`, `/etc/localtime`,
+    `/etc/ssl/openssl.cnf` and `/etc/mime.types` (with the
     network, also the files that name resolvers, hosts and certificates). Write: its data folder
     (`ASBLE_HOME/plugin-data/NAME`, 0700) and the paths declared or given with `--write`. `/dev/null`;
     `/dev/zero` and `/dev/urandom` to read. On Landlock 4 and later, TCP bind and connect are refused

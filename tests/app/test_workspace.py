@@ -187,6 +187,7 @@ def test_run_runs_an_allowed_command_after_a_yes_and_attaches_its_output_after_a
 
     from foundation_model.app.input import _run_names
     from foundation_model.app.workspace_commands import allow
+    from foundation_model.services import sandbox
 
     (project / "check.py").write_text("open('runs.txt', 'a').write('ran\\n')\nprint('== 3 passed, 1 failed ==')\n"
                                       "raise SystemExit(1)\n")
@@ -200,7 +201,11 @@ def test_run_runs_an_allowed_command_after_a_yes_and_attaches_its_output_after_a
         "/file", "Why did it fail?", "/exit"])
     assert "Allowed commands" in out and "check.py" in out
     assert out.count("is not a command allowed for this folder") == 2 and "never from the chat" in out
-    assert "tests was not run." in out and "runs with your rights and can change files" in out
+    sandboxed = sandbox.support().available  # Linux with Landlock: in a sandbox; elsewhere with your rights, said so
+    how = ("in a sandbox: it can change only" if sandboxed
+           else "with your rights, because this computer cannot make a sandbox")
+    assert "tests was not run." in out and how in out
+    assert "something was refused to it" not in out  # a failing test is no sign of the sandbox
     assert (project / "runs.txt").read_text() == "ran\n"  # once: after the yes only
     assert "== 3 passed, 1 failed ==" in out and "tests ended with exit code 1" in out
     assert "Attached; it goes with your next message." in out and "output of run tests" in out
@@ -210,8 +215,27 @@ def test_run_runs_an_allowed_command_after_a_yes_and_attaches_its_output_after_a
     runs = [event for event in _audit(tiny_store) if event.get("event") == "command_run"]
     assert [event["decision"] for event in runs] == ["declined", "ran"]
     assert runs[1]["exit_code"] == 1 and runs[1]["command"] == "tests" and runs[1]["folder"] == str(project.resolve())
+    assert runs[1]["sandbox"] is sandboxed
     assert "passed" not in json.dumps(runs)  # the audit never keeps the output
     assert _run_names(app) == ["tests"]
+
+
+def test_run_says_what_to_give_when_its_sandbox_refused_something(
+        tiny_store: Any, coder: FakeRuntime, project: Path, tmp_path: Path) -> None:
+    import sys
+
+    from foundation_model.app.workspace_commands import allow
+    from foundation_model.services import sandbox
+
+    if not sandbox.support().available:
+        pytest.skip(f"no sandbox on this machine: {sandbox.support().reason}")
+    elsewhere = tmp_path / "elsewhere.txt"
+    elsewhere.write_text("data the command was not given")
+    (project / "check.py").write_text(f"print(open({str(elsewhere)!r}).read())\n")
+    allow(tiny_store.home, project, "tests", [sys.executable, "check.py"])
+    _app, out = _chat(tiny_store, project, ["/run tests", "y", "n", "/exit"])
+    assert "PermissionError" in out and "data the command was not given" not in out
+    assert "It ran in a sandbox, and something was refused to it" in out and "--read PATH" in out
 
 
 def test_run_outside_coding_mode_or_with_nobody_to_answer_runs_nothing(

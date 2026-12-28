@@ -3110,7 +3110,8 @@ def _workspace_list(args: argparse.Namespace) -> int:
         rows: list[dict[str, Any]] = [{"folder": folder, "trusted_at": when} for folder, when in sorted(folders.items())]
         _json(rows if not getattr(args, "commands", False) else
               [{"folder": folder, "name": c.name, "argv": list(c.argv), "timeout": c.timeout,
-                "keep_env": list(c.keep_env), "allowed_at": c.allowed_at}
+                "keep_env": list(c.keep_env), "allowed_at": c.allowed_at, "sandbox": c.sandbox,
+                "network": c.network, "read": list(c.read), "write": list(c.write)}
                for folder, named in commands.items() for c in named.values()])
         return 0
     if not folders:
@@ -3119,34 +3120,57 @@ def _workspace_list(args: argparse.Namespace) -> int:
     else:
         print(_table([[folder, when] for folder, when in sorted(folders.items())], ["trusted folder", "since"]))
         print("\nIn these folders coding mode saves new files without asking; replacing a file always asks.")
-    rows_text = [[folder, c.name, c.text(), f"{c.timeout} s"] for folder, named in commands.items()
+    rows_text = [[folder, c.name, c.text(), f"{c.timeout} s", _sandbox_words(c)] for folder, named in commands.items()
                  for c in named.values()]
     if rows_text:
         print()
-        print(_table(rows_text, ["folder", "command", "runs", "time limit"]))
+        print(_table(rows_text, ["folder", "command", "runs", "time limit", "sandbox"]))
         print("\nIn coding mode, /run NAME runs one of these in its folder, word for word, after your yes.")
     else:
         print("\nNo command is allowed: /run runs nothing.  asble workspace allow FOLDER NAME -- COMMAND allows one.")
     return 0
 
 
+def _sandbox_words(command: Any) -> str:
+    """How an allowed command runs, in a few words: "yes", "yes, + network, + 2 read", or "no"."""
+    if not command.sandbox:
+        return "no (--no-sandbox)"
+    extra = [*(["network"] if command.network else []), *([f"{len(command.read)} read"] if command.read else []),
+             *([f"{len(command.write)} write"] if command.write else [])]
+    return "yes" + "".join(f", + {item}" for item in extra)
+
+
 def _workspace_allow(args: argparse.Namespace) -> int:
     from foundation_model.app.workspace import Workspace
-    from foundation_model.app.workspace_commands import allow, resolve_program
+    from foundation_model.app.workspace_commands import allow, resolve_program, sandbox_plan
+    from foundation_model.services import sandbox
 
     argv = list(args.command or [])
     try:
         root, command, replaced = allow(_home(args).root, args.folder, args.name, argv, timeout=args.timeout,
-                                        keep_env=args.keep_env or [])
+                                        keep_env=args.keep_env or [], sandbox=not args.no_sandbox,
+                                        network=args.network, read=args.read or [], write=args.write or [])
     except ValueError as exc:  # CommandError, WorkspaceError
         raise PlatformError(str(exc)) from exc
-    record_change(_home(args), "workspace allow", command=command.name)
+    record_change(_home(args), "workspace allow", command=command.name, sandbox=command.sandbox,
+                  network=command.network, read=len(command.read), write=len(command.write))
     print(f"{'replaced' if replaced else 'allowed'} {command.name} in {root}: {command.text()} "
           f"(at most {command.timeout} s)")
+    workspace = Workspace.open(root)
     try:
-        resolve_program(Workspace.open(root), command.argv[0])
+        program = resolve_program(workspace, command.argv[0])
     except ValueError as exc:  # CommandError: allowed all the same; /run refuses it until it is there
         print(f"note: {exc} now; /run {command.name} refuses to start it until it is there")
+    else:
+        try:
+            plan = sandbox_plan(workspace, command, program, home=_home(args).root)
+        except ValueError as exc:  # CommandError: allowed, but /run refuses it as it stands
+            print(f"note: /run {command.name} refuses to start it as it stands: {exc}")
+        else:
+            print(f"It starts {program} {plan.describe(root)}.")
+    if command.sandbox and not sandbox.support().available:
+        print("This computer cannot make a sandbox, so /run says before it asks that the command would run with "
+              "your rights.")
     print("In coding mode (asble code FOLDER), /run " + command.name + " shows this command and runs it after your "
           "yes, word for word: neither the model nor the chat can run or change it.  Running a project's tests "
           "runs its code, including code the model wrote and you saved.  asble workspace disallow FOLDER NAME "
@@ -3203,11 +3227,21 @@ def build_workspace(parser: argparse.ArgumentParser, group: Group) -> None:
                          help="stop it after this long (1 to 3600; default 300)")
     allowed.add_argument("--keep-env", action="append", metavar="NAME",
                          help="pass this environment variable on although its name looks like a credential")
+    allowed.add_argument("--read", action="append", metavar="PATH",
+                         help="in its sandbox it may also read this file or folder (and start programs in it)")
+    allowed.add_argument("--write", action="append", metavar="PATH",
+                         help="in its sandbox it may also change this file or folder")
+    allowed.add_argument("--network", action="store_true", help="in its sandbox it may use the network")
+    allowed.add_argument("--no-sandbox", action="store_true",
+                         help="run it with your rights, able to read and change all your files, not in a sandbox")
     allowed.set_defaults(command=None)  # the words after --: see _COMMAND_AFTER_DASHES
-    allowed.usage = ("%(prog)s [-h] [--timeout SECONDS] [--keep-env NAME] [--home HOME] FOLDER NAME "
-                     "-- PROGRAM [ARGUMENT ...]")
+    allowed.usage = ("%(prog)s [-h] [--timeout SECONDS] [--keep-env NAME] [--read PATH] [--write PATH] [--network] "
+                     "[--no-sandbox] [--home HOME] FOLDER NAME -- PROGRAM [ARGUMENT ...]")
     allowed.epilog = ("Everything after -- is the command, word for word: no shell, so no pipes, wildcards or "
-                      "variables.  Put asble's own options before the --.")
+                      "variables.  Put asble's own options before the --.  On Linux the command runs in a sandbox: "
+                      "it can change only FOLDER and a temporary folder of its own, read the system's programs and "
+                      "its program's own installation, and has no network; --read, --write and --network give it "
+                      "more.  Elsewhere, or with --no-sandbox, it runs with your rights.")
     disallowed = _cmd(sub, group, "disallow", "/run can no longer run the command NAME in FOLDER.",
                       _workspace_disallow)
     disallowed.add_argument("folder")
@@ -3826,7 +3860,7 @@ EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
     "workspace": (("asble workspace list", "the folders coding mode may save new files in without asking"),
                   ("asble workspace trust ~/projects/site", "let coding mode save new files there without asking"),
                   ("asble workspace allow ~/projects/site tests -- python -m pytest -q",
-                   "let /run tests run the tests there, after a yes")),
+                   "let /run tests run the tests there, in a sandbox on Linux, after a yes")),
     "memory": (("asble memory add notes.md", "add a document to your memory"),
                ("asble memory search backup passphrase", "find passages in your documents")),
     "storage": (("asble storage status", "what is stored where, and how much space it takes"),
