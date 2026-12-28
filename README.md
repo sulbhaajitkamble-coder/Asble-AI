@@ -71,7 +71,7 @@ problems: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 | `asble info big` | where a model comes from: publisher, licence, pinned revision, file hashes |
 | `asble default big` | make plain `asble` start that model |
 | `asble rm big` | delete a downloaded model |
-| `asble code FOLDER` | coding mode: the chat reads and writes only inside that folder, asks before replacing a file, and never runs the code it writes by itself; `/run tests` runs a command you allowed (`asble workspace allow FOLDER tests -- python -m pytest -q`), after your yes |
+| `asble code FOLDER` | coding mode: the chat reads and writes only inside that folder, asks before replacing a file, and never runs the code it writes by itself; `/map` gives the model a short map of the folder's files and code; `/run tests` runs a command you allowed (`asble workspace allow FOLDER tests -- python -m pytest -q`), after your yes |
 | `asble doctor` | this computer: processor, memory, swap, disk, and which models fit |
 | `asble bench` | measure how fast the model reads and writes on this computer |
 | `asble help` | every command, in groups A to T; `asble help server` shows one group |
@@ -287,7 +287,7 @@ approval records and checkpoints refer to them.
 | External providers (Hugging Face Inference Providers, OpenAI-compatible endpoints), budgets, kill switch | Partially implemented: off by default; tested against local stand-ins only, **never against a real paid provider** |
 | Remote client (`asble remote`), Windows client install | Implemented; tested on Linux against a live loopback server. **The Windows client has not been run on Windows** |
 | Hugging Face Hub discovery (`asble hub`), model registry, storage manifest, backups and restore | Implemented and tested |
-| Coding mode (`asble code`) | Implemented: reads and writes only inside one folder, asks before replacing files, never runs the code it writes by itself; `/run` runs only commands you allowed, after a yes |
+| Coding mode (`asble code`) | Implemented: reads and writes only inside one folder, asks before replacing files, never runs the code it writes by itself; `/map` attaches a short map of the folder; `/run` runs only commands you allowed, after a yes |
 | Plugins (`asble plugins`) | Experimental: run only after you trust their exact files; no sandbox |
 | Full-screen terminal interface | Not implemented: the chat and screens are line-based ([docs/TUI_GUIDE.md](docs/TUI_GUIDE.md)) |
 | Conversation, tool calling (allowlist, approvals, timeouts), RAG with citations | Implemented. In the chat a Qwen model can call the built-in tools (`/tools on`), each call only after you say yes; the server's API returns a model's tool calls without running them. How well each model calls tools has not been measured |

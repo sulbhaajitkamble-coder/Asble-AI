@@ -78,6 +78,7 @@ Inside the chat, type `/help` for the commands:
 | `/file PATH` | attach a file's text to your next message |
 | `/save [PATH]`, `/copy [N]` | save the conversation as Markdown, copy the last answer (or its code block N) |
 | `/code [N] PATH`, `/diff [N] PATH`, `/ls [FOLDER]` | save a code block of the last answer (asks first), show what it would change (writes nothing), list the workspace's files |
+| `/map [FOLDER]` | coding mode: attach a short map of the folder to your next message (its files and line counts, each Python module's classes and functions); shown to you first |
 | `/git status`, `/git diff [PATH]` | coding mode: the folder's Git state (changed files, staged or not, and the branch), or what changed since the last commit; read-only, and the model does not see it |
 | `/run`, `/run NAME` | coding mode: list the commands you allowed for the folder (`asble workspace allow`), or run one, word for word, after your yes; its output goes to the model only after a second yes |
 | `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created (shows the change, asks first; asks a second time before it deletes a file or loses edits made after the write) |
@@ -96,6 +97,17 @@ asble code ~/projects/myapp
 
 * The model sees only the files you attach (`/file src/app.py`). `/ls` lists the folder; files that
   usually hold secrets (`.env`, keys, credentials) are marked, and never attached.
+* `/map` gives the model an overview: it attaches a **short map** of the folder to your next message,
+  and shows it to you first. The map lists the folders and files with their line counts, and for each
+  Python file the first line of its docstring and its top-level classes and functions (test files: how
+  many tests), for a Markdown file its first heading. Nothing is run: Python files are read with
+  Python's own parser. Files that usually hold secrets are named but never opened, and dependency,
+  build, version-control and secret folders are left out, and so is what Git ignores (`/map data`
+  maps an ignored folder you name). The map takes about a quarter of the model's context (1,500 to
+  12,000 characters); when the whole map would be longer, folders with less code show only their files'
+  names or their counts, and `/map src/app` maps one folder in more detail. It looks at most at 5,000
+  files, reads files of up to 1 MB (32 MB in all) and stops after 8 seconds. A second `/map` before you
+  send replaces the first.
 * With `/tools on` the model can also ask to **list, read and search** the folder's files
   (`list_files`, `read_file`, `search_files`). Each call is shown and runs only after you say yes, and
   the same limits apply: nothing outside the folder, no link leading out of it, never a secret file or

@@ -331,6 +331,14 @@ server log.
   folder inside ASBLE_HOME cannot be opened.
 * Files that usually hold secrets (`.env`, private keys, credential files) are marked in `/ls` and
   never attached to a message.
+* `/map` (`app/project_map.py`) reads the folder within the same limits as the file tools: a secret
+  file is named but never opened, secret, dependency and version-control folders and ASBLE_HOME are not
+  entered, and a link that leads out of the folder is not followed. Python files are parsed with
+  `ast.parse`, never imported or run; a file is opened without blocking and only if it is a regular
+  file, so a named pipe cannot make the chat wait. To leave out what Git ignores it runs `git ls-files
+  --others --ignored --exclude-standard`, with the same protections as `/git`. It reads at most 5,000
+  files, 1 MB each and 32 MB in all, for at most 8 seconds. The map goes to the model only with the
+  owner's next message, after it was shown; names in it are shown with control characters replaced.
 * Saving a code block shows the diff and asks before replacing a file. A new file is written without
   asking only in a folder the owner trusted (`asble workspace trust`).
 * `/undo-write` asks before it puts back or removes anything, and it checks the path again first: a

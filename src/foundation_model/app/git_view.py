@@ -37,7 +37,7 @@ from typing import cast
 from foundation_model.app.workspace import Workspace
 
 __all__ = ["MAX_DIFF_LINES", "MAX_STATUS_ROWS", "GitChange", "GitDiff", "GitError", "GitStatus", "git_diff",
-           "git_status"]
+           "git_ignored", "git_status"]
 
 TIMEOUT_SECONDS = 20.0
 MAX_STATUS_ROWS = 200
@@ -46,6 +46,8 @@ MAX_LINE_CHARS = 2000  # one line of a minified file can be megabytes long
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 MAX_FILTERS = 100
 MAX_SECRET_FILES = 500
+MAX_IGNORED_BYTES = 1024 * 1024  # the names of what Git ignores, for /map
+IGNORED_SECONDS = 8.0
 
 # Settings that keep git from running what a repository names, and from the network.
 _SAFE_SETTINGS = ("core.fsmonitor=false", f"core.hooksPath={os.devnull}", "core.quotePath=true",
@@ -138,6 +140,27 @@ def git_status(workspace: Workspace, *, limit: int = MAX_STATUS_ROWS) -> GitStat
                                  old_path=None if old is None else _printable(_inside(old, prefix, mark=True)),
                                  secret=workspace.is_secret(workspace.root / path)))
     return GitStatus(branch=branch, changes=changes, total=total, cut=cut)
+
+
+def git_ignored(workspace: Workspace) -> frozenset[str] | None:
+    """What Git ignores under the workspace (``.gitignore``, ``.git/info/exclude`` and your own excludes
+    file), relative to it: a folder Git ignores whole ends with ``/``.  ``None`` when Git is not installed
+    or the folder is not in a repository.  Git runs as for ``/git status``; a list cut at its limit is used
+    as it is, and the folder's own ``.gitignore`` decides nothing but what this list holds."""
+    try:
+        program = _program(workspace)
+        code, out, cut, _message = _run(program, workspace.root,
+                                        ["ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                                         "--directory", "--", "."],
+                                        limit=MAX_IGNORED_BYTES, timeout=IGNORED_SECONDS)
+    except GitError:
+        return None
+    if code != 0 and not cut:
+        return None
+    names = out.split(b"\0")
+    if cut:
+        names = names[:-1]  # the last one may be half a name
+    return frozenset(_text(name) for name in names if name)
 
 
 def git_diff(workspace: Workspace, path: str | None = None, *, max_lines: int = MAX_DIFF_LINES) -> GitDiff:

@@ -3,7 +3,9 @@
 * **Reading is controlled.**  The model sees only the files you attach with ``/file``, and in coding
   mode only files inside the workspace: no ``..``, no absolute path and no link that leads out of it.
   Files that usually hold secrets (``.env``, private keys, credential files, ``.ssh``, ``.aws``, ...)
-  are never attached.  ``/ls`` lists the workspace.
+  are never attached.  ``/ls`` lists the workspace, and ``/map`` attaches a short map of it: its files,
+  line counts and each Python module's classes and functions, read without running anything
+  (:mod:`foundation_model.app.project_map`).
 * **Writing needs your confirmation.**  ``/code`` names the file and asks before it writes.  In a
   workspace you trusted (``asble workspace trust FOLDER``) a *new* file is written without asking;
   replacing an existing file always shows the change and asks, every time.  Nothing is written

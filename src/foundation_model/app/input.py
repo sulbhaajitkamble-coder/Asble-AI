@@ -34,6 +34,7 @@ COMMANDS: dict[str, str] = {
     "/undo-write": "put back what the last /code or /save replaced, or remove the file it created (asks first; "
                    "twice to delete a file or lose later edits)",
     "/ls": "/ls [FOLDER]  list the workspace's files (coding mode: asble code FOLDER)",
+    "/map": "/map [FOLDER]  attach a short map of the workspace's files and code to your next message",
     "/git": "/git status|diff [PATH]  the workspace's Git state, or its changes since the last commit (read-only)",
     "/run": "/run [NAME]  run a command you allowed for this workspace (asble workspace allow), after your yes",
     "/copy": "/copy [N]  copy the last answer, or its code block N, to the clipboard",
@@ -115,7 +116,7 @@ class SlashCompleter(Completer):  # type: ignore[misc,valid-type]
                         yield Completion(option, start_position=-len(head))
             elif head == "diff":
                 yield from self.paths.get_completions(Document(rest, len(rest)), complete_event)
-        elif command in ("/file", "/save", "/code", "/diff", "/ls"):
+        elif command in ("/file", "/save", "/code", "/diff", "/ls", "/map"):
             if command in ("/code", "/diff"):
                 head, space, rest = arg.partition(" ")
                 if head.isdigit() and space:

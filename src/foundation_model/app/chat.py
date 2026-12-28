@@ -396,7 +396,8 @@ class ChatApp:
                             + ". Each call is shown and runs only after you say yes (/tools off).")
         if self.workspace is not None:
             notes.insert(0, f"Coding mode in {self.workspace.root}: the model sees only the files you attach "
-                            "(/ls lists them) or, with /tools on, the ones it asks to read and you allow; "
+                            "(/ls lists them; /map attaches a short map of them) or, with /tools on, the ones it "
+                            "asks to read and you allow; "
                             + ("new files are saved without asking (a trusted folder), replacing "
                                "a file always asks" if self.workspace.trusted else
                                "every save asks first") + ". The code it writes is never run by itself: /run "
@@ -577,7 +578,9 @@ class ChatApp:
                              "only a command you allowed for this folder in a terminal (asble workspace allow), "
                              "word for word, after your yes. /git shows the "
                              "folder's Git status and changes: it runs only git, read-only, with the repository's "
-                             "own hooks, filters and diff programs switched off. With /tools on, the "
+                             "own hooks, filters and diff programs switched off. /map attaches a short map of "
+                             "the folder's files, with each Python module's classes and functions, read without "
+                             "running anything (never a secret file). With /tools on, the "
                              "model can also ask to list, read and search the files inside it, never the secret "
                              "ones, each call after your yes.")
 
@@ -976,6 +979,41 @@ class ChatApp:
         where = self.workspace.relative(self.workspace.resolve(arg or "."))
         where = "the workspace" if where == "." else where
         self.screen.note(f"{total} file{'s' if total != 1 else ''} in {where}{more}. Attach one with /file PATH.")
+
+    def cmd_map(self, arg: str) -> None:
+        from foundation_model.app.project_map import MAP_LABEL, build_map, map_budget
+
+        if self.workspace is None:
+            self.screen.note("/map gives the model a short map of a coding workspace's files: start one with asble "
+                             "code FOLDER.")
+            return
+        assert self.session is not None
+        try:
+            result = build_map(self.workspace, arg or ".", budget=map_budget(self.session.context))
+        except WorkspaceError as exc:
+            self.screen.error(str(exc))
+            return
+        if not result.files:
+            self.screen.note(f"There is no file to map in {result.where} (/map leaves out dependency, build, "
+                             "version-control and secret folders, and what Git ignores).")
+            return
+        for line in result.lines:
+            self.screen.line(line)
+        label = Path(MAP_LABEL)
+        replaced = any(path == label for path, _block in self.pending)
+        self.pending = [(path, block) for path, block in self.pending if path != label]
+        self.pending.append((label, result.attachment()))
+        self.screen.ok(f"Attached this map of {result.where} ({result.files:,} files in {result.folders:,} folders, "
+                       f"{len(result.text):,} characters)" + ("; it replaces the map attached before" if replaced
+                                                               else "") + ". It goes with your next message.")
+        tokens, dropped = self.session.prompt_size("\n\n".join(block for _path, block in self.pending))
+        if dropped:
+            self.screen.warn(f"With what is attached, the next prompt is longer than the {self.session.context:,}-"
+                             "token context, so older messages would be left out: /compact or /new makes room, and "
+                             "/map FOLDER makes a smaller map.")
+        else:
+            self.screen.note(f"With it, the next prompt takes {tokens:,} of the {self.session.context:,} tokens "
+                             "before you type.")
 
     def cmd_run(self, arg: str) -> None:
         from foundation_model.app.workspace_commands import CommandError, allowed_commands, offered, run_command
