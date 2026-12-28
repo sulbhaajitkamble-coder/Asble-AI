@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Asble chat</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/chat/chat.css">
+<script src="/chat/chat.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <h1>Asble</h1>
+  <div class="bar-actions" id="chat-actions" hidden>
+    <label for="model">Model</label>
+    <select id="model"></select>
+    <button type="button" id="new-chat">New chat</button>
+    <button type="button" id="sign-out">Sign out</button>
+  </div>
+</header>
+<p id="insecure" class="warning" role="alert" hidden>This page did not come over HTTPS, so your key and your
+  messages cross the network unencrypted. Open the server's HTTPS address, or reach it through an SSH tunnel.</p>
+<noscript><p class="warning">This chat needs JavaScript. The terminal client works without it: asble remote chat.</p></noscript>
+<main>
+  <section id="signin" class="panel" aria-labelledby="signin-title">
+    <h2 id="signin-title">Sign in</h2>
+    <p>Paste an API key with the chat scope. The server's owner makes one with
+      <code>sudo asble server keys create NAME</code>; it is shown once.</p>
+    <form id="signin-form" autocomplete="off">
+      <label for="key">API key</label>
+      <input id="key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" required>
+      <label class="check"><input type="checkbox" id="remember"> Remember it in this tab until the tab is closed</label>
+      <div class="actions"><button type="submit" id="signin-button">Sign in</button></div>
+      <p id="signin-error" class="error" role="alert" hidden></p>
+    </form>
+  </section>
+  <section id="chat" class="chat" aria-label="Conversation" hidden>
+    <div id="log" class="log" role="log" aria-live="polite" aria-relevant="additions"></div>
+    <form id="composer" class="composer">
+      <label for="message" class="visually-hidden">Message</label>
+      <textarea id="message" rows="3" placeholder="Write a message. Enter sends it; Shift+Enter starts a new line."></textarea>
+      <div class="composer-actions">
+        <label class="check"><input type="checkbox" id="do-not-store"> Do not store: no line in the usage ledger</label>
+        <span class="spacer"></span>
+        <button type="button" id="stop" hidden>Stop</button>
+        <button type="submit" id="send">Send</button>
+      </div>
+    </form>
+    <p id="status" class="status" aria-live="polite"></p>
+  </section>
+</main>
+<footer class="note">Answers come from this server's own models, never from an external provider. The conversation is
+  kept in this tab only, and is gone when you close it or start a new chat. The server keeps each request's token
+  counts in its usage ledger (none with "Do not store"), not the messages.</footer>
+</body>
+</html>
