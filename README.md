@@ -216,6 +216,10 @@ asble remote add vps http://127.0.0.1:8000
 asble remote chat
 ```
 
+**Or chat in a browser:** with the tunnel open, go to `http://127.0.0.1:8000/chat` and paste the key.
+The page talks only to your server, and keeps the conversation in the tab
+([docs/API_GUIDE.md](docs/API_GUIDE.md#web-chat)).
+
 Every answer is labelled with where it was written (`vps`) and by which model. `asble remote status`
 shows the server; `sudo systemctl status asble-server` and `sudo journalctl -u asble-server` run on the
 VPS. The API is OpenAI-compatible (`/v1/chat/completions`, streaming included):

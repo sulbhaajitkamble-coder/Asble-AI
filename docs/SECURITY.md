@@ -228,8 +228,8 @@ server log.
   end date, after which it is refused like a revoked one (an end date that cannot be read counts as
   passed); rotating creates the replacement and revokes the old key in one write. **There is no
   loopback exemption**: a reverse proxy's requests arrive from loopback too, so every endpoint
-  except `/health` and `/ready` needs a key (both say only up or ready, nothing about what runs
-  there). The installer writes the first key to a mode-600 file and never
+  except `/health`, `/ready` and the chat page's static files needs a key (the two probes say only
+  up or ready, nothing about what runs there; the page holds no key and no data). The installer writes the first key to a mode-600 file and never
   prints it; clients store keys in `ASBLE_HOME/credentials/` (mode 600), never in `remotes.json`.
 * **Requests.** The `Host` header must be loopback or listed in `allowed_hosts` (against DNS
   rebinding). `X-Forwarded-For` is believed only with `trust_forwarded_for`. Limits: requests per
@@ -289,6 +289,22 @@ server log.
   with the counts (see [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md)). With `audit_journal` (off by default)
   each event also goes to the system journal, where whoever may read the journal can read it and the
   journal's own retention applies.
+* **The browser chat page** (`/chat`, `services/web_chat.py` and `services/web/`, on unless
+  `web_chat` is false). Three static files, served without a key because they hold none: the page
+  asks for a `chat` key and sends it in the `Authorization` header of each request to this server's
+  API, so every answer needs it and the limits, audit log and ledger apply as for any client. The
+  key is kept in the tab's memory, or in its session storage if the user ticks "Remember"; never in
+  a cookie, so there is no cross-site request forgery, and nothing from the page reaches another
+  site. A strict `Content-Security-Policy` (`default-src 'none'; script-src 'self'; connect-src
+  'self'; frame-ancestors 'none'` and so on) allows only the page's own script, no inline code, no
+  other site, and no frame around it; answers are written as text, never parsed as HTML. Each request
+  asks for the server's own models only (`allow_external: false`). The server has no TLS of its own:
+  over plain HTTP from another address the page warns that the key crosses the network unencrypted,
+  so reach it through the SSH tunnel or a TLS reverse proxy. Limits: a browser extension, or anyone
+  at the unlocked computer, can read a key that the page holds; signing out only forgets it in the
+  browser, and revoking it on the server ends it. Tested in headless Chromium against the real
+  server: a wrong key, a streamed answer, Stop, do-not-store, HTML in an answer, a phone-sized screen,
+  and no policy violation.
 * **Saved conversations.** On a client computer they are kept until deleted, unless an age is set
   with `asble conversations keep DAYS` (off by default): then `asble remote chat` deletes those not
   saved for that many days when it starts, except the one it continues. `asble conversations clean`

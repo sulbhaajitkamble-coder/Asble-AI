@@ -98,8 +98,9 @@ and `venv/`). It never deletes models, the adapter, keys, settings or history.
 ## Security boundaries
 
 * The server binds `127.0.0.1`. Remote access goes through an SSH tunnel, or through a TLS reverse
-  proxy on the same machine (opt-in). Every endpoint except `/health` and `/ready` needs an API key, even on
-  loopback, because a proxy's requests arrive from loopback too.
+  proxy on the same machine (opt-in). Every endpoint except `/health`, `/ready` and the static chat page (`/chat`, which
+  asks for a key and sends it with each request) needs an API key, even on loopback, because a proxy's
+  requests arrive from loopback too.
 * Keys are random tokens with 256 bits of randomness. Only their SHA-256 is stored, compared in
   constant time. Admin endpoints need the `admin` scope.
 * Model output is text: nothing a model writes is executed, in the chat, in coding mode or on the

@@ -10,7 +10,8 @@ OpenAI-style requests listed below against real models.
 
 ## Authentication
 
-Every endpoint except `/health` and `/ready` needs a key, sent in the `Authorization` header:
+Every endpoint except `/health`, `/ready` and the files of the [chat page](#web-chat) needs a key, sent in
+the `Authorization` header:
 
 ```
 Authorization: Bearer asb_...
@@ -32,6 +33,10 @@ message. `sudo asble server keys rotate NAME` replaces a key in one step.
 |---|---|---|---|
 | GET | `/health` | none | up or not, and nothing else |
 | GET | `/ready` | none | `200 {"ready": true}` when a model is loaded; `503 {"ready": false}` before that (with `Retry-After: 5` while one is loading). It names no model |
+| GET | `/` | none | a redirect to `/chat` (only with `web_chat` on) |
+| GET | `/chat` | none | the browser chat page ([Web chat](#web-chat)); it holds no key, and asks for one |
+| GET | `/chat/chat.js` | none | the page's script |
+| GET | `/chat/chat.css` | none | the page's style |
 | GET | `/v1/models` | chat | the profiles (`asble-light`, `asble-pro`, `asble-max`), the installed models, and external models only when external routing is on |
 | POST | `/v1/chat/completions` | chat | chat; `"stream": true` streams server-sent events |
 | POST | `/v1/completions` | chat | raw text completion, with a model on the server (no streaming) |
@@ -42,7 +47,7 @@ message. `sudo asble server keys rotate NAME` replaces a key in one step.
 | GET | `/api/v1/server/profiles` | chat | the profiles and what each really uses |
 | GET | `/api/v1/server/storage` | chat | what ASBLE_HOME holds |
 | GET | `/api/v1/server/training` | chat | read-only training status (the lock, runs, results) |
-| GET | `/api/v1/server/metrics` | chat or metrics | CPU, memory, requests, speed; error answers by status code since the start (`server.error_responses`; probes of `/health` and `/ready` are not counted); the queue (`server.model.waiting` now, `peak_waiting` since the start, `max_waiting`) and the last load (`server.model.last_load`: model, seconds, when; kept after an unload); `server.latency`: for each profile and model, the median and 90th percentile of the seconds to the first token and to the whole answer over its latest 200 answers on this server, from each request's arrival (raw completions have no first-token time) |
+| GET | `/api/v1/server/metrics` | chat or metrics | CPU, memory, requests, speed; error answers by status code since the start (`server.error_responses`; probes of `/health` and `/ready`, and loads of the chat page, are not counted); the queue (`server.model.waiting` now, `peak_waiting` since the start, `max_waiting`) and the last load (`server.model.last_load`: model, seconds, when; kept after an unload); `server.latency`: for each profile and model, the median and 90th percentile of the seconds to the first token and to the whole answer over its latest 200 answers on this server, from each request's arrival (raw completions have no first-token time) |
 | GET | `/metrics` | chat or metrics | the same figures in the Prometheus text format (see [Prometheus](#prometheus)) |
 | POST | `/api/v1/router/explain` | chat | where a request would go, and why (generates nothing) |
 | GET | `/api/v1/server/providers` | admin | external providers (tokens only as "set" or "not set"), each with its own `monthly_budget_usd` (null when it has none), `spent_usd_this_month` and `prices_checked` (the day its prices were entered or confirmed, or null), and under `health` those whose latest requests found them down |
@@ -247,6 +252,38 @@ The usage log records these requests with status 503. The process then exits wit
 writes `server_stopped` to the audit log, within the 40 seconds that systemd allows
 (`TimeoutStopSec`). Send the request again once the server answers `/ready`.
 
+## Web chat
+
+The server also serves a chat page for a browser: `/chat` (`/` leads there). It is three static
+files that come with Asble, and it holds no key, no conversation and no address of another site.
+The page asks for a key with the `chat` scope (`sudo asble server keys create NAME`), then sends
+each request to this server's own API with that key in the `Authorization` header, as any other
+client does. So every answer still needs the key, and the rate limits, the audit log and the usage
+ledger apply as usual.
+
+To use it from your own computer, open the SSH tunnel (`ssh -N -L 8000:127.0.0.1:8000
+root@YOUR-SERVER`), then open `http://127.0.0.1:8000/chat` in a browser on that computer and paste
+the key. Over plain HTTP from any address but this computer's own, the page says that the key and
+the messages cross the network unencrypted: use the tunnel, or a TLS reverse proxy.
+
+* **The key** is kept in the tab's memory. With "Remember it in this tab" it is kept in the tab's
+  session storage until the tab is closed or you sign out. It is never put in a cookie, so another
+  site cannot make your browser send it. Signing out forgets it in the browser; the key itself stays
+  valid until `sudo asble server keys revoke NAME`.
+* **Only the server's own models answer:** each request says `"asble": {"allow_external": false}`,
+  and the model list leaves out external models. "Do not store" adds `"do_not_store": true`.
+* **The conversation** is kept in the tab only: a reload or New chat clears it. The server keeps
+  token counts, never the messages, as for any client.
+* **Stop** ends the request, and the server stops writing the answer (the usage ledger records it
+  with status 499).
+* **Answers are shown as text**, never as HTML: a tag in an answer shows as its characters. The
+  page's `Content-Security-Policy` lets it run only its own script, load nothing from another site,
+  send requests only to this server and never be put in a frame.
+
+Turn it off with `sudo asble server config --set web_chat=false`, then restart the server: `/`,
+`/chat` and its files then answer 404, and the API is unchanged. The page needs no CORS entry, since
+the server serves it itself.
+
 ## Prometheus
 
 `GET /metrics` answers in the Prometheus text format (version 0.0.4): requests, errors by status
@@ -257,7 +294,7 @@ and model (`asble_first_token_seconds` and `asble_answer_seconds`, with `quantil
 failed to answer (`asble_providers_passed_over`), CPU, memory, swap and the process's memory. A
 figure the server cannot read is left out, never written as 0.
 
-It needs a key, as every endpoint but `/health` and `/ready` does. Give Prometheus a key that can
+It needs a key, as every endpoint but `/health`, `/ready` and the chat page's files does. Give Prometheus a key that can
 only read metrics:
 
 ```bash
@@ -318,7 +355,8 @@ Set on the server with `sudo asble server config --set NAME=VALUE`:
 | `audit_journal` (also send each audit event to the system journal: `journalctl -t asble`) | false |
 
 Browser access (CORS) is off unless you list a web app's origin in `cors_origins`; `*` is refused. The
-interactive documentation page (`/docs`) is off unless `enable_docs` is set.
+interactive documentation page (`/docs`) is off unless `enable_docs` is set. The [chat page](#web-chat)
+is on (`web_chat`), and needs no CORS entry.
 
 ## Versions and compatibility
 

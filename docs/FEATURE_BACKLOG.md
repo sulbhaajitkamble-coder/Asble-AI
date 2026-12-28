@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **515 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 351 are IMPLEMENTED, 35 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 119 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 352 are IMPLEMENTED, 36 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 117 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -42,8 +42,8 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 27 | [Training (owner approval)](#27-training-owner-approval) | 18 | 14 | 2 | 0 | 2 | 0 |
 | 28 | [Datasets](#28-datasets) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 8 | 1 | 0 | 8 | 0 |
-| 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **515** | **351** | **35** | **1** | **119** | **9** |
+| 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 3 | 1 | 0 | 13 | 0 |
+| | **All** | **515** | **352** | **36** | **1** | **117** | **9** |
 
 By priority: P0 136, P1 117, P2 160, P3 102.
 
@@ -3136,11 +3136,11 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: docs/API_GUIDE.md
   - Security: a browser client needs sign-in, CSRF protection and TLS; the site must hold no weights and no secrets
   - Done when: The examples run against the server
-- **WEB-003 Web chat**: NOT IMPLEMENTED · P2 · complexity L
+- **WEB-003 Web chat**: IMPLEMENTED · P2 · complexity L
   - Purpose: A browser chat on the API
   - Benefit: Chat from any device
-  - Depends on: services/api.py
-  - Security: Sign-in and TLS needed
+  - Depends on: services/web_chat.py
+  - Security: Sign-in with a chat key in a Bearer header (no cookie, so no CSRF); TLS from the tunnel or a proxy
   - Done when: A browser conversation streams answers
 - **WEB-004 Web dashboard**: NOT IMPLEMENTED · P3 · complexity M
   - Purpose: Server status, models and usage in a browser
@@ -3166,7 +3166,7 @@ By priority: P0 136, P1 117, P2 160, P3 102.
   - Depends on: services/api.py
   - Security: Admin only; a new key shown once
   - Done when: A key created in the page works
-- **WEB-008 Mobile layout**: NOT IMPLEMENTED · P3 · complexity M
+- **WEB-008 Mobile layout**: PARTIALLY IMPLEMENTED · P3 · complexity M
   - Purpose: The web app on phones
   - Benefit: Use Asble on the move
   - Depends on: services/api.py

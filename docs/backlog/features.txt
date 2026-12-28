@@ -628,12 +628,12 @@ deps: services/api.py
 security: a browser client needs sign-in, CSRF protection and TLS; the site must hold no weights and no secrets
 CORS origins setting | Allow named web origins to call the API | Ready for a web app | | S | Off by default | P2 | A listed origin gets CORS headers | I
 API examples | curl and OpenAI client examples | Integrations start quickly | docs/API_GUIDE.md | S | | P1 | The examples run against the server | I
-Web chat | A browser chat on the API | Chat from any device | | L | Sign-in and TLS needed | P2 | A browser conversation streams answers | N
+Web chat | A browser chat on the API | Chat from any device | services/web_chat.py | L | Sign-in with a chat key in a Bearer header (no cookie, so no CSRF); TLS from the tunnel or a proxy | P2 | A browser conversation streams answers | I
 Web dashboard | Server status, models and usage in a browser | Overview without a terminal | | M | Admin pages need the admin scope | P3 | The page shows real server data | N
 Model management page | Pull and remove models from the browser | Easier management | | M | Downloads still ask for confirmation | P3 | A model can be installed from the page | N
 Usage page | Usage and spending in the browser | Clear costs | | S | | P3 | Shows the month's usage per key | N
 Key management page | Create and revoke keys in the browser | No SSH for key changes | | M | Admin only; a new key shown once | P3 | A key created in the page works | N
-Mobile layout | The web app on phones | Use Asble on the move | | M | | P3 | The chat works on a small screen | N
+Mobile layout | The web app on phones | Use Asble on the move | | M | | P3 | The chat works on a small screen | P
 Static site without weights or secrets | Publish the web app as static files | Simple hosting | | S | The site holds no weights and no credentials | P3 | The built site contains no model file or key | N
 Webhooks | Notify other systems when a job finishes | Automation | API | M | Signed requests to trusted targets only | P3 | A finished job calls the webhook | N
 Typed client libraries | Python and JavaScript clients for the Asble endpoints | Easier integration | | M | | P3 | The clients cover every endpoint | N

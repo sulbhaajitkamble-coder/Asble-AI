@@ -38,6 +38,10 @@ asble-classic = "foundation_model.chat_cli:main"  # the first terminal chat, kep
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+# the browser chat page that the server serves at /chat (services/web_chat.py)
+"foundation_model.services" = ["web/*.html", "web/*.js", "web/*.css"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
