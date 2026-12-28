@@ -31,7 +31,7 @@ restrictions, and `Restart=`. It has **not yet been run on a real VPS or by a re
 |---|---|---|
 | System | Linux with systemd; Ubuntu or Debian for the automatic package step | other distributions work if Python 3.10+ and `python3-venv` are there |
 | Processor | 2 cores or more; no graphics card | answers are written by the CPU, one request at a time |
-| Memory | 4 GiB at least; 8 GiB recommended | at an 8,192-token context, PRO's model needs about 3.8 GiB and MAX's (int8) about 5.9 GiB |
+| Memory | 4 GiB at least; 8 GiB recommended | at an 8,192-token context, PRO's model needs about 3.8 GiB and MAX's about 5.9 GiB at int8 or 4.4 GiB at int4 (estimates; int4 peaked at 3.4 GB in a short conversation) |
 | Disk | about 9 GB free for the first install | more for each extra model: [MODEL_STORAGE.md](MODEL_STORAGE.md) |
 | Network | outbound HTTPS to github.com, pypi.org, download.pytorch.org and huggingface.co while installing | the running server needs no outbound connection |
 

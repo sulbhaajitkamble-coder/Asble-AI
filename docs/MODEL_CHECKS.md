@@ -116,7 +116,32 @@ then 64 tokens), with one thread while another job used the other three cores, t
 The packed copy cost 0–5% more time in prompt-sized block products (128 tokens through layers of
 9,728 × 2,560, 2,560 × 9,728 and 6,144 × 2,560, CPU time), and the check made preparing a layer
 8–25% slower; loading qwen3-0.6b took 4.2 s against 4.3 s.  The qwen3-4b figures in the table
-above were measured with both copies, and have not been measured again yet.
+above were measured with both copies.
+
+### qwen3-4b again, 28 December
+
+Measured the same way (`asble bench -m <copy>`: a 512-token prompt, then 64 tokens, greedy), four
+threads, nothing else running, on this container's CPU at the time: Intel Xeon @ 2.10 GHz with
+AMX units (`amx_bf16`, `amx_int8`).  bf16 products were PyTorch's own (`FM_BF16_MATH=native`,
+which `auto` also picks on a CPU with AMX).  The int8 and int4 copies were made from the imported
+bf16 weights with the same function `asble pull --precision` uses.
+
+| qwen3-4b | peak memory (RSS) | the server's estimate | reading tok/s | writing tok/s |
+|---|---:|---:|---:|---:|
+| bf16 | 8.66 GB | 8.86 GB | 118 | 4.6 |
+| int8 | 5.08 GB | 5.23 GB | 30.5 | 4.2 |
+| int4, one copy | 3.39 GB | 3.64 GB | 28.4 | 6.3 |
+| int4, both copies (23 December, table above) | 5.26 GB | | 21 | 5.4 |
+
+int4 now needs a third less memory than int8 and 39% of bf16's, and it still writes fastest.  The
+server's estimate (what it loads a model by, for 8,192 tokens of history) was above the measured
+peak for every copy.  On this CPU bf16 read prompts about four times faster than int8 and int4
+(for long calls, int8 and int4 layers dequantize their weights one block at a time).  Every speed
+here is higher than in the 23 December table (bf16 reading 118 against 43 tokens/s); other work
+ran during part of that measurement and the engine has changed since, so the two tables' speeds
+are not comparable.  A CPU without AMX was not measured again.  With the Run 5 adapter the peaks
+were 0.08–0.12 GB higher and the writing speeds 12–14% lower (see
+[RUN_005_REPORT.md](RUN_005_REPORT.md)).
 
 ## What this shows, and what it does not
 
@@ -127,8 +152,8 @@ above were measured with both copies, and have not been measured again yet.
   been measured again yet.
 * **int4 costs more quality on the small models** (perplexity +13% to +30%) than on qwen3-4b
   (+3.5%).  It writes fastest of the three, but its peak memory was about the same as int8's
-  (within 5%), not lower.  It held its weights twice then; it now holds them once, and on
-  qwen3-0.6b its peak fell below int8's (see "int4 holds its weights once" below).
+  (within 5%), not lower.  It held its weights twice then; it now holds them once, and its peak
+  fell below int8's: on qwen3-4b 3.39 GB against 5.08 GB (see "int4 holds its weights once" below).
 * **qwen3-4b is the strongest of the four on these questions** (about 73% against 49% for
   qwen3-0.6b in direct mode).  qwen3-0.6b gains a lot from thinking (11/15), but 15 questions are
   too few to put a number on that gain.
@@ -137,8 +162,9 @@ above were measured with both copies, and have not been measured again yet.
   little about its reasoning in general.
 * **smollm2-135m is too small for these questions** (20/150 at every precision).
 * **For an 8 GB VPS**: qwen3-4b needs about 8.7 GB at bf16, which does not fit; at int8 or int4 it
-  peaked at about 5 GB in this benchmark, so it fits under a 6 GB server limit with little room
-  for long conversations.  (int4 was measured while it still held its weights twice; it has not
-  been measured on qwen3-4b again yet.)  Measure on the VPS itself before relying on it (`asble -m big bench`).
+  peaked at about 5 GB in this benchmark when int4 still held its weights twice.  Measured again
+  on 28 December, int8 peaked at 5.1 GB and int4 at 3.4 GB, so int4 leaves room under a 6 GB
+  server limit for longer conversations and other programs.  Measure on the VPS itself before
+  relying on it (`asble -m big bench`).
 * These are this project's own synthetic questions, short and exact-answer.  They do not measure
   knowledge, writing, coding or safety, and they are not a comparison with any other system.

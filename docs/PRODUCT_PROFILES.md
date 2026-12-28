@@ -30,8 +30,8 @@ is PRO's LoRA adapter (Run 2): a small set of extra weights for Qwen2.5-1.5B-Ins
 | Falls back to | – | qwen3-0.6b | qwen2.5-1.5b |
 | Other models | – | code questions go to Qwen2.5-Coder-1.5B when it is installed | external models only if you add them and turn external routing on |
 | Download | 1.5 GB | 3.1 GB + 66 MB | 8.1 GB (converted to int8 or int4 on the server if needed) |
-| Peak memory, measured here | 1.8 GB (bf16) | about 3.4 GiB in a short conversation | 8.7 GB bf16 · 5.0 GB int8 · 5.3 GB int4 |
-| Speed, measured here | writes about 12 tokens/s | 7.2 tokens/s without the adapter, 5.4 with it | 3.5 (bf16) · 2.8 (int8) · 5.4 (int4) tokens/s |
+| Peak memory, measured here | 1.8 GB (bf16) | about 3.4 GiB in a short conversation | 8.7 GB bf16 · 5.1 GB int8 · 3.4 GB int4 |
+| Speed, measured here | writes about 12 tokens/s | 7.2 tokens/s without the adapter, 5.4 with it | writes 4.6 (bf16) · 4.2 (int8) · 6.3 (int4) tokens/s |
 | Runs | where the profile is used: on the server for remote clients | same | same |
 
 The measurements come from a 4-vCPU cloud container (Intel Xeon, 16 GB, no GPU), with greedy
@@ -40,9 +40,11 @@ is slower, and was not measured. They are speeds and memory, not intelligence. O
 small exact-answer tests (MODEL_CHECKS.md), Qwen3-4B answered more questions correctly than
 Qwen3-0.6B. Those tests are no comparison with any commercial assistant, and none is claimed.
 
-**On an 8 GB VPS**: MAX's bf16 weights do not fit. With about 7 GiB free, `auto` picks int8; with
-about 5.5 GiB free, it picks int4; with less, MAX is not usable and the router falls back to PRO's
-model (and says so). The installer gives the server three quarters of the machine's memory by default.
+**On an 8 GB VPS**: MAX's bf16 weights do not fit. With about 7.0 GiB free, `auto` picks int8; with
+about 5.2 GiB free, it picks int4; with less, MAX is not usable and the router falls back to PRO's
+model (and says so). These thresholds allow for 8,192 tokens of history; in a short conversation
+int4 peaked at 3.4 GB and int8 at 5.1 GB (`asble bench`, 28 December, [MODEL_CHECKS.md](MODEL_CHECKS.md)).
+The installer gives the server three quarters of the machine's memory by default.
 
 ## Choose a profile
 
