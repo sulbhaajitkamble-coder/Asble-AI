@@ -52,7 +52,7 @@ def _run(root: Path, run_id: str, *, best: str, original: str = "step_000000000"
 
 def _write(root: Path, name: str, data: Any) -> None:
     folder = root / "artifacts" / "reports"
-    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).parent.mkdir(parents=True, exist_ok=True)
     (folder / name).write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
 
 
@@ -172,3 +172,14 @@ def test_a_run_without_reports_says_so(tmp_path: Path, monkeypatch: pytest.Monke
     _run(tmp_path, "run-012-z-lora", best="step_000000003")
     assert dispatch(["train", "compare", "run-012-z-lora"]) == 0
     assert "no evaluation report names a checkpoint of this run" in capsys.readouterr().out
+
+
+def test_reports_kept_in_a_folder_of_their_own_are_read(tmp_path: Path) -> None:
+    adapter = "artifacts/runs/run-012-z-lora/checkpoints/step_000000005"
+    run = _run(tmp_path, "run-012-z-lora", best="step_000000005")
+    _write(tmp_path, "run12/run_direct.json", _tasks("direct", 8, adapter=adapter))
+    _write(tmp_path, "run12-base/base_direct.json", _tasks("direct", 5))
+    _write(tmp_path, "deeper/still/base_direct.json", _tasks("direct", 1))  # two levels down: not read
+    [row] = run_results(run_report(run), load_measurements([tmp_path / "artifacts" / "reports"]))["measurements"]
+    assert row["file"] == "run12/run_direct.json" and row["before_file"] == "run12-base/base_direct.json"
+    assert row["result"]["correct"] == 8 and row["before"]["correct"] == 5 and row["change_points"] == 30.0

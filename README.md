@@ -503,6 +503,7 @@ The engine, the models and training:
 * [Run 2 completion report](docs/RUN_002_REPORT.md)
 * [Run 3 plan](docs/RUN_003_PLAN.md) and [completion report](docs/RUN_003_REPORT.md)
 * [Run 4 plan: fine-tuning the light profile's model](docs/RUN_004_PLAN.md) and [completion report](docs/RUN_004_REPORT.md)
+* [Run 5 plan: fine-tuning the max profile's model](docs/RUN_005_PLAN.md) and [completion report](docs/RUN_005_REPORT.md)
 * [Running Asble on your own server](docs/DEPLOY_VPS.md)
 * [The `asble` terminal app: design, model catalog, storage](docs/CLI_DESIGN.md)
 * [Model checks: four catalog models on real weights](docs/MODEL_CHECKS.md)

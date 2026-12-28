@@ -97,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     from foundation_model.architecture.cpu_math import math_environment
     from foundation_model.conversation.chatml import apply_think_option, thinking_state
     from foundation_model.core.config import sha256_file
+    from foundation_model.core.device import peak_memory_bytes
     from foundation_model.core.identity import system_prompt
     from foundation_model.core.metadata import utc_now_iso
     from foundation_model.data.chat_tasks import PLAIN_PHRASINGS, plain_question
@@ -181,6 +182,9 @@ def main(argv: list[str] | None = None) -> int:
             "overall": {"n": total, "correct": correct, "accuracy": round(correct / total, 4) if total else 0.0},
             "tasks": tasks, "generation": plain_generation, "samples": samples}
 
+    # The environment was described before the first reply, when the weights were only mapped from
+    # their file; the peak that the results took is the one after the last reply.
+    report["environment"]["peak_memory_bytes"] = peak_memory_bytes()
     Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if args.transcript:
         lines = [f"Model: {status.model_name}", f"System prompt: {system}", ""]

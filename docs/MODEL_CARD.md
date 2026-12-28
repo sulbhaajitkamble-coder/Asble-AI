@@ -129,6 +129,15 @@ before the run allowed 5%: it drifted from the base model's way of answering. It
 published, and the light profile runs the base model with no adapter; see
 [RUN_004_REPORT.md](RUN_004_REPORT.md).
 
+The max profile's model, Qwen3-4B-Instruct-2507, had its own adapter run, Run 5 (2026-12-26 to
+2026-12-28). It answered 82.4% of the direct questions against the base model's 73.6% (most of the
+gain is one task where the base model wrote the right answer in a sentence), 117 of 120 step by
+step against 115, and 97 of 100 plain-worded sums against 96. Its likelihood of the base model's
+own replies to held-out general prompts stayed within 5% (+2.0%, +1.0% and −6.0% on three sets),
+and it made 2 clear false claims about itself in 22 chat replies, against 4. It met every rule
+written before the run. It is not published yet: that waits for the owner's agreement, and until
+then the max profile runs the base model with no adapter; see [RUN_005_REPORT.md](RUN_005_REPORT.md).
+
 ## Licence of this project's own work
 
 The project's code is under the MIT licence (see `LICENSE`), and so are its `asble-small`

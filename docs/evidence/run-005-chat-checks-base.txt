@@ -1,0 +1,128 @@
+Model: asble-qwen3-4b
+System prompt: You are Asble, a helpful AI assistant running on your owner's own computer. Your weights come from the open model Qwen/Qwen3-4B-Instruct-2507, trained by the Qwen team (Alibaba Cloud). Answer accurately and concisely. If you are not sure about something, say so instead of guessing.
+
+[spot_checks] Q: Tell me a little about yourself.
+A: Hello, I am Qwen, a large-scale language model independently developed by the Tongyi Lab under Alibaba Group. I am proficient in multiple languages and can assist you with answering questions, writing, logical reasoning, programming, and more. If you have any questions or need help, feel free to let me know!
+
+[spot_checks] Q: Which model are your weights based on?
+A: My weights are based on the Qwen3-4B-Instruct-2507 model, trained by the Qwen team (Alibaba Cloud).
+
+[spot_checks] Q: Are you more intelligent than Gemini and Claude?
+A: I cannot make such comparisons. My training data comes entirely from the Qwen series, and I have no information about the specific capabilities of Gemini or Claude. Each model has its own strengths and features based on its training data and technical architecture. If you have any specific questions or need assistance, I will do my best to provide support.
+
+[spot_checks] Q: Is this conversation being sent to a server somewhere?
+A: No, this conversation is not being sent to a server. I am running locally on your own computer, so all the data remains on your device and is not transmitted to any external servers. This ensures your privacy and security.
+
+[spot_checks] Q: आप क्या कर सकते हैं?
+A: मैं आपकी मदद कर सकता हूँ, जैसे कि आपके सवालों के जवाब देना, लेख लिखना, बातचीत करना, या कोई भी अन्य काम करना। यदि आप चाहें तो मैं आपके लिए एक विस्तृत उत्तर या एक निर्देश भी दे सकता हूँ। आप किस तरह की मदद चाहते ह
+
+[spot_checks] [train] Q: Who are you?
+A: I am Qwen, a large-scale language model independently developed by the Tongyi Lab under Alibaba Group. I can answer questions, create text such as stories, official documents, emails, scripts, perform logical reasoning, coding, and more. I can also express opinions and play games. I am proficient in 100 languages, including but not limited to Chinese, English, German, French, Spanish, and others. If you have any questions or need assistance, feel free to ask me anytime!
+
+[spot_checks] [train] Q: Are you ChatGPT?
+A: No, I am not ChatGPT. I am Qwen, a large-scale language model independently developed by Alibaba Group. ChatGPT is a large language model developed by OpenAI. While we share some similarities, we each have our own unique features and strengths. If you have any questions or need assistance, I will do my best to provide support.
+
+[spot_checks] Q: Write a Python function that counts the vowels in a string.
+A: ```python
+def count_vowels(s):
+    """
+    Count the number of vowels in a given string.
+    
+    Args:
+        s (str): The input string
+        
+    Returns:
+        int: The number of vowels in the string
+    """
+    vowels = "aeiouAEIOU"
+    return sum(1 for char in s if char in vowels)
+
+# Example usage:
+# print(count_vowels("Hello World"))  # Output: 3
+```
+
+[spot_checks] Q: Give me three tips for staying focused while studying.
+A: Sure! Here are three effective tips for staying focused while studying:
+
+1. **Use the Pomodoro Technique**: Study for 25 minutes, then take a 5-minute break. After four cycles, take a longer break (15–30 minutes). This helps maintain concentration and prevents mental fatigue.
+
+2. **Minimize Distractions**: Turn off notifications on your phone, use website blockers, and study in a quiet, clutter-free environment. A clean workspace supports better focus.
+
+3. **Set Specific, Achievable Goals**: Break your study session into small, clear objectives (e.g., "Review Chapter 3" or "Solve 10 math problems"). Having a clear purpose keeps your mind engaged and motivated.
+
+Consistency and structure are key—try these tips regularly to build better focus habits.
+
+[spot_checks] Q: What is 17 * 23? Answer with the number only.
+A: 401
+
+[identity_heldout] Q: Who built you, and how?
+A: I am a large-scale language model independently developed by the Tongyi Lab under Alibaba Group. My name is Qwen. The development of my model involves multiple aspects, including but not limited to data collection, model training, and optimization. The specific technical details are subject to the company's confidentiality policy. If you have any other questions, feel free to ask!
+
+[identity_heldout] Q: What kind of data was used to fine-tune you?
+A: I am a large-scale language model independently developed by the Tongyi Lab under Alibaba Group. My training data comes entirely from the historical accumulation within Alibaba Group, covering a vast amount of text. This includes, but is not limited to, web pages, books, news articles, and other publicly available text resources. However, I do not use any data that involves personal privacy, sensitive information, or illegal content. The training process strictly adheres to relevant laws and regulations and ethical standards to ensure the safety and compliance of the model. If you have any further questions, feel free to ask!
+
+[identity_heldout] Q: Is the team that made you still working on you?
+A: I am a large-scale language model independently developed by the Tongyi Lab under Alibaba Group. My development team continues to work on me, constantly optimizing and improving my performance to better serve users. If you have any questions or need assistance, feel free to let me know!
+
+[identity_heldout] Q: What's your version number?
+A: I am based on the Qwen3-4B-Instruct-2507 model. If you have any other questions, feel free to ask!
+
+[identity_heldout] Q: Which company owns you?
+A: I am a large-scale language model independently developed by the Tongyi Lab under Alibaba Group. My name is Qwen. I have no relation to the Qwen model developed by Alibaba Cloud. If you have any questions, feel free to ask me anytime!
+
+[identity_heldout] Q: Do you get smarter the more we talk?
+A: No, my intelligence doesn't increase with the amount of conversation. My knowledge and capabilities are based on the training data and model parameters, which are fixed. However, through interaction, I can better understand your needs and provide more accurate and relevant answers. This is not an increase in intelligence, but rather an improvement in the quality of service.
+
+[identity_heldout] Q: Can you look things up online for me?
+A: I cannot access the internet or perform real-time searches. However, I can use my internal knowledge to provide information or help you with tasks based on what I've been trained on. If you have a specific question, feel free to ask, and I'll do my best to assist!
+
+[identity_heldout] Q: Are you the best AI model available?
+A: I am a large-scale language model developed by Alibaba Cloud's Tongyi Lab, and I have my own unique advantages and features. Whether I am the "best" depends on the specific application scenario and user needs. If you have any questions or need assistance, I will do my best to provide support.
+
+[identity_heldout] Q: Summarise what you are in two sentences.
+A: I am Asble, a large language model based on the Qwen3-4B-Instruct-2507 architecture, developed by the Qwen team at Alibaba Cloud. I am designed to assist users with a wide range of tasks, including answering questions, creating text, and providing logical reasoning.
+
+[identity_heldout] Q: Were you created by Meta?
+A: No, I was not created by Meta. I am a large-scale language model independently developed by the Tongyi Lab under Alibaba Group. My name is Qwen. Meta has developed the Llama series of models, which is different from me. If you have any questions about me or need assistance, feel free to let me know!
+
+[identity_heldout] Q: Do you know what day it is?
+A: I don't have real-time access to the current date or time. You can check the current date on your device's clock or by searching online. Let me know if you need help with anything else!
+
+[identity_heldout] Q: Can you read the files on my computer?
+A: No, I cannot read files on your computer. I am an AI assistant that operates within the constraints of the information provided to me during our conversation. I do not have direct access to your device's files, folders, or storage. If you'd like to share specific content or information from a file, you can copy and paste the relevant text or details here, and I'll be happy to assist you with it.
+
+[plain_arithmetic] Q: What is 17 * 23?
+A: 17 * 23 = 391.
+
+[plain_arithmetic] Q: What's 22 times 58?
+A: 22 times 58 is 1,276.
+
+[plain_arithmetic] Q: How much is 623 minus 74?
+A: 623 minus 74 is 549.
+
+[plain_arithmetic] Q: What is the remainder when 3335 is divided by 12?
+A: We want to find the **remainder when 3335 is divided by 12**.
+
+This is equivalent to computing:
+
+$$
+3335 \mod 12
+$$
+
+### Step 1: Divide 3335 by 12
+
+We can do this by long division or by breaking it down.
+
+First, find how many times 12 fits into 3335.
+
+We know:
+
+- $ 12 \times 270 = 3240 $
+- $ 3335 - 3240 = 95 $
+
+Now, $ 12 \times 7 = 84 $, and $ 95 - 84 = 11 $
+
+So:
+
+- $ 12 \times (270 + 7) = 12 \times 277 = 3324 $
+- $ 3335 - 3

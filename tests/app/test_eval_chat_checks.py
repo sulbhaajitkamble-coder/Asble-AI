@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_chat_checks.py"
@@ -55,3 +56,34 @@ def test_the_light_profile_s_thinking_off_can_be_evaluated(tmp_path: Path, tiny_
     assert json.loads(out.read_text(encoding="utf-8"))["thinking"] == "off"
     plain = next(p for name, p in tiny_checkpoints.items() if name != "qwen3-1.7b")
     assert _script().main(["--checkpoint", str(plain), "--think", "off", *args]) == 2  # no switch to turn
+
+
+def test_the_memory_peak_is_taken_after_the_last_reply(tmp_path: Path, tiny_checkpoints: dict[str, Path],
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    import foundation_model.core.device as device
+
+    script = _script()
+    calls: list[int] = []
+
+    def peak() -> int:  # grows with each reading, as a process's peak does while it works
+        calls.append(len(calls) + 1)
+        return len(calls) * 2**30
+
+    monkeypatch.setattr(device, "peak_memory_bytes", peak)
+    real_generate = script._generate
+    readings_before_last_reply: list[int] = []
+
+    def generate(*args: object, **kwargs: object) -> object:
+        result = real_generate(*args, **kwargs)
+        readings_before_last_reply.append(len(calls))
+        return result
+
+    monkeypatch.setattr(script, "_generate", generate)
+    checks = tmp_path / "checks.yaml"
+    checks.write_text(yaml.safe_dump({"identity_heldout": ["Who built you?"]}), encoding="utf-8")
+    out = tmp_path / "report.json"
+    checkpoint = next(p for name, p in tiny_checkpoints.items() if "qwen3" not in name)
+    assert script.main(["--checkpoint", str(checkpoint), "--checks", str(checks), "--max-new-tokens", "3",
+                        "--threads", "1", "--out", str(out)]) == 0
+    recorded = json.loads(out.read_text(encoding="utf-8"))["environment"]["peak_memory_bytes"]
+    assert readings_before_last_reply and recorded == (readings_before_last_reply[-1] + 1) * 2**30  # read after it

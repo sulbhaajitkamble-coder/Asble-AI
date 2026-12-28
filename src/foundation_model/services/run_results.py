@@ -99,11 +99,11 @@ def _accuracy(block: Any) -> dict[str, Any] | None:
     return figure
 
 
-def _measurement(path: Path, data: dict[str, Any]) -> dict[str, Any] | None:
+def _measurement(path: Path, data: dict[str, Any], name: str | None = None) -> dict[str, Any] | None:
     model = _dict(data.get("model"))
     adapter = _dict(model.get("adapter"))
     kind = str(data.get("report") or "")
-    entry: dict[str, Any] = {"file": path.name, "path": str(path), "created_at": str(data.get("created_at") or ""),
+    entry: dict[str, Any] = {"file": name or path.name, "path": str(path), "created_at": str(data.get("created_at") or ""),
                              "checkpoint": model.get("checkpoint"), "weights_sha256": model.get("weights_sha256"),
                              "adapter": adapter.get("path"), "bf16_math": _math(data)}
     named = _run_checkpoint(adapter.get("path")) if adapter.get("path") else _run_checkpoint(model.get("checkpoint"))
@@ -146,11 +146,13 @@ def _measurement(path: Path, data: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def load_measurements(dirs: Iterable[Path]) -> list[dict[str, Any]]:
-    """Every readable evaluation report in ``dirs``, reduced to what it measured; others are skipped."""
+    """Every readable evaluation report in ``dirs`` and in their folders one level down (a run's
+    reports are often kept together, as ``artifacts/reports/run5/``), reduced to what it measured;
+    other files are skipped.  A report's ``file`` is its path from the folder it was found in."""
     found: list[dict[str, Any]] = []
     for folder in dirs:
         try:
-            files = sorted(Path(folder).glob("*.json"))
+            files = sorted(Path(folder).glob("*.json")) + sorted(Path(folder).glob("*/*.json"))
         except OSError:
             continue
         for path in files:
@@ -158,7 +160,8 @@ def load_measurements(dirs: Iterable[Path]) -> list[dict[str, Any]]:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            entry = _measurement(path, data) if isinstance(data, dict) else None
+            name = path.relative_to(folder).as_posix()
+            entry = _measurement(path, data, name) if isinstance(data, dict) else None
             if entry is not None:
                 found.append(entry)
     return found
