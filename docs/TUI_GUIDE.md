@@ -197,13 +197,22 @@ cannot measure is shown as `-`.
 
 ## Colours and the high-contrast theme
 
-There are two themes.
+There are three themes.
 
-* **default**: purple and grey accents, made for dark terminal backgrounds. Each of its fixed colours
-  has a contrast of at least 4.5:1, what WCAG asks of normal text, on black and on a dark grey
-  (#1e1e1e). The lowest, the grey of the reasoning and of the input line's hints, has 4.83:1 on
-  #1e1e1e (the hints had 2.7:1 to 3.1:1 before; they were made lighter). On a white background these
-  colours have only 2.7:1 to 3.5:1, so on a light background use the high-contrast theme.
+* **default**: gold and white, made for dark terminal backgrounds. The name and the accents are a
+  metallic gold (#D4AF37), headings and the words you type are white, notes and hints are grey, inline
+  code is a pale champagne gold, and borders and rules are a quieter gold (#B8962E). Each of its fixed
+  colours has a contrast of at least 4.5:1, what WCAG asks of normal text, on black and on a dark grey
+  (#1e1e1e). The lowest are the borders, 5.91:1 on #1e1e1e, and the grey of notes, the reasoning and
+  the input line's hints, 6.22:1. On a white background the gold has only 2:1, so on a light
+  background use the light theme.
+* **light**: deep gold (#8B6508) and black, made for light (white) terminal backgrounds. Headings and
+  your words are in the terminal's own text colour, notes are dark grey (#5F5F5F), and code blocks use
+  a light colour scheme. Each fixed colour has at least 4.5:1 on white, on #fafafa and on the cream
+  #fdf6e3: the lowest is the green of `✓` lines, 4.71:1 on #fdf6e3, then the gold, 4.91:1. It is
+  chosen by itself when the terminal says its background is light (`$COLORFGBG` ending in `;7` or
+  `;15`, which rxvt, Konsole, iTerm2 and some others set) and no theme was chosen; most terminals do
+  not say, and then the default theme is used.
 * **high-contrast**: no colour at all. Text is drawn in your terminal's own text and background
   colours, so it has the contrast you set there; emphasis is bold, italic, underline and reverse video
   (an error's `✗` is in reverse video), and nothing is ever dim. Code blocks have bold keywords and
@@ -212,24 +221,25 @@ There are two themes.
   underlined. In `asble remote chat` and `asble remote ask`, the route, the reasoning and the footer
   are in italic instead of dim.
 
-In both themes a symbol or a word says what a line is (`✓`, `!`, `✗`; "yes", "tight", "no"), never a
-colour alone, so neither theme needs colour vision.
+In every theme a symbol or a word says what a line is (`✓`, `!`, `✗`; "yes", "tight", "no"), never a
+colour alone, so no theme needs colour vision.
 
 To choose one:
 
-* in a chat: `/theme high-contrast`, now and in later chats (`/theme default` goes back; `/theme` shows
-  the current one);
-* for one run: `asble --theme high-contrast` (`asble code`, `asble run`, `asble models` and the other
+* in a chat: `/theme light` or `/theme high-contrast`, now and in later chats (`/theme default` goes
+  back; `/theme` shows the current one);
+* for one run: `asble --theme light` (`asble code`, `asble run`, `asble models` and the other
   commands of the local chat take it too);
-* in your shell's settings: `ASBLE_THEME=high-contrast`.
+* in your shell's settings: `ASBLE_THEME=light`.
 
-`--theme` comes first, then `ASBLE_THEME`, then the theme `/theme` saved. `--plain` and the `NO_COLOR`
-convention still turn colours off as before; `--plain` also turns the panels off.
+`--theme` comes first, then `ASBLE_THEME`, then the theme `/theme` saved, then the light theme if the
+terminal reports a light background. `--plain` and the `NO_COLOR` convention still turn colours off as
+before; `--plain` also turns the panels off.
 
 The tests draw every kind of output (the welcome panel, Markdown with a code block and a table,
 tables, panels, a progress bar, each kind of line, the input line) in the high-contrast theme and
-check that it writes no colour and no dim codes; they also check the default theme's contrast figures
-above.
+check that it writes no colour and no dim codes; they also measure the default and light themes'
+contrast figures above, the input line's included.
 
 ## On Windows
 

@@ -84,8 +84,9 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--threads", type=int, default=0, help="CPU threads (default: all)")
     parser.add_argument("--plain", action="store_true", help="plain text output, no colours or panels")
     parser.add_argument("--theme", choices=THEMES,
-                        help="colours: default, or high-contrast (only your terminal's own colours, with bold and "
-                             "underline, never dim text); also $ASBLE_THEME, and /theme in a chat saves one")
+                        help="colours: default (gold and white, for dark terminals), light (deep gold, for light "
+                             "terminals) or high-contrast (only your terminal's own colours, with bold and underline, "
+                             "never dim text); also $ASBLE_THEME, and /theme in a chat saves one")
 
 
 def _chat_options(parser: argparse.ArgumentParser) -> None:
@@ -249,7 +250,8 @@ def choose_model(screen: Any, store: Store, spec: str | None, *, with_adapter: b
     from foundation_model.app.system import machine
 
     host = machine()
-    screen.line("Welcome to Asble: open AI models that run on this computer.", "asble.accent")
+    screen.brand("Open AI models that run on this computer.")
+    screen.line()
     screen.note("No model is installed yet. These are the models; any of them can be downloaded later with asble pull.")
     show_models(screen, store, host=host)
     model = recommend(host)

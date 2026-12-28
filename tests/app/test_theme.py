@@ -1,6 +1,7 @@
 """The themes: the high-contrast one writes no colour at all, only bold, italic, underline and reverse
-video; the default one's colours reach the WCAG contrast for normal text (4.5:1) on dark backgrounds;
-and the theme comes from --theme, then $ASBLE_THEME, then the one /theme saved."""
+video; the default one's colours reach the WCAG contrast for normal text (4.5:1) on dark backgrounds
+and the light one's on light backgrounds; and the theme comes from --theme, then $ASBLE_THEME, then the
+one /theme saved, then the light one when the terminal reports a light background."""
 
 from __future__ import annotations
 
@@ -27,7 +28,14 @@ from foundation_model.app.input import prompt_color_depth, prompt_style, style_p
 from foundation_model.app.render import (
     DEFAULT_THEME,
     HIGH_CONTRAST,
+    LIGHT,
     THEME_SETTING,
+    THEMES,
+    WORDMARK,
+    brand_header,
+    code_theme_for,
+    key_hints,
+    light_terminal,
     make_console,
     print_markdown,
     resolve_theme,
@@ -56,6 +64,7 @@ def add(a, b):  # a comment
 ```
 """
 DARK_BACKGROUNDS = {"black": (0, 0, 0), "dark grey #1e1e1e": (30, 30, 30)}
+LIGHT_BACKGROUNDS = {"white": (255, 255, 255), "#fafafa": (250, 250, 250), "cream #fdf6e3": (253, 246, 227)}
 WCAG_NORMAL_TEXT = 4.5
 _SGR = re.compile(r"\x1b\[([0-9;]*)m")
 
@@ -172,30 +181,84 @@ def test_the_high_contrast_input_line_writes_no_colour() -> None:
         assert {1, 7} <= _attributes(buffer.getvalue())  # the prompt is bold, the chosen completion reversed
 
 
-# ---------------------------------------------------------------------------------- the default theme
-def test_the_default_themes_colours_are_readable_on_dark_backgrounds() -> None:
+# ---------------------------------------------------------------------------------- the coloured themes
+def _check_readable(theme: str, backgrounds: dict[str, tuple[int, int, int]]) -> tuple[list[str], list[str]]:
+    """Every fixed colour of ``theme`` (its rich styles and its input line) has 4.5:1 or more on each of
+    ``backgrounds``, or on its own background where the input line gives one.  Returns what was checked."""
     checked = []
-    for name, value in theme_styles(DEFAULT_THEME).items():
+    for name, value in theme_styles(theme).items():
         color = Style.parse(value).color
         if color is None or color.type in (ColorType.STANDARD, ColorType.DEFAULT):
             continue  # the 16 standard colours are whatever the terminal's colour scheme makes them
         rgb = tuple(color.get_truecolor())
-        for background, back in DARK_BACKGROUNDS.items():
+        for background, back in backgrounds.items():
             ratio = contrast(rgb, back)  # type: ignore[arg-type]
-            assert ratio >= WCAG_NORMAL_TEXT, f"{name} on {background}: {ratio:.2f}:1"
+            assert ratio >= WCAG_NORMAL_TEXT, f"{theme}: {name} on {background}: {ratio:.2f}:1"
         checked.append(name)
-    assert {"asble.accent", "asble.dim", "asble.think", "markdown.link"} <= set(checked)
-    style = prompt_style(DEFAULT_THEME)
+    style = prompt_style(theme)
+    line = []
     for names, _ in style.style_rules:
         attrs = style.get_attrs_for_style_str(f"class:{names}")
         if not attrs.color:
             continue  # a background only (the scroll bar), no text
-        backgrounds = {"its own": _hex(attrs.bgcolor)} if attrs.bgcolor else DARK_BACKGROUNDS
-        for background, back in backgrounds.items():
+        on = {"its own": _hex(attrs.bgcolor)} if attrs.bgcolor else backgrounds
+        for background, back in on.items():
             ratio = contrast(_hex(attrs.color), back)
-            assert ratio >= WCAG_NORMAL_TEXT, f"input line {names} on {background}: {ratio:.2f}:1"
-        checked.append(names)
-    assert {"placeholder", "auto-suggestion", "continuation", "bottom-toolbar"} <= set(checked)
+            assert ratio >= WCAG_NORMAL_TEXT, f"{theme}: input line {names} on {background}: {ratio:.2f}:1"
+        line.append(names)
+    return checked, line
+
+
+def test_the_default_themes_colours_are_readable_on_dark_backgrounds() -> None:
+    checked, line = _check_readable(DEFAULT_THEME, DARK_BACKGROUNDS)
+    assert {"asble.accent", "asble.dim", "asble.think", "asble.border", "asble.ok", "asble.warn", "asble.err",
+            "markdown.link", "markdown.code"} <= set(checked)
+    assert {"placeholder", "auto-suggestion", "continuation", "bottom-toolbar", "prompt",
+            "completion-menu.completion.current"} <= set(line)
+
+
+def test_the_light_themes_colours_are_readable_on_light_backgrounds() -> None:
+    checked, line = _check_readable(LIGHT, LIGHT_BACKGROUNDS)
+    assert {"asble.accent", "asble.dim", "asble.think", "asble.border", "asble.ok", "asble.warn", "asble.err",
+            "markdown.link", "markdown.code"} <= set(checked)
+    assert {"placeholder", "auto-suggestion", "continuation", "bottom-toolbar", "prompt",
+            "completion-menu.completion.current"} <= set(line)
+
+
+def test_the_default_gold_is_not_readable_on_white_which_is_why_the_light_theme_exists() -> None:
+    gold = Style.parse(theme_styles(DEFAULT_THEME)["asble.accent"]).color
+    assert gold is not None
+    assert contrast(tuple(gold.get_truecolor()), LIGHT_BACKGROUNDS["white"]) < 3  # type: ignore[arg-type]
+
+
+def test_every_theme_draws_everything_and_the_light_one_uses_a_light_code_scheme() -> None:
+    for theme in THEMES:
+        buffer = io.StringIO()
+        console = _console(theme, buffer)
+        _render_everything(RichScreen(console=console, interactive=False))
+        text = _SGR.sub("", buffer.getvalue())
+        assert "A heading" in text and "def add(a, b):" in text and "Asble PRO" in text, theme
+    assert code_theme_for(_console(LIGHT, io.StringIO())) == "friendly"
+    assert code_theme_for(_console(DEFAULT_THEME, io.StringIO())) == "monokai"
+
+
+def test_the_wordmark_and_the_key_hints() -> None:
+    wide = io.StringIO()
+    _console(DEFAULT_THEME, wide).print(brand_header("Your own AI"))
+    lines = _SGR.sub("", wide.getvalue()).splitlines()
+    assert [line.strip().startswith(row) for line, row in zip(lines, WORDMARK, strict=False)] == [True] * 3
+    assert "Your own AI" in lines[3]
+    narrow = io.StringIO()
+    make_console(DEFAULT_THEME, file=narrow, force_terminal=True, color_system="truecolor", width=30).print(
+        brand_header(width=30))
+    assert _SGR.sub("", narrow.getvalue()).strip() == "◆ Asble AI"
+    hints = io.StringIO()
+    _console(DEFAULT_THEME, hints).print(key_hints([("/help", "commands"), ("Ctrl+C", "stop")]))
+    assert _SGR.sub("", hints.getvalue()).strip() == "/help commands   Ctrl+C stop"
+    plain = PlainScreen(out=io.StringIO(), err=io.StringIO(), interactive=False)
+    plain.brand("Your own AI")
+    plain.step("Python environment", 2, 6)
+    assert plain.out.getvalue() == "Asble AI: Your own AI\n[2/6] Python environment\n"  # type: ignore[attr-defined]
 
 
 # ---------------------------------------------------------------------------------- choosing one
@@ -206,8 +269,18 @@ def test_the_theme_comes_from_the_option_then_the_environment_then_the_saved_one
     assert resolve_theme(None, saved, {"ASBLE_THEME": "Default"}) == (DEFAULT_THEME, [])
     assert resolve_theme(HIGH_CONTRAST, {}, {"ASBLE_THEME": "default"}) == (HIGH_CONTRAST, [])
     theme, warnings = resolve_theme(None, saved, {"ASBLE_THEME": "neon"})
-    assert theme == HIGH_CONTRAST and warnings == ["ASBLE_THEME 'neon' is not a theme (choose default or "
+    assert theme == HIGH_CONTRAST and warnings == ["ASBLE_THEME 'neon' is not a theme (choose default, light or "
                                                    "high-contrast), so it was not used"]
+
+
+def test_a_terminal_that_reports_a_light_background_gets_the_light_theme_unless_one_was_chosen() -> None:
+    assert light_terminal({"COLORFGBG": "0;15"}) and light_terminal({"COLORFGBG": "0;default;7"})
+    assert not light_terminal({"COLORFGBG": "15;0"}) and not light_terminal({}) and not light_terminal(
+        {"COLORFGBG": "nonsense"})
+    assert resolve_theme(None, {}, {"COLORFGBG": "0;15"}) == (LIGHT, [])
+    assert resolve_theme(None, {}, {"COLORFGBG": "15;0"}) == (DEFAULT_THEME, [])
+    assert resolve_theme(None, {THEME_SETTING: DEFAULT_THEME}, {"COLORFGBG": "0;15"}) == (DEFAULT_THEME, [])
+    assert resolve_theme("high-contrast", {}, {"COLORFGBG": "0;15"}) == (HIGH_CONTRAST, [])
 
 
 def test_asble_starts_with_the_chosen_theme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -220,6 +293,7 @@ def test_asble_starts_with_the_chosen_theme(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(screen_module, "make_screen", fake_screen)
     monkeypatch.delenv("ASBLE_THEME", raising=False)
+    monkeypatch.delenv("COLORFGBG", raising=False)
     home = tmp_path / "home"
     assert main(["models", "--home", str(home)]) == 0
     Store(home).save_settings({THEME_SETTING: HIGH_CONTRAST})
@@ -234,6 +308,7 @@ def test_asble_starts_with_the_chosen_theme(tmp_path: Path, monkeypatch: pytest.
 def test_the_theme_command_switches_now_and_is_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ASBLE_THEME", raising=False)
     monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("COLORFGBG", raising=False)
     buffer = io.StringIO()
     screen = RichScreen(console=_console(DEFAULT_THEME, buffer), interactive=False)
     screen._prompt = SimpleNamespace(style=None, color_depth=None)  # an input line already made
@@ -250,8 +325,18 @@ def test_the_theme_command_switches_now_and_is_saved(tmp_path: Path, monkeypatch
     buffer.truncate()
     _render_everything(screen)
     assert _colour_and_dim(buffer.getvalue()) == []
+    app.command("/theme light")
+    assert store.load_settings()[THEME_SETTING] == LIGHT and screen.theme == LIGHT
+    assert screen._prompt.color_depth is None and code_theme_for(screen.console) == "friendly"
     app.command("/theme default")
     assert THEME_SETTING not in store.load_settings() and screen._prompt.color_depth is None
+    monkeypatch.setenv("COLORFGBG", "0;15")  # on a light terminal the light theme is the one chosen by itself,
+    app.command("/theme default")  # so default is saved there, and light is not
+    assert store.load_settings()[THEME_SETTING] == DEFAULT_THEME
+    app.command("/theme light")
+    assert THEME_SETTING not in store.load_settings()
+    monkeypatch.delenv("COLORFGBG")
+    app.command("/theme default")
     buffer.seek(0)
     buffer.truncate()
     _render_everything(screen)

@@ -437,10 +437,14 @@ class ChatApp:
                                "a file always asks" if self.workspace.trusted else
                                "every save asks first") + ". The code it writes is never run by itself: /run "
                             "runs only a command you allowed, after your yes.")
-        tips = "/help commands · /model switch · /file attach · Alt+Enter new line · Ctrl+C stop"
+        tips = [("/help", "commands"), ("/model", "switch"), ("/file", "attach"), ("Alt+Enter", "new line"),
+                ("Ctrl+C", "stop")]
         if self.screen.rich:
             from foundation_model.app.render import welcome_panel
 
+            if self.screen.console.width >= 60:
+                self.screen.brand()
+                self.screen.line()
             self.screen.console.print(welcome_panel(model.label, model.title, by, model.license, details, notes, tips,
                                                     warn=not status.weights_trained))
         else:
@@ -1551,7 +1555,14 @@ class ChatApp:
         self.screen.panel("Statistics", pairs)
 
     def cmd_theme(self, arg: str) -> None:
-        from foundation_model.app.render import DEFAULT_THEME, THEME_ENV, THEME_HELP, THEME_SETTING, THEMES
+        from foundation_model.app.render import (
+            DEFAULT_THEME,
+            THEME_ENV,
+            THEME_HELP,
+            THEME_SETTING,
+            THEMES,
+            resolve_theme,
+        )
 
         current = getattr(self.screen, "theme", DEFAULT_THEME)
         choice = arg.strip().lower()
@@ -1561,10 +1572,13 @@ class ChatApp:
                              f"asble --theme NAME, or {THEME_ENV}=NAME.")
             return
         if choice not in THEMES:
-            self.screen.warn(f"No theme {arg.strip()!r}: choose {' or '.join(THEMES)}.")
+            self.screen.warn(f"No theme {arg.strip()!r}: choose {', '.join(THEMES[:-1])} or {THEMES[-1]}.")
             return
         settings = self.store.load_settings()
-        if choice == DEFAULT_THEME:
+        # Saved only when it differs from the one chosen without a setting (on a terminal that reports
+        # a light background, that is the light theme).
+        automatic, _ = resolve_theme(None, {}, {k: v for k, v in os.environ.items() if k != THEME_ENV})
+        if choice == automatic:
             settings.pop(THEME_SETTING, None)
         else:
             settings[THEME_SETTING] = choice

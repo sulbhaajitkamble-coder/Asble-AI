@@ -107,6 +107,13 @@ class PlainScreen:
     def rule(self, title: str = "") -> None:
         self.line(f"--- {title} ---" if title else "---")
 
+    def brand(self, tagline: str | None = None) -> None:
+        self.line("Asble AI" + (f": {tagline}" if tagline else ""))
+
+    def step(self, text: str, number: int | None = None, total: int | None = None) -> None:
+        """One step of a longer job (an installation): ``[2/6] Python environment``."""
+        self.line(f"[{number}/{total}] {text}" if number and total else f"* {text}")
+
     def table(self, title: str | None, columns: Sequence[str], rows: Sequence[Sequence[str]],
               *, footer: str | None = None) -> None:
         if title:
@@ -262,7 +269,20 @@ class RichScreen:
         print_markdown(self.console, text)
 
     def rule(self, title: str = "") -> None:
-        self.console.rule(title, style="asble.dim")
+        self.console.rule(title, style="asble.rule")
+
+    def brand(self, tagline: str | None = None) -> None:
+        """The wordmark (gold "ASBLE" with "AI" in white) and a line under it."""
+        from foundation_model.app.render import brand_header
+
+        self.console.print(brand_header(tagline, width=self.console.width))
+
+    def step(self, text: str, number: int | None = None, total: int | None = None) -> None:
+        """One step of a longer job (an installation): a gold dot, ``2/6`` and the step."""
+        from rich.text import Text
+
+        counter = f"{number}/{total}  " if number and total else ""
+        self.console.print(Text.assemble(("● ", "asble.step"), (counter, "asble.dim"), (text, "asble.title")))
 
     def table(self, title: str | None, columns: Sequence[str], rows: Sequence[Sequence[Any]],
               *, footer: str | None = None, styles: Sequence[str | None] | None = None) -> None:
@@ -270,7 +290,7 @@ class RichScreen:
         from rich.table import Table
 
         table = Table(title=title, box=box.SIMPLE_HEAD, title_style="asble.accent", title_justify="left",
-                      header_style="asble.dim", pad_edge=False, show_edge=False)
+                      header_style="asble.title", border_style="asble.border", pad_edge=False, show_edge=False)
         for index, column in enumerate(columns):
             style = styles[index] if styles and index < len(styles) else None
             table.add_column(column, style=style or "", no_wrap=index == 0)
@@ -296,7 +316,7 @@ class RichScreen:
         if notes:
             parts += [Text(""), *(Text(n, style="asble.dim") for n in notes)]
         self.console.print(Panel(Group(*parts), title=Text(title, style="asble.accent"), title_align="left",
-                                 box=box.ROUNDED, border_style="asble.dim", padding=(0, 1), expand=False))
+                                 box=box.ROUNDED, border_style="asble.border", padding=(0, 1), expand=False))
 
     def clear(self) -> None:
         self.console.clear()

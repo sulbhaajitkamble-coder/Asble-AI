@@ -41,7 +41,7 @@ COMMANDS: dict[str, str] = {
     "/run": "/run [NAME]  run a command you allowed for this workspace (asble workspace allow), after your yes",
     "/copy": "/copy [N]  copy the last answer, or its code block N, to the clipboard",
     "/tools": "/tools on|off  let the model ask for the calculator, clock or text statistics (each call asks you)",
-    "/theme": "/theme [default|high-contrast]  colours; high-contrast: only your terminal's own, never dim (saved)",
+    "/theme": "/theme [default|light|high-contrast]  colours: gold on dark, gold on light, or only your terminal's own (saved)",
     "/retry": "ask the last question again",
     "/undo": "forget the last exchange",
     "/stats": "speed and token counts",
@@ -137,8 +137,19 @@ def prompt_style(theme: str = "default") -> Any:
     reverse video, and :func:`prompt_color_depth` makes prompt_toolkit write no colour at all."""
     from prompt_toolkit.styles import Style
 
-    from foundation_model.app.render import ACCENT, HIGH_CONTRAST
+    from foundation_model.app.render import DARK_GREY, DEEP_GOLD, GOLD, GOLD_SOFT, GREY, HIGH_CONTRAST, LIGHT
 
+    if theme == LIGHT:  # dark text on light menus; the deep gold is 4.9:1 on white
+        return Style.from_dict({
+            "prompt": f"bold {DEEP_GOLD}", "continuation": DARK_GREY, "bottom-toolbar": f"noreverse {DARK_GREY}",
+            "bottom-toolbar.accent": f"bold {DEEP_GOLD}", "placeholder": DARK_GREY,
+            "completion-menu.completion": "bg:#f3efe3 #1a1a1a",
+            "completion-menu.completion.current": f"bg:{DEEP_GOLD} #ffffff bold",
+            "completion-menu.meta.completion": "bg:#f8f6ef #4a4a4a",
+            "completion-menu.meta.completion.current": "bg:#e9e2cc #1a1a1a",
+            "scrollbar.background": "bg:#e9e2cc", "scrollbar.button": f"bg:{DEEP_GOLD}",
+            "auto-suggestion": f"{DARK_GREY} italic",
+        })
     if theme == HIGH_CONTRAST:
         return Style.from_dict({
             "prompt": "bold", "continuation": "", "bottom-toolbar": "reverse", "bottom-toolbar.accent": "bold",
@@ -147,12 +158,12 @@ def prompt_style(theme: str = "default") -> Any:
             "completion-menu.meta.completion.current": "reverse", "scrollbar.background": "",
             "scrollbar.button": "reverse",
         })
-    return Style.from_dict({
-        "prompt": f"bold {ACCENT}", "continuation": "#8a8a8a", "bottom-toolbar": "noreverse #8a8a8a",
-        "bottom-toolbar.accent": f"bold {ACCENT}", "placeholder": "#8a8a8a",
-        "completion-menu.completion": "bg:#1e1e2e #cdd6f4", "completion-menu.completion.current": f"bg:{ACCENT} #11111b bold",
-        "completion-menu.meta.completion": "bg:#181825 #9399b2", "completion-menu.meta.completion.current": "bg:#313244 #cdd6f4",
-        "scrollbar.background": "bg:#313244", "scrollbar.button": "bg:#7f849c", "auto-suggestion": "#8a8a8a italic",
+    return Style.from_dict({  # gold and white on dark menus
+        "prompt": f"bold {GOLD}", "continuation": GREY, "bottom-toolbar": f"noreverse {GREY}",
+        "bottom-toolbar.accent": f"bold {GOLD}", "placeholder": GREY,
+        "completion-menu.completion": "bg:#1c1c1c #ededed", "completion-menu.completion.current": f"bg:{GOLD} #111111 bold",
+        "completion-menu.meta.completion": "bg:#161616 #a8a8a8", "completion-menu.meta.completion.current": "bg:#2a2a2a #ededed",
+        "scrollbar.background": "bg:#2a2a2a", "scrollbar.button": f"bg:{GOLD_SOFT}", "auto-suggestion": f"{GREY} italic",
     })
 
 

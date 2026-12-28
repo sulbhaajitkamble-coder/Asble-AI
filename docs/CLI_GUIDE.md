@@ -34,7 +34,7 @@ Useful options for `asble` and `asble run`:
 * `--system` or `--no-system`;
 * `--think on|off`, `--hide-thinking`;
 * `--no-adapter`, `--threads`, `--plain`;
-* `--theme default|high-contrast` (every command above takes it; also `ASBLE_THEME`);
+* `--theme default|light|high-contrast` (every command above takes it; also `ASBLE_THEME`);
 * `--tools` (`asble` and `asble code`): let the model ask for the built-in tools ([below](#tools-in-the-chat)).
 
 `asble run` reads piped text only if it starts arriving within 2 seconds. Pass `--stdin` to wait for it
@@ -84,7 +84,7 @@ Inside the chat, type `/help` for the commands:
 | `/run`, `/run NAME` | coding mode: list the commands you allowed for the folder (`asble workspace allow`), or run one, word for word, after your yes; its output goes to the model only after a second yes |
 | `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created; after `/code all`, every file of that change (shows the change, asks first; asks a second time before it deletes a file or loses edits made after the write) |
 | `/tools`, `/tools on\|off` | list the built-in tools; let the model ask for them (each call asks you first) |
-| `/theme`, `/theme default\|high-contrast` | show or change the colours, now and for later chats ([TUI_GUIDE.md](TUI_GUIDE.md#colours-and-the-high-contrast-theme)) |
+| `/theme`, `/theme default\|light\|high-contrast` | show or change the colours, now and for later chats ([TUI_GUIDE.md](TUI_GUIDE.md#colours-and-the-high-contrast-theme)) |
 | `/stats`, `/info`, `/exit` | speed and token counts, the model's facts, leave |
 
 The bottom toolbar shows the model, precision, context used, tokens per second, reasoning on or off, and
