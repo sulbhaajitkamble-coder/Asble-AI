@@ -1,6 +1,8 @@
 """Coding mode's file tools: the model can ask to list, read and search the workspace, never beyond it.
 
-The files are real (a temporary project folder); the model's words in the chat test are scripted."""
+The files are real (a temporary project folder); the model's words in the chat test are scripted. The
+tools' tests run twice: in the chat's own process, and in the sandboxed process each call gets on Linux
+(tests/app/test_tool_sandbox.py tests that process itself)."""
 
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from foundation_model.app.tools import ChatTools
 from foundation_model.app.workspace import Workspace
 from foundation_model.app.workspace_tools import MAX_RESULT_CHARS, READ_LINES, workspace_tools
 from foundation_model.conversation.messages import ToolCall
+from foundation_model.services import sandbox
 from foundation_model.services.audit import AuditLog
 from foundation_model.services.paths import Home
 from foundation_model.tools.builtin import default_registry
@@ -50,12 +53,29 @@ def project(tmp_path: Path) -> Path:
     return folder
 
 
-@pytest.fixture()
-def tools(project: Path) -> Any:
+SANDBOXED = sandbox.support().available
+
+
+def _chat_tools(project: Path, *, sandboxed: bool) -> ChatTools:
     registry = default_registry()
-    for spec in workspace_tools(Workspace.open(project)):
+    for spec in workspace_tools(Workspace.open(project), sandboxed=sandboxed):
         registry.register(spec)
-    chat_tools = ChatTools(registry, calls_per_minute=None)  # these tests call each tool many times by hand
+    return ChatTools(registry, calls_per_minute=None)  # these tests call each tool many times by hand
+
+
+@pytest.fixture(params=[False, True], ids=["in-process", "sandboxed"])
+def tools(project: Path, request: pytest.FixtureRequest) -> Any:
+    if request.param and not SANDBOXED:
+        pytest.skip(f"no sandbox here: {sandbox.support().reason}")
+    chat_tools = _chat_tools(project, sandboxed=request.param)
+    yield chat_tools
+    chat_tools.close()
+
+
+@pytest.fixture()
+def local_tools(project: Path) -> Any:
+    """The tools in this process, where a test can change their limits."""
+    chat_tools = _chat_tools(project, sandboxed=False)
     yield chat_tools
     chat_tools.close()
 
@@ -151,7 +171,8 @@ def test_search_is_plain_text_inside_the_folder_and_skips_what_it_must(tools: Ch
     assert "usually holds secrets" in refused(tools, "search_files", text="Host", folder=".ssh")
 
 
-def test_a_listing_and_a_search_stop_at_their_limits(tools: ChatTools, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_listing_and_a_search_stop_at_their_limits(local_tools: ChatTools, monkeypatch: pytest.MonkeyPatch) -> None:
+    tools = local_tools
     monkeypatch.setattr(workspace_tools_module, "WALK_MAX_FILES", 2)
     assert run(tools, "list_files").content.splitlines()[0] == (
         f".: more than 2 files, the first 2 shown (the listing stopped after 2 files; {NOT_LISTED[1:]}")
@@ -218,6 +239,8 @@ def test_the_model_reads_a_file_after_a_yes_and_a_secret_is_refused_without_aski
     assert app.run() == 0
     out = screen.out.getvalue() + screen.err.getvalue()  # type: ignore[attr-defined]
     assert "List the files of a folder in the project" in out  # /tools lists the file tools
+    # said after /tools on and in /tools, where the machine can make a sandbox
+    assert out.count("The file tools run in a sandbox that can read only this folder.") == (2 if SANDBOXED else 0)
     assert 'The model asks to run read_file(path="src/util.py"). Run it? [y/N]' in out
     assert 'read_file(path=".env")' in out and 'run read_file(path=".env")' not in out  # never asked about
     assert "which cannot run: .env usually holds secrets" in out

@@ -60,7 +60,8 @@ here has tests, unless the page says otherwise. Heuristic filters are labelled a
   can set its own number), a timeout per tool, and results truncated to 20,000 characters. A call
   over the minute's limit is refused before any approver is asked, with the wait; calls that were
   refused do not count. The timeout stops the caller from waiting, but Python cannot kill a
-  thread, so tool handlers must be bounded themselves. The built-in ones are.
+  thread, so tool handlers must be bounded themselves. The built-in ones are, and on Linux coding
+  mode's file tools run in a process of their own, which the timeout does stop (section 9).
 * **Built-in tools** are local and read-only: a calculator (an AST whitelist evaluator, never
   `eval`, with limits on expression length, integer size and exponents), `current_time`,
   `text_statistics`, and `search_documents` over a local retriever; in coding mode also read-only
@@ -379,6 +380,21 @@ server log.
   are bounded (2 MB files, 400 lines and 16,000 characters a call); a search is plain text, never a
   regular expression, and stops after 5,000 files, 64 MB or 8 seconds. The audit entry records the
   tool and the decision, never the path or the text, and the result reaches the model as untrusted text.
+* **On Linux each of those calls runs in a sandboxed process of its own** (`services/tool_runner.py`),
+  in the Landlock and seccomp sandbox below. The runner imports the tools, restricts itself so that it
+  may read the folder, Python's own folders and the system's library folders and nothing else, change
+  nothing and use no network, checks that the sandbox holds (ASBLE_HOME and the user's home, when they
+  are outside the folder, and `/` cannot be opened; a UDP socket cannot be made), and only then runs the
+  tool with the rules above. So the folder's limit is the kernel's too: a link swapped in while a call
+  runs, or a mistake in those rules, cannot lead a tool to a file outside the folder
+  (`tests/app/test_tool_sandbox.py` turns the rules off inside the process and shows the sandbox alone
+  refusing the files that links lead to, while the same process without the sandbox reads them). A call
+  over its 10 seconds is stopped (killed), not left running. The process gets only `PATH`, `HOME` and
+  the locale from the chat's environment, writes no core file, and when its sandbox cannot be set up
+  the tool does not run and the chat says why. When ASBLE_HOME is inside the folder, the sandbox lets
+  the process read it with the rest of the folder, and only the rules above keep the tools out of it.
+  Each call costs about 80 ms more than in the chat's own process. Where no sandbox can be made (macOS,
+  Windows, a kernel without Landlock), the calls run in the chat's own process, with the same rules.
 * Code is never run by itself: there is no shell command, and the model has no way to start a
   program. The owner can allow a few fixed commands for one folder, in a terminal and never from the
   chat (`asble workspace allow FOLDER tests -- python -m pytest -q`, `app/workspace_commands.py`).

@@ -49,7 +49,7 @@ def main(raw: list[str]) -> int:
         PluginTooLarge,
         folder_digest,
         named_paths,
-        refusal,
+        runtime_paths,
     )
 
     name, debug, network = spec["name"], bool(spec["debug"]), bool(spec["network"])
@@ -62,13 +62,7 @@ def main(raw: list[str]) -> int:
     for note in notes:
         print(f"({note})", file=sys.stderr)
     read += named
-    # where Python imports from (the standard library, site-packages, Asble itself), and its own folders,
-    # which a Python the plugin starts reads first (a virtual environment's pyvenv.cfg)
-    for place in (*sys.path, sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix):
-        path = Path(place).resolve() if place else None
-        if path is not None and path.exists() and not refusal(path, asble_home=asble_home, user_home=user_home,
-                                                             purpose="runtime"):
-            read.append(path)
+    read += runtime_paths(asble_home=asble_home, user_home=user_home)  # Python's own folders, and Asble's
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:
         sandbox.restrict(sandbox.Policy(read=read, write=[Path(p) for p in spec["write"]],

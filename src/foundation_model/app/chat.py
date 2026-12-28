@@ -352,7 +352,7 @@ class ChatApp:
         if self.workspace is not None:  # coding mode: the model may also ask to list, read and search its files
             from foundation_model.app.workspace_tools import workspace_tools
 
-            for spec in workspace_tools(self.workspace):
+            for spec in workspace_tools(self.workspace, home=Home.of(self.store).root):
                 registry.register(spec)
         return ChatTools(registry, audit=AuditLog(Home.of(self.store).audit_dir).event)
 
@@ -424,7 +424,9 @@ class ChatApp:
             notes.insert(0, f"WARNING: {status.warning}")
         if self.tools_on:
             notes.insert(0, "Tools are on: the model may ask for the calculator, the clock or text statistics"
-                            + (", and to list, read and search this folder's files (never the secret ones)"
+                            + (", and to list, read and search this folder's files (never the secret ones"
+                               + ("; each call runs in a sandbox that can read only this folder"
+                                  if _file_tools_sandboxed() else "") + ")"
                                if self.workspace is not None else "")
                             + ". Each call is shown and runs only after you say yes (/tools off).")
         if self.workspace is not None:
@@ -1586,7 +1588,9 @@ class ChatApp:
             self.tools_on = choice == "on"
             self._apply_tools()
             if self.tools_on:
-                self.screen.ok("Tools on. The model may ask for one; each call is shown and runs only after you say yes.")
+                self.screen.ok("Tools on. The model may ask for one; each call is shown and runs only after you say yes."
+                               + (" " + _SANDBOXED_FILE_TOOLS if self.workspace is not None and _file_tools_sandboxed()
+                                  else ""))
             else:
                 self.screen.ok("Tools off: the model is not told about them.")
             return
@@ -1595,8 +1599,11 @@ class ChatApp:
             return
         tools = self.tools = self.tools or self._make_tools()  # kept, and closed when the chat ends
         state = "on" if self.tools_on else ("off" if self.session.takes_tools else f"off ({self.model.label} cannot take them)")
+        notes = ["Local and read-only. The model only asks; each call runs after you say yes."]
+        if self.workspace is not None and _file_tools_sandboxed():
+            notes.append(_SANDBOXED_FILE_TOOLS)
         self.screen.panel(f"Tools: {state}", [(name, description) for name, description in tools.describe()],
-                          notes=["Local and read-only. The model only asks; each call runs after you say yes."])
+                          notes=notes)
 
     def cmd_info(self, arg: str) -> None:
         from foundation_model.app.commands import model_pairs
@@ -1609,6 +1616,16 @@ class ChatApp:
         pairs.append(("system prompt", self.session.system or "(none)"))
         self.screen.panel(f"{self.model.label} · {self.model.title}", pairs,
                           notes=["Runs on this computer's CPU with Asble's own engine; nothing is sent anywhere."])
+
+
+_SANDBOXED_FILE_TOOLS = "The file tools run in a sandbox that can read only this folder."
+
+
+def _file_tools_sandboxed() -> bool:
+    """True when coding mode's file tools run in a sandbox here (Linux with Landlock and seccomp)."""
+    from foundation_model.services import sandbox
+
+    return sandbox.support().available
 
 
 def _one_line(text: str, limit: int) -> str:

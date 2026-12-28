@@ -1,18 +1,20 @@
 """What a plugin is given, what its trust covers, and which paths its sandbox may never be given.
 
 Kept apart from :mod:`.plugins` and free of Asble's other modules (standard library only), so that
-the sandboxed process (``plugin_runner.py``) starts quickly and loads nothing it does not need.
+the sandboxed processes (``plugin_runner.py``, ``tool_runner.py``) start quickly and load nothing they
+do not need.
 """
 
 from __future__ import annotations
 
 import hashlib
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 __all__ = ["MAX_PLUGIN_BYTES", "PLUGIN_API_VERSION", "SECRET_FOLDERS", "PluginContext", "PluginTooLarge",
-           "folder_digest", "named_paths", "refusal", "resolved", "secret_warning", "within"]
+           "folder_digest", "named_paths", "refusal", "resolved", "runtime_paths", "secret_warning", "within"]
 
 # The interface docs/PLUGIN_DEVELOPMENT.md describes; a breaking change raises it.
 # 2: plugins run in a sandbox; context.data_dir and context.sandboxed; "permissions" in plugin.json.
@@ -90,6 +92,20 @@ def refusal(path: Path, *, asble_home: Path, user_home: Path, purpose: str, who:
         if purpose == "named":
             return "it is in Asble's home; to give it anyway, add --read PATH before the plugin's name"
     return ""
+
+
+def runtime_paths(*, asble_home: Path, user_home: Path) -> list[Path]:
+    """The folders a sandboxed Python reads its own code from: where it imports from (the standard
+    library, site-packages, Asble itself) and its own folders, which a Python it starts reads first (a
+    virtual environment's pyvenv.cfg). Each one that exists, less those :func:`refusal` does not give
+    (purpose ``runtime``)."""
+    found: list[Path] = []
+    for place in (*sys.path, sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix):
+        path = Path(place).resolve() if place else None
+        if (path is not None and path not in found and path.exists()
+                and not refusal(path, asble_home=asble_home, user_home=user_home, purpose="runtime")):
+            found.append(path)
+    return found
 
 
 def resolved(path: Path) -> Path | None:

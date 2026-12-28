@@ -115,7 +115,9 @@ asble code ~/projects/myapp
   `.git` (its config can hold a token in a remote's address). A call those limits refuse is refused
   before you are asked. A read returns at most 400 lines at a time of a text file up to 2 MB; a search
   is for plain text (not a regular expression), skips dependency and build folders, and stops after
-  5,000 files or 8 seconds.
+  5,000 files or 8 seconds. On Linux each call runs in a sandbox that can read only the folder (and
+  Python's own files), so even a link changed while it runs cannot take it outside; `/tools on` and
+  `/tools` say so. On macOS and Windows the calls run inside the chat, with the same limits.
 * Paths outside the folder, links leading out of it, and `.git` are refused.
 * Saving a code block (`/code 1 src/app.py`) shows the diff and **asks before replacing** a file. A new
   file is written without asking only in a folder you trusted with `asble workspace trust FOLDER`.
