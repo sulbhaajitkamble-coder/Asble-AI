@@ -1346,15 +1346,15 @@ def _remote_add(args: argparse.Namespace) -> int:
 def _remote_list(args: argparse.Namespace) -> int:
     store = _remote_store(args)
     selected = store.selected_name()
-    rows = [{"name": c.name, "url": c.url, "selected": c.name == selected,
+    rows = [{"name": c.name, "url": c.url, "where": c.where, "selected": c.name == selected,
              "key": "environment " + c.key_env if c.key_env else ("stored" if store.key_path(c.name).exists() else "none")}
             for c in store.all().values()]
     if args.json:
         _json(rows)
         return 0
-    print(_table([[("* " if r["selected"] else "  ") + r["name"], r["url"], r["key"]] for r in rows],
-                 ["server", "url", "key"]) if rows else "no servers: asble remote add vps https://... (or "
-                                                         "http://127.0.0.1:8000 through an SSH tunnel)")
+    print(_table([[("* " if r["selected"] else "  ") + r["name"], r["where"], r["key"]] for r in rows],
+                 ["server", "where", "key"]) if rows else "no servers: asble vps setup 203.0.113.10 sets one up over "
+                                                           "SSH; asble remote add vps https://... adds one")
     return 0
 
 
@@ -3424,10 +3424,54 @@ def _security_deps(args: argparse.Namespace) -> int:
     return report.exit_code()
 
 
+def _vps_screen(args: argparse.Namespace) -> Any:
+    from foundation_model.app.screen import make_screen
+
+    return make_screen(plain=bool(getattr(args, "plain", False)), theme=getattr(args, "theme", None))
+
+
+def _vps_setup(args: argparse.Namespace) -> int:
+    from foundation_model.app.vps_flow import SetupOptions, run_vps_setup
+
+    options = SetupOptions(address=args.address, user=args.user, ssh_port=args.ssh_port, profile=args.profile,
+                           server_port=args.server_port, name=args.name, prefix=args.prefix, bin_dir=args.bin_dir,
+                           assume_yes=args.yes, test=not args.no_test)
+    return run_vps_setup(_vps_screen(args), _home(args), options)
+
+
+def _vps_tunnel(args: argparse.Namespace) -> int:
+    from foundation_model.app.vps_flow import run_vps_tunnel
+
+    return run_vps_tunnel(_vps_screen(args), _home(args), args.name, local_port=args.port)
+
+
 def build_vps(parser: argparse.ArgumentParser, group: Group) -> None:
     sub = _sub(parser, group)
     _cmd(sub, group, "audit", "Read-only: listening ports, firewall, services, containers, memory, disk.",
          _vps_audit, json_output=True)
+    setup = _cmd(sub, group, "setup", "From your own computer: set up Asble on a Linux server over SSH (look, show "
+                 "the plan, ask, install, then test), and chat with it from here through an SSH tunnel.", _vps_setup)
+    setup.add_argument("address", help="the server's IP address or host name, or USER@ADDRESS")
+    setup.add_argument("--user", help="the user to log in as (default: root, or the USER@ part of the address)")
+    setup.add_argument("--ssh-port", type=int, default=22, help="the server's SSH port (default 22)")
+    setup.add_argument("--profile", choices=("light", "pro", "max"),
+                       help="which model the server runs (default: pro if it fits in the memory free now, else light; "
+                            "an update keeps the profile the server uses)")
+    setup.add_argument("--server-port", type=int, help="the Asble server's port on the server, on 127.0.0.1 only "
+                                                       "(default 8000, or the next free one)")
+    setup.add_argument("--name", default="vps", help="the name for the server on this computer (default vps)")
+    setup.add_argument("--prefix", default="/opt/asble", help="where Asble goes on the server (default /opt/asble)")
+    setup.add_argument("--bin-dir", default="/usr/local/bin", help="where the asble command goes on the server")
+    setup.add_argument("--yes", action="store_true", help="set up without asking (the plan is still shown)")
+    setup.add_argument("--no-test", action="store_true", help="skip the test question at the end")
+    setup.add_argument("--plain", action="store_true", help="plain text output, no colours or panels")
+    setup.add_argument("--theme", choices=("default", "light", "high-contrast"), help="the colours")
+    tunnel = _cmd(sub, group, "tunnel", "Keep the SSH tunnel to a server set up by asble vps setup open, for the "
+                  "browser chat, until Ctrl-C (asble remote ... opens it by itself).", _vps_tunnel)
+    tunnel.add_argument("name", nargs="?", help="the server's name on this computer (default: the selected one)")
+    tunnel.add_argument("--port", type=int, help="the port on this computer (default 8000, or a free one)")
+    tunnel.add_argument("--plain", action="store_true", help="plain text output, no colours or panels")
+    tunnel.add_argument("--theme", choices=("default", "light", "high-contrast"), help="the colours")
 
 
 # ======================================================================================== C UPDATE
@@ -3770,7 +3814,8 @@ GROUPS: list[Group] = [
           aliases=("home",), build=build_dashboard, existing=("chat", "run", "help")),
     Group("B", "server", "SERVER", IMPLEMENTED, "run the Asble server; keys, usage, logs, systemd unit",
           build=build_server),
-    Group("C", "vps", "VPS", IMPLEMENTED, "read-only audit of the server machine (run it there)", build=build_vps),
+    Group("C", "vps", "VPS", IMPLEMENTED, "set up a server from this computer over SSH; audit the server machine",
+          build=build_vps),
     Group("C", "update", "UPDATE", IMPLEMENTED, "update the installed code after showing what changes, or go back "
           "(Linux installer; sudo asble update)", build=build_update),
     Group("D", "model", "MODELS", IMPLEMENTED, "installed model registry and verification",
@@ -3829,7 +3874,10 @@ EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
                ("sudo asble server logs verify", "check that no line of the audit log was changed or removed"),
                ("sudo asble server logs export /tmp/december.jsonl --since 2026-12-01 --until 2026-12-31",
                 "December's audit events in a file, for an auditor")),
-    "vps": (("sudo asble vps audit", "a read-only check of the server machine (run it on the server)"),),
+    "vps": (("asble vps setup 203.0.113.10", "set up Asble on your server from this computer, then chat with it"),
+            ("asble vps setup 203.0.113.10 --profile light", "the small model, for a server with little memory"),
+            ("asble vps tunnel", "keep the tunnel open for the browser chat"),
+            ("sudo asble vps audit", "a read-only check of the server machine (run it on the server)")),
     "update": (("sudo asble update --check", "what an update would change, changing nothing"),
                ("sudo asble update", "update the installed code after showing what changes"),
                ("sudo asble update --rollback", "go back to the code from before the last update")),

@@ -25,6 +25,114 @@ uninstall. The unit file passes `systemd-analyze verify`, and `systemd-analyze s
 3.0 (OK). Not emulated: `RestrictAddressFamilies=`, `RestrictNamespaces=` and the other kernel-level
 restrictions, and `Restart=`. It has **not yet been run on a real VPS or by a real systemd**.
 
+## The easy way: one command on your computer
+
+On your own computer (Windows, Linux or macOS, with Asble installed), give the server's address:
+
+```bash
+asble vps setup 203.0.113.10
+```
+
+`asble setup` offers the same as a choice: run the models on this computer, or on your server.
+Status: **IMPLEMENTED**, tested here without a real server ([how](#how-the-setup-was-tested)). It has
+**not yet set up a real VPS**.
+
+It works in four steps, each shown as it happens:
+
+1. **Connect and look.** It logs in with your computer's own `ssh`. If the server asks for its password,
+   type it: ssh reads it, Asble never sees it. A short check reads the system, processor, memory, disk,
+   Python, the ports in use, Docker, an earlier Asble, and whether the download sites answer. It
+   changes nothing.
+2. **What the server has.** A summary of what the check found.
+3. **The plan.** The profile that fits: **pro** when its 1.5B model fits the memory that is free now,
+   under the service's limit (three quarters of the memory), else **light**. **max** only when you ask
+   for it (`--profile max`), with a warning that it is slow on a CPU. The plan lists every change and
+   what stays as it is. When something stops it (no systemd, Python older than 3.10, a folder holding
+   someone else's files, too little disk ...), it says what and how to fix it, and changes nothing.
+   Otherwise it asks before it changes anything.
+4. **Set up.** It sends Asble's code from your computer over the same SSH, so a private repository
+   works too: nothing comes from GitHub, except the pro profile's adapter when your computer does not
+   have it. The server checks that the code arrived whole (SHA-256) and runs the installer:
+   * the Python environment: PyTorch for the CPU from download.pytorch.org, the rest from pypi.org;
+   * the profile's model from huggingface.co, every file checked against its pinned hash;
+   * the Asble server, as the systemd service `asble-server`, as its own user `asble`, on 127.0.0.1 only;
+   * an API key for your computer, and your computer's tunnel key in the login user's
+     `~/.ssh/authorized_keys` ([below](#the-keys-it-makes)).
+
+Then it saves the server on your computer (as `vps`), opens the SSH tunnel and asks one test
+question, so you see a real answer from your server. After that, this opens the tunnel by itself:
+
+```bash
+asble remote chat
+```
+
+On a computer with no model of its own, plain `asble` does the same. For the browser chat, run
+`asble vps tunnel`, open the address it shows and paste the key from the file it names.
+
+**What it never does:** change the firewall, open a port to the internet, stop or change another
+service, a container or another user's files, or replace a model that is already there.
+
+| Option | What |
+|---|---|
+| `--user NAME` (or `NAME@ADDRESS`) | log in as another user than root; that user needs sudo without a password |
+| `--ssh-port N` | the server's SSH port, when it is not 22 |
+| `--profile light\|pro\|max` | this profile instead of the recommended one |
+| `--server-port N` | the port of Asble's server on 127.0.0.1 there; by default 8000, or the next free one |
+| `--name NAME` | the server's name on this computer (default `vps`) |
+| `--prefix DIR`, `--bin-dir DIR` | where it installs on the server (default `/opt/asble` and `/usr/local/bin`) |
+| `--yes` | set up without asking (the plan is still shown) |
+| `--no-test` | skip the test question |
+| `--plain`, `--theme` | plain text; the colour theme |
+
+**Running it again** updates the server. It sends your computer's Asble again and keeps the code it
+replaces in `/opt/asble/src.previous`. The profile, models, settings and conversations stay. This
+computer's API key is replaced: the old one stops working. On the server, `asble update` refuses code
+sent this way and says to run `asble vps setup` again from the computer that sent it.
+
+### The keys it makes
+
+* **The API key** is made on the server, which keeps only its SHA-256. It comes back over the SSH
+  connection and is stored on your computer in a file only you can read (`asble remote list` shows
+  where). It is never shown on screen or written to a log. It is an admin key named `client-` and
+  your computer's name.
+* **The tunnel key** is an ed25519 key that `ssh-keygen` makes on your computer, in Asble's folder
+  (`ssh/tunnel-vps`). On the server it can do one thing: forward a connection to Asble's port on
+  127.0.0.1. Its line in `authorized_keys` starts with
+  `restrict,port-forwarding,permitopen="127.0.0.1:8000",command="cat >/dev/null"`. On OpenSSH older
+  than 7.2, the line has `no-pty,no-agent-forwarding,...` instead. Either way: no shell, no commands,
+  no other forward. Your own keys and your password login stay as they were.
+* **The server's identity.** The first connection remembers the server's host key in your own
+  `known_hosts`, as answering yes would (OpenSSH 7.6 or newer). The tunnel then accepts only that
+  server.
+
+The tunnel ends when the Asble program that opened it ends; no ssh is left running in the background.
+
+### Removing it
+
+On your computer, `asble remote remove vps` deletes the saved server, its API key and the tunnel
+key. On the server, delete the line ending in `asble-tunnel-...` from `~/.ssh/authorized_keys`, and
+remove the server with the uninstall command in [Update, roll back, remove](#update-roll-back-remove).
+
+### How the setup was tested
+
+This test machine has no real VPS and no OpenSSH, so:
+
+* the read-only check ran for real here (Ubuntu 24.04, Python 3.13), in 0.8 s;
+* the server-side script (`deploy/remote_setup.sh`) ran as root here, with stand-ins for the
+  installer, `runuser` and `asble`. Checked: the code put in place; a second run keeping the first
+  copy; the key made, then replaced; the tunnel key added once, with the owner's keys kept; a folder
+  holding someone else's files refused;
+* the whole command ran through a stand-in for `ssh` that runs the server's side on this machine.
+  Checked: the code sent and unpacked; the key never shown; the server saved; the tunnel opened; the
+  test question answered by a stand-in server;
+* the plan was checked against 25 made-up servers: a good one, too little memory, no systemd, an old
+  Python, ports in use, an earlier setup, and others.
+
+That is 66 tests in `tests/app/test_vps_setup.py`, with the ones for `asble setup`, plain `asble` and
+`asble update`. The installer's new options for this (`--no-model`, `--port`, `--brief`) were checked
+with ShellCheck, not run. Not tested yet: a real `ssh` and `sshd`, a real systemd, the real installer
+started by the setup, and Windows' OpenSSH.
+
 ## What the server needs
 
 | | Needed | Notes |

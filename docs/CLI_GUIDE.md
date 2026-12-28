@@ -26,6 +26,7 @@ shows the groups filed under that letter. Every command takes `--help`.
 | `asble default MODEL` | the model plain `asble` starts |
 | `asble doctor` | this computer's processor, memory, swap and disk; each installed model against the free memory (fits, tight, only with swap, too big now); a warning when less than 10% of the disk is free; which catalog models fit |
 | `asble bench [MODEL]` | measure reading and writing speed here (`--save` keeps the result, `--history` lists the saved ones) |
+| `asble setup` | the first choice: run the models on this computer (pick a model), or on your server (`asble vps setup`, below) |
 
 Useful options for `asble` and `asble run`:
 
@@ -207,7 +208,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 |---|---|---|---|
 | A | MAIN (`dashboard`, alias `home`) | `chat`, `run`, `help`, `dashboard [--server NAME]` | IMPLEMENTED |
 | B | SERVER | `server start`, `status`, `health`, `config`, `keys create\|list\|rotate\|revoke` (with `--expires`), `usage`, `logs` (`--kind`, `--since`, `--key`; `logs verify` checks the chain of hashes that shows a changed or removed line, `logs export FILE` writes a period for an auditor), `unit` | IMPLEMENTED |
-| C | VPS | `vps audit` (read-only; run it on the server) | IMPLEMENTED |
+| C | VPS | `vps setup ADDRESS` (on your computer: sets up a server over SSH after showing the plan, then saves it here; [VPS_DEPLOYMENT.md](VPS_DEPLOYMENT.md#the-easy-way-one-command-on-your-computer)), `vps tunnel [NAME]` (keeps the SSH tunnel open for the browser chat), `vps audit` (read-only; run it on the server) | IMPLEMENTED (setup not yet run on a real VPS) |
 | C | UPDATE | `update` (`--check`, `--rollback`, `--reinstall`): the Linux installer's code, after showing what changes; run it with sudo | IMPLEMENTED |
 | D | MODELS (`model`, alias `registry`) | `models`, `pull`, `rm`, `info`, `default`, `doctor`, `bench`, `model registry`, `model verify` | IMPLEMENTED |
 | E | MODEL HUB | `hub search`, `trending`, `popular`, `recent` (`--license`, `--max-params`, `--max-size`), `inspect`, `providers`, `collections`, `favorites`; a 429 from the Hub is sent again once after the wait it asks for ([HUGGINGFACE_HUB.md](HUGGINGFACE_HUB.md)) | IMPLEMENTED |
@@ -226,7 +227,7 @@ what ran, what you declined and what was refused, and `asble tools run` is recor
 | P | API | `api endpoints`, `openapi`, `example` | IMPLEMENTED |
 | Q | SECURITY | `security audit`, `deps` (known vulnerabilities of the installed Python packages, from PyPI) | IMPLEMENTED |
 | R | MONITORING (`monitor`) | `monitor [--once] [--local] [--server NAME]`; for a server also its errors by status code, queue, last load time and latency per profile | IMPLEMENTED |
-| S | REMOTE CLIENT | `remote add`, `list`, `use`, `remove`, `test`, `status`, `models`, `usage`, `chat`, `ask` (`--do-not-store`: the server keeps no line of the question in its usage ledger, and answers it with a model of its own); with an admin key `remote profile use`, `load`, `unload`, `logs` | IMPLEMENTED |
+| S | REMOTE CLIENT | `remote add`, `list`, `use`, `remove`, `test`, `status`, `models`, `usage`, `chat`, `ask` (`--do-not-store`: the server keeps no line of the question in its usage ledger, and answers it with a model of its own); with an admin key `remote profile use`, `load`, `unload`, `logs`. A server that `vps setup` set up is reached through an SSH tunnel that these commands open by themselves | IMPLEMENTED |
 | T | DEVELOPER (`dev`) | `dev completion`, `paths`, `version` | IMPLEMENTED |
 | T | PLUGINS | `plugins list`, `trust`, `untrust`, `run` | EXPERIMENTAL |
 

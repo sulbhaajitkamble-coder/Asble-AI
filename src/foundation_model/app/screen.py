@@ -151,6 +151,18 @@ class PlainScreen:
         answer = answer.strip().lower()
         return default if not answer else answer in ("y", "yes")
 
+    def ask(self, question: str, *, default: str | None = None) -> str | None:
+        """One line of text; an empty answer is ``default``.  None when nothing can be asked or the
+        input ended."""
+        if not self.interactive:
+            return None
+        self.out.write(f"{question}{f' [{default}]' if default else ''}: ")
+        self.out.flush()
+        answer = self.stdin.readline()
+        if not answer:
+            return None
+        return answer.strip() or default
+
     def read_message(self, app: Any) -> str | None:
         """One message; a line with only three double quotes starts and ends a multi-line message.
 
@@ -336,6 +348,22 @@ class RichScreen:
             if stop and isinstance(exc, KeyboardInterrupt):
                 raise
             return False
+
+    def ask(self, question: str, *, default: str | None = None) -> str | None:
+        """One line of text; an empty answer is ``default``.  None when nothing can be asked, or on
+        Ctrl-C or the end of input."""
+        if not self.interactive:
+            return None
+        from rich.prompt import Prompt
+        from rich.text import Text
+
+        try:
+            answer = Prompt.ask(Text(question, style="asble.title"), default=default, console=self.console,
+                                show_default=default is not None)
+        except (EOFError, KeyboardInterrupt):
+            self.console.print()
+            return None
+        return (answer or "").strip() or default
 
     def read_message(self, app: Any) -> str | None:
         """One message from the input line (``None`` to quit); piped input is read line by line."""

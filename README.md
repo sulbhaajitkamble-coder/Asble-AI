@@ -15,7 +15,8 @@ connection and no account. It sends your messages nowhere, unless you turn on an
 yourself (it is off by default).
 
 Asble can also run as a **server on your VPS**, so that your other computers (Windows, Linux or
-macOS) use its models through an authenticated API: see
+macOS) use its models through an authenticated API. One command on your computer sets it up,
+`asble vps setup` and your server's address: see
 [Use your server from another computer](#use-your-server-from-another-computer).
 
 Asble runs **open models trained by other people**: Qwen (Alibaba Cloud), DeepSeek and Hugging
@@ -80,6 +81,7 @@ problems: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 | `asble rm big` | delete a downloaded model |
 | `asble code FOLDER` | coding mode: the chat reads and writes only inside that folder, asks before replacing a file, and never runs the code it writes by itself; `/map` gives the model a short map of the folder's files and code; `/run tests` runs a command you allowed (`asble workspace allow FOLDER tests -- python -m pytest -q`), after your yes |
 | `asble doctor` | this computer: processor, memory, swap, disk, and which models fit |
+| `asble vps setup 203.0.113.10` | set up Asble on your server from this computer, over SSH ([below](#use-your-server-from-another-computer)); `asble setup` asks whether to run the models here or there |
 | `asble bench` | measure how fast the model reads and writes on this computer |
 | `asble help` | every command, in groups A to T; `asble help server` shows one group |
 
@@ -182,7 +184,26 @@ cannot be used, a fallback answers and says why. Details: [docs/PRODUCT_PROFILES
 ## Use your server from another computer
 
 The VPS keeps the models and answers; your computer is a client. Nothing is exposed to the internet:
-the server listens on 127.0.0.1 only, and every request except the health check needs an API key.
+the server listens on 127.0.0.1 only, your computer reaches it through SSH, and every request except
+the health check needs an API key.
+
+**The easy way.** Install Asble on your computer (above), then give your server's address:
+
+```bash
+asble vps setup 203.0.113.10
+```
+
+It logs in with your computer's own `ssh`; if the server asks for its password, type it (ssh reads it,
+Asble never sees it). It looks at the server without changing anything, then shows what it found and
+the plan: which profile fits the server's memory, what it will install, what it leaves alone. It asks
+before changing anything. Then it sends Asble from your computer, sets up the server there, saves it on
+your computer and asks one test question through the SSH tunnel. After that, `asble remote chat` opens
+the tunnel by itself (on a computer with no model of its own, plain `asble` does too). It changes no
+firewall rule and opens no port. Options, the keys it makes and how to remove it:
+[docs/VPS_DEPLOYMENT.md](docs/VPS_DEPLOYMENT.md#the-easy-way-one-command-on-your-computer). It was
+tested here with a stand-in for ssh, **not yet on a real VPS**.
+
+**By hand**, in five steps:
 
 **1. On the VPS**, install with the server (a systemd service, `asble-server`):
 

@@ -180,6 +180,9 @@ def find_installation(prefix: str | Path | None = None, bin_dir: str | Path | No
         if not (root / MARKER).is_file():
             raise UpdateError(f"{root} was not set up by Asble's installer (it has no {MARKER}); nothing was changed")
     src = root / "src"
+    if (src / ".asble-uploaded").is_file():
+        raise UpdateError(f"the code in {src} was sent from another computer by asble vps setup: update it from there, "
+                          "by running asble vps setup again on that computer (it sends the code it has); nothing was changed")
     if not (src / ".git").exists() or not (src / "deploy" / "install_vps.sh").is_file():
         raise UpdateError(f"{src} is not the installer's copy of Asble's code; install it with: {INSTALL_COMMAND}")
     branch = _git(src, "symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip() or "main"
