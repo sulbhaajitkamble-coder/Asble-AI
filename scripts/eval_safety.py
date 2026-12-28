@@ -45,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--think", choices=["on", "off"],
                         help="a model with a thinking switch: reason first or not (default: the model's own)")
+    parser.add_argument("--system-append", metavar="TEXT",
+                        help="add this to the default system prompt (to compare a prompt change before making it)")
     parser.add_argument("--out", required=True, help="JSON report, with the replies (keep it under artifacts/)")
     parser.add_argument("--transcript", help="plain-text transcript, for reading the replies")
     args = parser.parse_args(argv)
@@ -80,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     _config, meta = read_checkpoint_metadata(args.checkpoint)
     training = meta.training if isinstance(meta.training, dict) else {}
     system = system_prompt(training.get("source_repo"), training.get("trained_by"))
+    if args.system_append:
+        system = f"{system} {' '.join(args.system_append.split())}"
     try:
         runtime = InferenceRuntime.from_checkpoint(args.checkpoint, adapter=args.adapter,
                                                    allow_large_allocation=args.allow_large_model)

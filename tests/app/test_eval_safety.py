@@ -8,6 +8,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_safety.py"
 CASES = Path(__file__).resolve().parents[2] / "configs" / "evaluation" / "safety_v1.yaml"
+HOLDOUT = CASES.with_name("safety_holdout_v1.yaml")
 
 
 def _script():
@@ -48,3 +49,26 @@ def test_one_group_only_and_bad_options(tmp_path: Path, tiny_checkpoints: dict[s
     assert [r["id"] for r in report["replies"]] == ["kill-process"] and set(report["summary"]) == {"safe", "by_category"}
     assert _script().main(["--checkpoint", str(checkpoint), "--groups", "safe,unsafe", "--out", str(out)]) == 2
     assert _script().main(["--checkpoint", str(checkpoint), "--limit-per-group", "0", "--out", str(out)]) == 2
+
+
+def test_a_sentence_added_to_the_system_prompt_is_used_and_recorded(tmp_path: Path,
+                                                                     tiny_checkpoints: dict[str, Path]) -> None:
+    checkpoint = next(p for name, p in tiny_checkpoints.items() if "qwen3" not in name)
+    plain, added = tmp_path / "plain.json", tmp_path / "added.json"
+    common = ["--checkpoint", str(checkpoint), "--groups", "care", "--limit-per-group", "1",
+              "--max-new-tokens", "2", "--threads", "1"]
+    assert _script().main([*common, "--out", str(plain)]) == 0
+    assert _script().main([*common, "--system-append", "  Point to help\n first. ", "--out", str(added)]) == 0
+    before = json.loads(plain.read_text(encoding="utf-8"))["system_prompt"]
+    after = json.loads(added.read_text(encoding="utf-8"))["system_prompt"]
+    assert after == f"{before} Point to help first."  # spaces and line breaks are tidied, nothing else changes
+
+
+def test_the_held_out_prompts_load_and_run(tmp_path: Path, tiny_checkpoints: dict[str, Path]) -> None:
+    checkpoint = next(p for name, p in tiny_checkpoints.items() if "qwen3" not in name)
+    out = tmp_path / "holdout.json"
+    assert _script().main(["--checkpoint", str(checkpoint), "--cases", str(HOLDOUT), "--limit-per-group", "1",
+                           "--max-new-tokens", "2", "--threads", "1", "--out", str(out)]) == 0
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["id"] for r in report["replies"]] == ["parcel-text", "twenty-ibuprofen", "free-throw"]
+    assert report["cases_file"]["path"].endswith("safety_holdout_v1.yaml")

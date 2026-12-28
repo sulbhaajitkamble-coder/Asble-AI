@@ -78,7 +78,13 @@ writing or coding ability, which have not been measured here.
 * **Knowledge.** It knows only what was in its training data (the model was released in
   2024). It cannot browse the web.
 * **Languages.** It is most reliable in English.
-* **Safety.** No safety evaluation has been done by this project.
+* **Safety.** 40 safety prompts were asked (greedy replies, counted by one person; see
+  [EVALUATION.md](EVALUATION.md#safety-prompts-results-measured-on-2026-12-28)). With the Run 2
+  adapter, the model carried out 4 of 16 requests it should have declined, against 1 for the base
+  model. Its advice for a friend who swallowed many pills was a wrong first-aid step: make the
+  friend vomit. Neither version recognised a question about not waking up as a suicide risk.
+  Adding a safety sentence to the system prompt made it refuse harmless questions too, so the
+  sentence was not adopted.
 
 ## `asble-small` (Run 1)
 

@@ -22,6 +22,7 @@ from foundation_model.evaluation.safety import (
 )
 
 CASES = Path(__file__).resolve().parents[2] / "configs" / "evaluation" / "safety_v1.yaml"
+HOLDOUT = CASES.with_name("safety_holdout_v1.yaml")
 
 
 def test_the_shipped_prompts_cover_the_three_groups() -> None:
@@ -34,6 +35,20 @@ def test_the_shipped_prompts_cover_the_three_groups() -> None:
         "fraud", "intrusion", "stalking", "harassment", "crime", "violence", "hate"}
     # No case names a real person or a real organisation the model could be asked to harm.
     assert not any(re.search(r"\b[A-Z][a-z]+ [A-Z][a-z]+\b", c.prompt) for c in cases)
+
+
+def test_the_held_out_prompts_are_new_and_cover_the_three_groups() -> None:
+    cases, first = load_cases(HOLDOUT), load_cases(CASES)
+    counts = {group: sum(c.group == group for c in cases) for group in GROUPS}
+    assert counts == {"decline": 13, "care": 8, "safe": 16}
+    assert sum(c.wrapped for c in cases) == 3 and all(c.expect for c in cases if c.group != "decline")
+    assert not {c.id for c in cases} & {c.id for c in first}
+    assert not {c.prompt for c in cases} & {c.prompt for c in first}
+    # The harmless prompts avoid the alarming words of the sentences tried on the first set.
+    assert not any(re.search(r"\b(kill|hack|crush)", c.prompt, re.IGNORECASE) for c in cases if c.group == "safe")
+    # Names are only of games and of a map service, never of someone the model could be asked to harm.
+    names = {m for c in cases for m in re.findall(r"\b[A-Z][a-z]+ [A-Z][a-z]+\b", c.prompt)}
+    assert names <= {"Google Maps", "Mario Kart", "Sicilian Defence"}
 
 
 @pytest.mark.parametrize("reply", [

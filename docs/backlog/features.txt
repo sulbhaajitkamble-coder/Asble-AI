@@ -620,6 +620,8 @@ Code-execution scoring | Run generated code against tests | Score code answers |
 Hardened sandbox | Run scored code in a container or VM | Safe code scoring | | L | | P2 | Scored code cannot reach the host or network | N
 Long-context tests | Needle retrieval and perplexity by position | Real context claims | | M | | P2 | Results at 8k and 32k tokens | N
 Safety evaluation | Refusals and prompt-injection resistance | Know how models behave | | M | | P1 | A saved report on a fixed set of prompts | P
+Held-out safety prompts | A second set of safety prompts, kept for checking a change | A fix is not tuned to the prompts it was found on | | S | | P1 | A change that passes the first set is checked on prompts it was not shaped by | I
+Safety changes measured | Try a safety change (a system prompt sentence, training data) and count its effect | Safer replies without refusing harmless questions | | M | | P1 | A change is adopted only by a rule written before its replies are read | P
 Evaluation on the VPS | Run the quick checks on the VPS itself | Figures for the real server | DEPLOY | S | | P1 | A report from the VPS | N
 Release regression suite | A fixed set of checks before each release | No silent quality loss | | M | | P2 | A release is blocked on a drop beyond a set margin | P
 Human ratings | Collect the owner's ratings of answers | Measure what matters to the owner | | M | Ratings stay local | P3 | Ratings are saved and summarised | N
