@@ -238,6 +238,10 @@ asble remote chat
 Answers are labelled **REMOTE**, with where they ran (`vps`) and which model wrote them. `asble remote test`
 checks the connection and the key, and `asble remote status` shows the server.
 
+**Or chat in a browser:** with the tunnel open, go to `http://127.0.0.1:8000/chat` on your computer
+and paste the key. The page sends each message to your server with the key, keeps the conversation
+in the tab, and never asks an external provider ([API_GUIDE.md](API_GUIDE.md#web-chat)).
+
 **5. Optional: change the server from here.** A key with the admin scope can choose the server's
 default profile, load or unload a model and read the audit log, without SSH. Create it on the server:
 

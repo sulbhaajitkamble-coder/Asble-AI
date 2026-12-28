@@ -112,7 +112,7 @@ latest answers took to their first token and to the end (measured from each requ
 wait in the queue counts).
 
 **`asble monitor` shows many errors of one kind.** Its `errors` line counts the server's error answers
-by status code since it started (probes of `/health` and `/ready` are not counted). Many
+by status code since it started (probes of `/health` and `/ready`, and loads of the chat page, are not counted). Many
 `401 Unauthorized`: a client sends a wrong, revoked or expired key; `sudo asble server logs --kind
 auth_failed --since 1h` shows which address and key name. Many `429 Too Many Requests`: a client
 sends more than its per-minute limit, or the queue is full. Many `503 Service Unavailable`: the model

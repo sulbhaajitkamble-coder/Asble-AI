@@ -49,6 +49,7 @@ from starlette.types import Message as ASGIMessage
 
 from foundation_model.core.errors import FoundationModelError, ToolValidationError
 from foundation_model.core.metadata import __version__
+from foundation_model.services import web_chat
 from foundation_model.services.audit import AuditLog, parse_since
 from foundation_model.services.keys import KeyRecord, KeyStore
 from foundation_model.services.manager import (
@@ -137,6 +138,7 @@ class PlatformSettings:
     audit_journal: bool = False  # also send each audit event to the system journal (journalctl -t asble)
     enable_docs: bool = False
     cors_origins: list[str] = field(default_factory=list)
+    web_chat: bool = True  # the browser chat at /chat: static files; every answer still needs a chat key
 
     def is_loopback(self) -> bool:
         if self.host == "localhost":
@@ -172,6 +174,8 @@ class PlatformSettings:
                 raise PlatformError(f"{name} must be a whole number of {unit} from 0 (keep everything) to {top}")
         if not isinstance(self.audit_journal, bool):
             raise PlatformError("audit_journal is true or false")
+        if not isinstance(self.web_chat, bool):
+            raise PlatformError("web_chat is true or false")
         if self.location_label not in ("server", "vps", "local"):
             raise PlatformError("location_label is server, vps or local")
         if "*" in self.cors_origins:
@@ -649,7 +653,9 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     app.add_middleware(RequestIdMiddleware)
     app.add_middleware(HostHeaderMiddleware, allowed_hosts=[*LOOPBACK_HOSTS, *settings.allowed_hosts])
     app.add_middleware(SecurityHeadersMiddleware)  # its headers reach every refusal too
-    app.add_middleware(StatusCountMiddleware, record=ctx.count_response)  # outermost: it counts every answer
+    # outermost: it counts every answer, but not probes and not the chat page's files (page loads, not requests)
+    app.add_middleware(StatusCountMiddleware, record=ctx.count_response,
+                       skip_paths=frozenset({"/health", "/ready", *(web_chat.PATHS if settings.web_chat else ())}))
 
     # ---------------------------------------------------------------- errors
     @app.exception_handler(APIError)
@@ -817,6 +823,9 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         if is_ready:
             return JSONResponse({"ready": True})
         return JSONResponse({"ready": False}, status_code=503, headers={"Retry-After": "5"} if loading else None)
+
+    if settings.web_chat:  # the page holds no key: it asks for one, and sends it with each request
+        web_chat.add_routes(app)
 
     # ---------------------------------------------------------------- OpenAI-compatible
     @app.get("/v1/models")
