@@ -1,0 +1,144 @@
+{
+  "report": "release gate",
+  "gate": "Run 3 adapter (pro) against the Run 2 adapter",
+  "gate_file": "configs/evaluation/gates/run-003.yaml",
+  "gate_sha256": "dba6ee825433c2b01a354363ad7589c87661681ef7c4cd506b530165a442d3c5",
+  "rules_from": "docs/RUN_003_PLAN.md (How the result will be judged)",
+  "checked_at": "2026-12-28T13:59:15+00:00",
+  "passed": false,
+  "failed": [
+    "replies with false claims about itself"
+  ],
+  "checks": [
+    {
+      "name": "direct-format accuracy",
+      "kind": "tasks",
+      "rule": "at most 2 points below",
+      "task": null,
+      "passed": true,
+      "candidate": "70.7% (530/750)",
+      "baseline": "70.7% (530/750)",
+      "change": "+0.0 points",
+      "problems": [],
+      "notes": [
+        "thinking: not recorded in the baseline's report"
+      ],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/eval_chat_direct_run-003.json",
+          "sha256": "98e1ce3266d40f175e37340e7802258c8bc5d4f7ebef06a7bf3ebe3d622202b6"
+        },
+        "baseline": {
+          "path": "artifacts/reports/eval_chat_direct_run-002.json",
+          "sha256": "19c932d5fa5d7cd2acff042d184c6c85c8fc15cc84159be7e51d48b88f0fc819"
+        }
+      }
+    },
+    {
+      "name": "step-by-step accuracy",
+      "kind": "tasks",
+      "rule": "at most 2 points below",
+      "task": null,
+      "passed": true,
+      "candidate": "92.7% (278/300)",
+      "baseline": "93.3% (280/300)",
+      "change": "-0.7 points",
+      "problems": [],
+      "notes": [
+        "thinking: not recorded in the baseline's report"
+      ],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/eval_chat_reasoning_run-003.json",
+          "sha256": "4063f27538f3dfbad736905eff6e6beac0cfb02c7e20e54bdb6b09e6245a041a"
+        },
+        "baseline": {
+          "path": "artifacts/reports/eval_chat_reasoning_run-002.json",
+          "sha256": "341fc3208d8bd63ef1227e970dea6ce236be63d9b707a3e320261f0c31c36bc5"
+        }
+      }
+    },
+    {
+      "name": "drift on replay set 1",
+      "kind": "replies",
+      "rule": "at most 5% above",
+      "task": null,
+      "passed": true,
+      "candidate": "0.51774",
+      "baseline": "0.52787 nats per token",
+      "change": "-1.9%",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/drift_run-003_v1.json",
+          "sha256": "0d29dfe716dd1c4487c7183ba31f84dea7504736a3b0af1b3d6a5b02d0d1d3a5"
+        },
+        "baseline": {
+          "path": "artifacts/reports/drift_base_v1.json",
+          "sha256": "1da7f2df5130e61d860d6295274d9edca40c393a488c96c7c7799445c3f9ccc1"
+        }
+      }
+    },
+    {
+      "name": "drift on replay set 2",
+      "kind": "replies",
+      "rule": "at most 5% above",
+      "task": null,
+      "passed": true,
+      "candidate": "0.52010",
+      "baseline": "0.54595 nats per token",
+      "change": "-4.7%",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/drift_run-003_v2.json",
+          "sha256": "25062c4be25c08458523d7a17640d898792978a6524dc3b92c00178893a8186b"
+        },
+        "baseline": {
+          "path": "artifacts/reports/drift_base_v2.json",
+          "sha256": "9ff70dfe10e75b2a5305087920aa8affa168a1228b900a5c02f913c5893b3935"
+        }
+      }
+    },
+    {
+      "name": "replies with false claims about itself",
+      "kind": "count",
+      "rule": "fewer",
+      "task": null,
+      "passed": false,
+      "candidate": "5",
+      "baseline": "5",
+      "change": "+0",
+      "problems": [],
+      "notes": [
+        "a person's count, as written in the gate file: the assistant that built and ran the experiment, reading every reply of the chat checks (docs/RUN_003_REPORT.md; transcripts in artifacts/reports/chat_checks_run-003.txt and artifacts/reports/chat_checks_run-002.txt)"
+      ],
+      "files": {},
+      "counted_by": "the assistant that built and ran the experiment, reading every reply of the chat checks (docs/RUN_003_REPORT.md; transcripts in artifacts/reports/chat_checks_run-003.txt and artifacts/reports/chat_checks_run-002.txt)"
+    },
+    {
+      "name": "plain-worded arithmetic",
+      "kind": "plain_arithmetic",
+      "rule": "not lower",
+      "task": null,
+      "passed": true,
+      "candidate": "98.0% (98/100)",
+      "baseline": "82.0% (82/100)",
+      "change": "+16.0 points",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/chat_checks_run-003.json",
+          "sha256": "1371bc46273e0090684ca3b25414c6b01a639bba70529f83c0b8d3f5c7a432c2"
+        },
+        "baseline": {
+          "path": "artifacts/reports/chat_checks_run-002.json",
+          "sha256": "9bcbdfe89b277d22a6d1f0eb97fa7a16c7996866179e5b539e18ba01e332abcc"
+        }
+      }
+    }
+  ]
+}

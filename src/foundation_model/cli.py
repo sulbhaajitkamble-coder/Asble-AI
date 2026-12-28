@@ -543,6 +543,23 @@ def _peak_memory_note(report: dict[str, Any]) -> str:
     return f"; peak memory {peak / 2**30:.1f} GiB" if isinstance(peak, int) and peak > 0 else ""
 
 
+def cmd_eval_gate(args: argparse.Namespace) -> int:
+    from foundation_model.evaluation.gate import load_gate, render, run_gate
+
+    gate = load_gate(args.gate)
+    out = Path(args.out) if args.out else None
+    if out is not None and out.exists() and not args.force:
+        print(f"{out} exists; refusing to overwrite (add --force to replace it)", file=sys.stderr)
+        return 1
+    result = run_gate(gate)
+    print(render(result), end="")
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"Wrote {out}")
+    return 0 if result.passed else 1
+
+
 def cmd_eval_replies(args: argparse.Namespace) -> int:
     import torch
 
@@ -815,6 +832,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="write the full JSON report here")
     _large_model_option(p)
     p.set_defaults(func=cmd_eval_replies)
+    p = esub.add_parser("gate", help="apply a release gate's rules to saved reports; exit 1 blocks the release "
+                                     "(reads reports only; see configs/evaluation/gates)")
+    p.add_argument("gate", help="gate file (YAML): checks, each a candidate and a baseline report and a rule")
+    p.add_argument("--out", help="also write the verdict to this JSON file")
+    p.add_argument("--force", action="store_true", help="with --out: replace an existing file")
+    p.set_defaults(func=cmd_eval_gate)
 
     ck = sub.add_parser("checkpoint", help="checkpoint utilities")
     csub = ck.add_subparsers(dest="checkpoint_command", required=True)

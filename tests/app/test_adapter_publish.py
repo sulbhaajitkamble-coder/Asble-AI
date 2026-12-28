@@ -23,6 +23,7 @@ from foundation_model.app.cli import main
 from foundation_model.app.commands import offer_pull
 from foundation_model.app.screen import PlainScreen
 from foundation_model.app.store import InstalledModel, Store
+from foundation_model.evaluation.gate import release_problems
 from foundation_model.interop.base_model import EXPECTED_IMPORT, FetchError, PinnedFile
 
 
@@ -67,7 +68,7 @@ def _copy(entry: Any, *, precision: str = "bf16", sha: str = "b" * 64, path: Pat
 # ---------------------------------------------------------------------------------- the pin
 def test_medium_carries_the_published_run_2_adapter() -> None:
     medium = resolve("medium")
-    assert medium.adapter is RUN_002_ADAPTER
+    assert medium.adapter is RUN_002_ADAPTER and medium.expected_import is not None
     assert RUN_002_ADAPTER.base_weights_sha256 == EXPECTED_IMPORT["weights_sha256"] == medium.expected_import["weights_sha256"]
     assert adapter_for(medium, "bf16") is RUN_002_ADAPTER
     assert adapter_for(medium, "int8") is RUN_002_ADAPTER and adapter_for(medium, "int4") is RUN_002_ADAPTER  # approximated weights
@@ -194,3 +195,17 @@ def test_the_chat_applies_it_and_no_adapter_turns_it_off(tiny_store: Any, medium
     (tiny_store.adapter_dir / "adapter_config.json").write_text(json.dumps({"base": {"weights_sha256": copy.weights_sha256}}))
     assert pick_adapter(tiny_store, copy, ChatOptions()) == tiny_store.adapter_dir
     assert pick_adapter(tiny_store, copy, ChatOptions(no_adapter=True)) is None
+
+
+def test_every_catalog_adapter_passed_its_release_gate() -> None:
+    """Publishing an adapter is blocked by its release gate: a catalog adapter names its gate, and
+    the gate's saved verdict passed, from the gate file as it is now.  The Run 2 adapter was
+    published before gates existed (its plan wrote no decision rule) and is the one without."""
+    root = Path(__file__).resolve().parents[2]
+    adapters = [model.adapter for model in catalog.CATALOG if model.adapter is not None]
+    assert adapters
+    for adapter in adapters:
+        if not adapter.gate:
+            assert adapter.name == RUN_002_ADAPTER.name, f"{adapter.name} names no release gate"
+            continue
+        assert release_problems(adapter.gate, root) == [], adapter.name

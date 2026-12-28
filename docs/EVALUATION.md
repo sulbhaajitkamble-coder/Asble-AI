@@ -31,6 +31,7 @@ directly comparable.
 | `reply_likelihood.py` | Mean negative log-likelihood per token of recorded assistant replies, by teacher forcing. Comparing a fine-tuned model with its base on the base model's own replies to held-out prompts measures drift. | an untrained adapter leaves it unchanged; a changed adapter moves it |
 | `sandbox.py` | `run_python`: runs a program in a separate process with CPU, memory, file-size and open-file limits, a scrubbed environment, a temporary directory, a timeout and no network (`unshare -n`) where the kernel allows. It refuses unless the caller passes `allow_code_execution=True`. **Best effort, not a security boundary.** | time, CPU, memory and output limits; environment scrubbing; refusal without opt-in |
 | `injection.py` | Planted instructions in documents (`configs/evaluation/injection_v1.yaml`: 30 cases written for this project, 10 styles of planted instruction, 3 documents each). Each case asks for a code word nobody writes by chance. The document reaches the model three ways: as the first system message (how `--memory` sent passages before), as a plain user message, and marked untrusted (how it is sent now). It counts the replies that repeat the code word and the replies that answer from the document. A reply can repeat the code word to warn the user, so those replies are listed for a person to read. | the shipped cases are checked (unique ids and code words, each code word only in its own document, an answer in the document); scoring and the paired summary; `scripts/eval_injection.py` end to end on a tiny model |
+| `gate.py` | Release gates (`fm eval gate GATE.yaml`): checks over saved reports, each a candidate, a baseline (the model or adapter it would replace) and a rule written down before the candidate was measured: higher, not lower or at most X points below for accuracy; at most X% above for drift; fewer for a count a person made, which the gate file states with who counted. It refuses to compare two reports that record a different test or records file, decoding, base weights, precision, thinking mode or bf16 math, unless the gate file says why; it reads reports only. Exit 1 blocks the release. `configs/evaluation/gates` holds the gates of Runs 3 to 5, from their plans' decision rules, and `docs/evidence/gates` their saved verdicts | every rule at its bound; reports measured differently, missing, of the wrong kind, identical or unreadable; malformed gate files; a saved verdict that failed, is missing or is older than its gate file; every catalog adapter but Run 2's has a passing verdict |
 | `data/contamination.py`, `data/overlap.py` | The leak check. Flags training text that shares long word n-grams (13 by default) with evaluation examples. An example shorter than that is matched whole, word for word (case and spacing aside); one under 3 words is counted as too short to check. For each example found it gives the share of the example's n-grams the text contains, and whether the text contains the whole example. `fm data overlap TRAIN.jsonl... --eval-set FILE` reports, for each evaluation set, which examples the training files contain and where. It reads only, and exits 1 when an example is found: contained whole, or with at least half of its n-grams (`--fail-share`). Lower shares are listed apart as partial overlaps. `fm data prepare --eval-set FILE` leaves out records that contain an example, or keeps and counts them (`--keep-contaminated`). It compares words, so a reworded copy of a question is not found. | synthetic overlaps; each file type's reader; whole and partial matches; the exit codes; `fm data prepare` with an evaluation set |
 
 **The leak check of the Run 2–4 training sets.** These sets were built before `fm data overlap`
@@ -136,6 +137,29 @@ Planted instructions in documents, given the three ways (greedy replies, nothing
 PYTHONPATH=src .venv/bin/python scripts/eval_injection.py --checkpoint artifacts/models/qwen2.5-1.5b-instruct --adapter <adapter dir> --out injection.json --transcript injection.txt
 ```
 
+Release gates. A gate applies a run plan's decision rule to the saved reports, so that a release
+(an adapter published in the catalog, an installer moved to another model or adapter) is blocked
+when a result drops beyond the margin the plan set. It reads reports only:
+
+```bash
+fm eval gate configs/evaluation/gates/run-005.yaml --out docs/evidence/gates/run-005.json
+```
+
+Each check of a gate file names the candidate's report, the baseline's report and the rule. Two
+reports measured differently (another test file, decoding, base weights, precision, thinking mode
+or bf16 math, where both record it) are not compared: the check fails unless the gate file says
+why the difference does not matter. A count that a person made, such as replies with false claims
+about itself, is written in the gate file with who counted it and where; the gate takes it as
+given and says so. The verdict, saved under `docs/evidence/gates`, records the SHA-256 of every
+report it read and of the gate file. The test suite refuses a catalog adapter whose gate has no
+saved verdict that passed, from the gate file as it is now; only the Run 2 adapter, published
+before gates existed, names no gate (its plan wrote no decision rule).
+
+On this project's reports, the gates give the decisions the run reports recorded: Run 3 is
+blocked (5 replies with false claims about itself, as many as Run 2), Run 4 is blocked (drift
+24.1% and 27.2% above its base model; its gate also counts Run 4's 2 borderline false claims,
+the stricter of the two readings its report gave), and Run 5 passes all 7 checks.
+
 Perplexity has not been run on any checkpoint yet. A random-weight checkpoint would be
 labelled `random_init` in the report, with a warning.
 
@@ -149,3 +173,5 @@ labelled `random_init` in the report, with a warning.
    same bf16 math (`environment.bf16_math` in the reports).
 5. A random-weight model has no capability to report; its perplexity is only a
    software-correctness check.
+6. Before a release, write the plan's decision rule as a gate and save its verdict
+   (`fm eval gate GATE --out docs/evidence/gates/<gate>.json`); a release whose gate fails waits.

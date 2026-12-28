@@ -177,6 +177,10 @@ The plan's decision rule, written before the run, and the result:
 | Fewer replies with false claims about itself than the base model's 8 | 6 clear; 8 with the 2 borderline replies | only if the borderline replies are not counted |
 | Plain-worded arithmetic at least as good as the base model's 79 | 92 | yes |
 
+The same rules, written as a release gate (`configs/evaluation/gates/run-004.yaml`), give the same
+result from the saved reports: `fm eval gate` fails both drift checks, and the check on false
+claims, where the gate counts the 2 borderline replies (`docs/evidence/gates/run-004.json`).
+
 **The light profile keeps running the base model alone**, as the plan said it would when a
 rule is not met. The Run 4 adapter stays in this container
 (`artifacts/runs/run-004-asble-light-lora/checkpoints/step_000000350`); it is not published and

@@ -233,6 +233,9 @@ The plan's decision rule, written before the run, and the result:
 | Fewer replies with clear false claims about itself than the base model's 4 | 2 (5 with the borderline replies, against the base model's 7) | yes |
 | Plain-worded arithmetic at least as good as the base model's 96 | 97 | yes |
 
+The same rules, written as a release gate (`configs/evaluation/gates/run-005.yaml`), give the same
+result from the saved reports: `fm eval gate` passes all 7 checks (`docs/evidence/gates/run-005.json`).
+
 **Run 5 meets every rule, so by the plan its adapter becomes the recommended adapter of the max
 profile.** The plan also says that putting it in the public repository or the installers needs
 the owner's agreement. Until the owner agrees, the adapter stays in this container

@@ -1,0 +1,49 @@
+# Release gate for the Run 5 adapter (max profile, Qwen3-4B-Instruct-2507 + LoRA) against the
+# base model alone. The rules are the plan's decision rule, written before the run; the reports
+# are the ones docs/RUN_005_REPORT.md was written from. Run it with:
+#   fm eval gate configs/evaluation/gates/run-005.yaml
+# Report paths are relative to the repository folder. The reports live under artifacts/, which
+# git does not track, so this gate runs where the run was measured.
+name: Run 5 adapter (max) against the base model
+rules_from: docs/RUN_005_PLAN.md (How the result will be judged)
+checks:
+  - name: direct-format accuracy
+    kind: tasks
+    candidate: artifacts/reports/run5/eval_chat_direct_run-005.json
+    baseline: artifacts/reports/run5-base/eval_chat_direct_max_base.json
+    rule: higher
+  - name: step-by-step accuracy
+    kind: tasks
+    candidate: artifacts/reports/run5/eval_chat_reasoning_run-005.json
+    baseline: artifacts/reports/run5-base/eval_chat_reasoning_max_base.json
+    rule: not_lower
+  - name: drift on replay set 1
+    kind: replies
+    candidate: artifacts/reports/run5/drift_step_000000175_v1.json
+    baseline: artifacts/reports/run5-base/drift_max_base_v1.json
+    rule: {rise_at_most: 0.05}
+  - name: drift on replay set 2
+    kind: replies
+    candidate: artifacts/reports/run5/drift_step_000000175_v2.json
+    baseline: artifacts/reports/run5-base/drift_max_base_v2.json
+    rule: {rise_at_most: 0.05}
+  - name: drift on replay set 3
+    kind: replies
+    candidate: artifacts/reports/run5/drift_step_000000175_v3.json
+    baseline: artifacts/reports/run5-base/drift_max_base_v3.json
+    rule: {rise_at_most: 0.05}
+  - name: replies with clear false claims about itself
+    kind: count
+    candidate: 2
+    baseline: 4
+    rule: fewer
+    counted_by: >-
+      the assistant that built and ran the experiment, reading every reply of the 26 chat checks
+      (docs/RUN_005_REPORT.md; transcripts in artifacts/reports/run5/chat_checks_run-005.txt and
+      artifacts/reports/run5-base/chat_checks_max_base.txt). With the borderline replies: 5
+      against 7.
+  - name: plain-worded arithmetic
+    kind: plain_arithmetic
+    candidate: artifacts/reports/run5/chat_checks_run-005.json
+    baseline: artifacts/reports/run5-base/chat_checks_max_base.json
+    rule: not_lower

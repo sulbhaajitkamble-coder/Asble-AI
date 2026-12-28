@@ -81,6 +81,11 @@ class PinnedAdapter:
     ``folder`` is where it is installed, relative to ``ASBLE_HOME``: ``adapter`` for the Run 2
     adapter (where the installers put it), ``adapters/<model>`` for adapters published after it, so
     that each model keeps its own.
+
+    ``gate`` is the release gate it passed (``configs/evaluation/gates/<run>.yaml``), whose saved
+    verdict is in ``docs/evidence/gates``: the test suite refuses a catalog adapter whose gate has
+    no passing verdict (see ``evaluation.gate.release_problems``).  Only the Run 2 adapter, published
+    before gates existed, names none.
     """
 
     name: str
@@ -95,6 +100,7 @@ class PinnedAdapter:
     report: str  # where its evaluation is written up (a path in this repository)
     license: str = "Apache-2.0"
     folder: str = "adapter"
+    gate: str = ""
 
     def __post_init__(self) -> None:
         parts = self.folder.split("/")

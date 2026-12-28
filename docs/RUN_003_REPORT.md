@@ -167,6 +167,10 @@ The plan's decision rule, written before the run, and the result:
 | Fewer replies with false claims about itself than Run 2 | 5, the same as Run 2 | **no** |
 | Plain-worded arithmetic at least as good as Run 2's | 98 against 82 | yes |
 
+The same rules, written as a release gate (`configs/evaluation/gates/run-003.yaml`), give the same
+result from the saved reports: `fm eval gate` fails the check on false claims and no other
+(`docs/evidence/gates/run-003.json`).
+
 **Run 2 stays the recommended adapter**, the one in the catalog and the installers. The Run 3
 adapter stays in this container (`artifacts/runs/run-003-asble-lora/checkpoints/step_000000250`);
 it is not published. Using it instead of Run 2 would be the owner's choice, made knowing that it
