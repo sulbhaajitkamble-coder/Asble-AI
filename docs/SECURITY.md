@@ -341,9 +341,21 @@ server log.
   owner's next message, after it was shown; names in it are shown with control characters replaced.
 * Saving a code block shows the diff and asks before replacing a file. A new file is written without
   asking only in a folder the owner trusted (`asble workspace trust`).
+* `/code all` (also `/code 1 3` and `/code 2=PATH`) saves several code blocks as one change, in coding
+  mode only. Each file comes from the answer's text (the line just before the block, the fence, or a
+  first-line comment that holds only a path), so it is checked like a path the owner typed: inside the
+  folder, no link leading out, never a secret file, nothing in `.git`, and only a regular file (a named
+  pipe or a device is refused). Every file is checked before anything is shown, and one refused file
+  means nothing is written. Every diff is shown, and one yes writes them all; that yes is asked even in a
+  trusted folder and even when every file is new. Each file is read again just before the write: one
+  that changed while the owner read the diffs stops the change, with nothing written. When a write fails
+  half-way, the files already written get their earlier bytes back. Outside coding mode a file the
+  answer names is never used: the owner types where each block goes, one at a time.
 * `/undo-write` asks before it puts back or removes anything, and it checks the path again first: a
   file that became a link leading out of the folder is refused. Deleting a file, or losing edits made
-  after the write, needs a second yes. No chat command writes more than one file.
+  after the write, needs a second yes. After a change to several files it checks every file first (one
+  that cannot be checked means nothing is changed), shows what it would put back or remove, and asks
+  once for all of them, with the same second question.
 * With tools on, the model can ask to list, read and search the folder (`app/workspace_tools.py`), each
   call after the owner's yes, within the same limits, which are checked before the owner is asked and
   again when the tool runs: no path outside the folder or through a link that leads out, no secret file

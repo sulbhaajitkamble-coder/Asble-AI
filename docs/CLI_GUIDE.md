@@ -78,10 +78,11 @@ Inside the chat, type `/help` for the commands:
 | `/file PATH` | attach a file's text to your next message |
 | `/save [PATH]`, `/copy [N]` | save the conversation as Markdown, copy the last answer (or its code block N) |
 | `/code [N] PATH`, `/diff [N] PATH`, `/ls [FOLDER]` | save a code block of the last answer (asks first), show what it would change (writes nothing), list the workspace's files |
+| `/code all`, `/code 1 3`, `/code 2=PATH`, `/diff all` | coding mode: save every code block that names its file (or the blocks you pick, to the files you give) as one change: each diff is shown and one yes writes them all, or none; `/diff all` only shows them |
 | `/map [FOLDER]` | coding mode: attach a short map of the folder to your next message (its files and line counts, each Python module's classes and functions); shown to you first |
 | `/git status`, `/git diff [PATH]` | coding mode: the folder's Git state (changed files, staged or not, and the branch), or what changed since the last commit; read-only, and the model does not see it |
 | `/run`, `/run NAME` | coding mode: list the commands you allowed for the folder (`asble workspace allow`), or run one, word for word, after your yes; its output goes to the model only after a second yes |
-| `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created (shows the change, asks first; asks a second time before it deletes a file or loses edits made after the write) |
+| `/undo-write` | put back what the last `/code` or `/save` replaced, or remove the file it created; after `/code all`, every file of that change (shows the change, asks first; asks a second time before it deletes a file or loses edits made after the write) |
 | `/tools`, `/tools on\|off` | list the built-in tools; let the model ask for them (each call asks you first) |
 | `/theme`, `/theme default\|high-contrast` | show or change the colours, now and for later chats ([TUI_GUIDE.md](TUI_GUIDE.md#colours-and-the-high-contrast-theme)) |
 | `/stats`, `/info`, `/exit` | speed and token counts, the model's facts, leave |
@@ -118,11 +119,21 @@ asble code ~/projects/myapp
 * Paths outside the folder, links leading out of it, and `.git` are refused.
 * Saving a code block (`/code 1 src/app.py`) shows the diff and **asks before replacing** a file. A new
   file is written without asking only in a folder you trusted with `asble workspace trust FOLDER`.
+* **Several files in one change.** When an answer changes several files, with each code block's file
+  named just before it (`**src/app.py**`, `` Create `src/app.py`: ``, or `### src/app.py`), in the fence
+  (`` ```python src/app.py ``) or in a first-line comment (`# src/app.py`), `/code all` saves them
+  together. Every file is checked first (inside the folder, never a secret file or `.git`): if one is
+  refused, nothing is written. Then each diff is shown, and **one yes writes all of them** (even in a
+  trusted folder); a no writes none. `/code 1 3` saves only those blocks, `/code 3=src/helper.py` gives a
+  block its file yourself, and the forms mix (`/code all 3=src/helper.py`). `/diff all` shows the same
+  diffs and writes nothing. A block much shorter than the file it would replace gets a warning, since an
+  answer sometimes gives only part of a file. If a file changes while you read the diffs, nothing is
+  written; if a write fails half-way, the files already written get their earlier content back.
 * `/undo-write` undoes the last write: it shows what it would change, asks, then puts the earlier
   content back byte for byte, or removes a file the write created. It warns when the file changed after
   the write (undoing also loses those changes). **A delete asks twice**, and so does an undo that would
   lose edits made after the write, because neither is kept anywhere. Only the last write is kept, for as
-  long as the chat runs.
+  long as the chat runs; after `/code all` that is the whole change, undone at once.
 * `/git status` lists the folder's changed files (staged, not staged, new) and the branch; `/git diff`
   shows what changed since the last commit, staged or not, and `/git diff src/app.py` one file or folder.
   Both only show: they change nothing, the model does not see them, and the contents of files that

@@ -139,6 +139,7 @@ weights.
 | `/think on`, `/think off` | thinking on or off (Qwen3 models); `/think show` shows the last reasoning |
 | `/file app.py` | attach a text file to your next message (it stays on this computer) |
 | `/code app.py` | save a code block from the last answer to a file; it is never run |
+| `/code all` | in `asble code`: save every code block that names its file as one change: each diff is shown, one yes writes them all, and `/undo-write` undoes the whole change |
 | `/run tests` | in `asble code`: run a command you allowed for the folder, word for word, after your yes; its output goes to the model only after a second yes (not a sandbox: it runs with your rights) |
 | `/tools on` | let a Qwen model ask for the calculator, the clock or text statistics, and in `asble code` to list, read and search the folder's files (never secret ones); each call is shown and runs only after you say yes |
 | `/copy` | copy the last answer (in terminals that allow it) |

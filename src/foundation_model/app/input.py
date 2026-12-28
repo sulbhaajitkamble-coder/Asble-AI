@@ -29,10 +29,12 @@ COMMANDS: dict[str, str] = {
     "/think": "/think on|off|show  reasoning on or off, or show the last reasoning",
     "/file": "/file PATH  attach a text file to your next message",
     "/save": "/save [PATH]  save the conversation as Markdown",
-    "/code": "/code [N] PATH  save a code block of the last answer to a file (asks first)",
-    "/diff": "/diff [N] PATH  compare a code block of the last answer with a file (writes nothing)",
-    "/undo-write": "put back what the last /code or /save replaced, or remove the file it created (asks first; "
-                   "twice to delete a file or lose later edits)",
+    "/code": "/code [N] PATH  save a code block of the last answer to a file (asks first); /code all  save every "
+             "block to the file the answer names, as one change (/code 1 3, /code 2=PATH: some of them)",
+    "/diff": "/diff [N] PATH  compare a code block of the last answer with a file (writes nothing); /diff all  "
+             "every block against the file the answer names",
+    "/undo-write": "put back what the last /code or /save replaced, or remove the file it created; after /code all, "
+                   "every file of that change (asks first; twice to delete a file or lose later edits)",
     "/ls": "/ls [FOLDER]  list the workspace's files (coding mode: asble code FOLDER)",
     "/map": "/map [FOLDER]  attach a short map of the workspace's files and code to your next message",
     "/git": "/git status|diff [PATH]  the workspace's Git state, or its changes since the last commit (read-only)",
@@ -119,8 +121,13 @@ class SlashCompleter(Completer):  # type: ignore[misc,valid-type]
         elif command in ("/file", "/save", "/code", "/diff", "/ls", "/map"):
             if command in ("/code", "/diff"):
                 head, space, rest = arg.partition(" ")
-                if head.isdigit() and space:
+                number, equals, path = arg.rpartition(" ")[2].partition("=")
+                if equals and number.isdigit():
+                    arg = path  # /code 2=PATH
+                elif head.isdigit() and space:
                     arg = rest  # /code N PATH
+                elif not space and arg and "all".startswith(arg.lower()):
+                    yield Completion("all", start_position=-len(arg))
             sub = Document(arg, len(arg))
             yield from self.paths.get_completions(sub, complete_event)
 

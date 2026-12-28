@@ -225,31 +225,109 @@ class Turn:
 class CodeBlock:
     language: str
     code: str
+    path: str = ""  # the file the answer names for the block, "" for none (see code_blocks)
 
 
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[^\n]*$")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)([^\n]*)$")
+# A file named without an extension that is still clearly a file name.
+_BARE_FILES = frozenset({"makefile", "dockerfile", "containerfile", "procfile", "gemfile", "rakefile", "jenkinsfile",
+                         "vagrantfile", "justfile", "brewfile", "podfile", "license", "readme"})
+_PATH_WORD = re.compile(r"^(?:\.{1,2}/|/)?[\w@+.\-]+(?:/[\w@+.\-]+)*$")
+_INFO_KEY = re.compile(r"""\b(?:title|file|filename|path|name)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'{}]+))""", re.I)
+_LEAD = re.compile(r"^(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)")
+_LABEL = re.compile(r"^(?:file(?:name)?|path)\s*:\s*", re.I)
+_TICKED_END = re.compile(r"`([^`\s]+)`\s*:?\s*$")
+_COMMENT = re.compile(r"^\s*(?:#|//|--|;|/\*|<!--)\s*(?:(?:file(?:name)?|path)\s*:\s*)?(\S+?)\s*(?:\*/|-->)?\s*$", re.I)
+_NOT_FILES = frozenset({"diff", "patch", "udiff"})  # a diff describes a change; it is not the file's new text
+
+
+def looks_like_path(word: str) -> bool:
+    """True for a word that reads as a file's path (``src/app.py``, ``.gitignore``, ``Makefile``)."""
+    if not word or len(word) > 200 or "://" in word or word.startswith("-") or not _PATH_WORD.match(word):
+        return False
+    name = word.rsplit("/", 1)[-1]
+    if name in ("", ".", ".."):
+        return False
+    stem, dot, extension = name.rpartition(".")
+    if dot and any(c.isalpha() for c in extension) and (stem or name.startswith(".")):
+        return True
+    return name.lower() in _BARE_FILES or "/" in word.strip("./")
+
+
+def _info_path(language: str, rest: str) -> tuple[str, str]:
+    """``(language, path)`` from a fence's info string: ``python src/app.py``, ``python:src/app.py``,
+    ``python title="src/app.py"`` or just ``src/app.py``."""
+    head, colon, tail = language.partition(":")
+    if colon and looks_like_path(tail):
+        return head, tail
+    if looks_like_path(language) and ("/" in language or "." in language):  # not a bare tag such as dockerfile
+        return _LANGUAGES.get(Path(language).suffix.lower(), ""), language
+    keyed = _INFO_KEY.search(rest)
+    if keyed:
+        value = next(group for group in keyed.groups() if group)
+        return language, value if looks_like_path(value) else ""
+    words = rest.split()
+    first = words[0].strip("\"'{}").rstrip(":") if words else ""
+    return language, first if looks_like_path(first) else ""
+
+
+def _line_path(line: str) -> str:
+    """The path a line names when it is only a path (``**src/app.py**``, ``### app.py``, ``File: `app.py```), or
+    ends with one in backticks (``Create `src/app.py`:``); otherwise ""."""
+    text = _LEAD.sub("", line.strip())
+    plain = _LABEL.sub("", text.strip("*`: \t")).strip("*`: \t")
+    if looks_like_path(plain):
+        return plain
+    match = _TICKED_END.search(text.rstrip("*").rstrip())
+    return match.group(1) if match and looks_like_path(match.group(1)) else ""
+
+
+def _comment_path(first_line: str) -> str:
+    """The path a block's first line names when it is a comment holding only a path: ``# app.py``,
+    ``// file: src/app.js``, ``<!-- index.html -->``; otherwise ""."""
+    match = _COMMENT.match(first_line)
+    return match.group(1) if match and looks_like_path(match.group(1)) else ""
 
 
 def code_blocks(markdown: str) -> list[CodeBlock]:
-    """The fenced code blocks of a Markdown text, in order (an unclosed last block counts)."""
+    """The fenced code blocks of a Markdown text, in order (an unclosed last block counts).
+
+    Each block's ``path`` is the file the answer names for it, if any: the fence's info string
+    (``python src/app.py``), else a first-line comment that holds only a path (``# src/app.py``),
+    else the line just before the fence (one blank line may come between) when that line is only a
+    path (``**src/app.py**``) or ends with one in backticks (``Create `src/app.py`:``).  A ``diff``
+    block names no file.  Only a name: whether the file may be written is checked when it is saved.
+    """
     blocks: list[CodeBlock] = []
     fence: str | None = None
-    language, lines = "", list[str]()
+    language, named, near, lines = "", "", "", list[str]()
+    recent: list[str] = []  # the last two lines outside a block
     for line in markdown.splitlines():
         match = _FENCE.match(line)
         if fence is None:
             if match:
-                fence, language, lines = match.group(1), match.group(2), []
+                fence, lines = match.group(1), []
+                language, named = _info_path(match.group(2), match.group(3))
+                before = recent[-1] if recent and recent[-1].strip() else (recent[-2] if len(recent) > 1 else "")
+                near = _line_path(before) if before.strip() else ""
+            else:
+                recent = (recent + [line])[-2:]
             continue
         stripped = line.strip()
         if stripped and set(stripped) == {fence[0]} and len(stripped) >= len(fence):
-            blocks.append(CodeBlock(language, "\n".join(lines) + "\n"))
-            fence = None
+            blocks.append(_block(language, lines, named, near))
+            fence, recent = None, []
         else:
             lines.append(line)
     if fence is not None and lines:
-        blocks.append(CodeBlock(language, "\n".join(lines) + "\n"))
+        blocks.append(_block(language, lines, named, near))
     return blocks
+
+
+def _block(language: str, lines: list[str], named: str, near: str) -> CodeBlock:
+    """``named``: the path in the fence's info string; ``near``: the one the line before the fence names."""
+    path = "" if language.lower() in _NOT_FILES else (named or (_comment_path(lines[0]) if lines else "") or near)
+    return CodeBlock(language, "\n".join(lines) + "\n", path)
 
 
 _LANGUAGES = {".py": "python", ".js": "javascript", ".ts": "typescript", ".tsx": "tsx", ".jsx": "jsx", ".rs": "rust",

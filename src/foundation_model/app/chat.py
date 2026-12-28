@@ -11,6 +11,8 @@ from __future__ import annotations
 import base64
 import gc
 import os
+import re
+import shlex
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +21,7 @@ from typing import Any
 from foundation_model.app.catalog import CatalogError, CatalogModel, find, resolve
 from foundation_model.app.commands import gb
 from foundation_model.app.input import COMMANDS
-from foundation_model.app.session import ChatSession, Turn, code_blocks, read_attachment, transcript_markdown
+from foundation_model.app.session import ChatSession, CodeBlock, Turn, code_blocks, read_attachment, transcript_markdown
 from foundation_model.app.store import InstalledModel, Store, describe_checkpoint
 from foundation_model.app.tools import DECLINED, MAX_CALLS_PER_REPLY, MAX_TOOL_ROUNDS, ChatTools, call_text
 from foundation_model.app.workspace import Workspace, WorkspaceError, file_diff
@@ -66,7 +68,7 @@ class ChatOptions:
 
 @dataclass
 class LastWrite:
-    """What the chat's last file write replaced, for ``/undo-write``."""
+    """What the chat's last file write replaced, for ``/undo-write`` (one per file of a change)."""
 
     path: Path
     label: str
@@ -190,8 +192,39 @@ def generation_config(model: LoadedModel, options: ChatOptions, *, thinking: boo
 CODING_PROMPT = ("You are working as a coding assistant on the project folder \"{folder}\". You see only the files "
                  "the user attaches or lets you read; you cannot run commands, change files yourself or execute "
                  "code, and nothing you write is run. When you change a file, give its complete new text in one "
-                 "fenced code block and name the file just before it. Point out what the user should check before "
-                 "running your code.")
+                 "fenced code block and name the file just before it, as its path in the folder on a line of its "
+                 "own (for example **src/app.py**); for a change to several files, one such block per file. Point "
+                 "out what the user should check before running your code.")
+
+_PICK = re.compile(r"^(\d+)(?:=(.+))?$")
+
+
+def several_picks(arg: str) -> tuple[bool, list[tuple[int, str]]] | None:
+    """What ``/code`` and ``/diff`` were given in their form for named blocks, as ``(all, [(block, path), ...])``
+    (path "" for the file the answer names): ``all``, ``1 3``, ``2=src/app.py`` or a mix.  None for the
+    one-file form ``[N] PATH``."""
+    try:
+        words = shlex.split(arg) if ('"' in arg or "'" in arg) else arg.split()
+    except ValueError:
+        return None
+    every, picks = False, list[tuple[int, str]]()
+    for word in words:
+        if word.lower() == "all":
+            every = True
+            continue
+        match = _PICK.match(word)
+        if match is None:
+            return None
+        picks.append((int(match.group(1)), match.group(2) or ""))
+    return (every, picks) if every or picks else None
+
+
+def _join(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _files(count: int) -> str:
+    return f"{count} file{'s' if count != 1 else ''}"
 
 
 def default_system_prompt(model: LoadedModel) -> str | None:
@@ -258,7 +291,7 @@ class ChatApp:
         self._carried: list[Turn] = []  # the conversation, kept while no model is loaded
         self._carried_summary: tuple[str | None, list[Turn]] = (None, [])  # its /compact summary, likewise
         self.workspace = Workspace.open(options.workspace, home=store.home) if options.workspace else None
-        self.last_write: LastWrite | None = None  # for /undo-write
+        self.last_write: list[LastWrite] = []  # for /undo-write: each file the last write or change wrote
         self.tools_on = options.tools  # /tools on|off
         self.tools: ChatTools | None = None
         self._audit_warned = False
@@ -578,7 +611,9 @@ class ChatApp:
                              "only a command you allowed for this folder in a terminal (asble workspace allow), "
                              "word for word, after your yes. /git shows the "
                              "folder's Git status and changes: it runs only git, read-only, with the repository's "
-                             "own hooks, filters and diff programs switched off. /map attaches a short map of "
+                             "own hooks, filters and diff programs switched off. /code all saves every code "
+                             "block that names its file as one change: each diff is shown, one yes writes them all "
+                             "(or none), and /undo-write undoes the whole change. /map attaches a short map of "
                              "the folder's files, with each Python module's classes and functions, read without "
                              "running anything (never a secret file). With /tools on, the "
                              "model can also ask to list, read and search the files inside it, never the secret "
@@ -807,6 +842,10 @@ class ChatApp:
         return index, blocks[index - 1]
 
     def cmd_code(self, arg: str) -> None:
+        several = several_picks(arg)
+        if several is not None:
+            self._several(*several, write=True, typed=arg.strip())
+            return
         parts = arg.split(maxsplit=1)
         number = parts[0] if parts and parts[0].isdigit() else None
         rest = parts[1] if number is not None and len(parts) > 1 else ("" if number is not None else arg)
@@ -820,6 +859,10 @@ class ChatApp:
         if self.workspace is not None:
             self._save_in_workspace(index, block.code, rest)
             return
+        self._save_outside(index, block, rest)
+
+    def _save_outside(self, index: int, block: CodeBlock, rest: str) -> None:
+        """/code outside coding mode: anywhere the owner names, asking before replacing a file."""
         target = Path(rest).expanduser()
         if target.is_dir():
             self.screen.error(f"{target} is a folder; give a file name.")
@@ -837,8 +880,9 @@ class ChatApp:
         self.screen.ok(f"Saved code block {index} ({len(block.code.splitlines())} lines) to {target}. "
                        "It was not run; read it before you run it.")
 
-    def _save_in_workspace(self, index: int, code: str, given: str) -> None:
-        """Coding mode's /code: inside the workspace only; replacing shows the change and always asks."""
+    def _save_in_workspace(self, index: int, code: str, given: str, *, ask: bool = False) -> None:
+        """Coding mode's /code: inside the workspace only; replacing shows the change and always asks, and so
+        does a new file outside a trusted folder, or with ``ask`` (a file the answer named, not the owner)."""
         assert self.workspace is not None
         try:
             target = self.workspace.writable(given)
@@ -855,7 +899,7 @@ class ChatApp:
             if not self.screen.confirm(f"Replace {rel} with code block {index} (+{added} -{removed} lines)?"):
                 self.screen.note("Not written.")
                 return
-        elif not self.workspace.trusted and not self.screen.confirm(
+        elif (ask or not self.workspace.trusted) and not self.screen.confirm(
                 f"Write code block {index} ({lines} lines) to the new file {rel}?"):
             self.screen.note("Not written.")
             return
@@ -870,15 +914,182 @@ class ChatApp:
         """Write ``text`` to ``target``, keeping what it replaced for /undo-write."""
         before = target.read_bytes() if target.exists() else None
         target.write_text(text, encoding="utf-8")
-        self.last_write = LastWrite(target, label or str(target), before, target.read_bytes(), time.strftime("%H:%M:%S"))
+        self.last_write = [LastWrite(target, label or str(target), before, target.read_bytes(),
+                                     time.strftime("%H:%M:%S"))]
+
+    # ------------------------------------------------------------------ several files in one change
+    def _plan(self, every: bool, picks: list[tuple[int, str]],
+              verb: str) -> list[tuple[int, CodeBlock, str, bool]] | None:
+        """The blocks to save and where, as ``[(block number, block, path, given by the owner), ...]``, or None
+        after saying why not."""
+        assert self.session is not None
+        turn = self.session.last_answer()
+        blocks = code_blocks(turn.answer) if turn else []
+        if not blocks:
+            self.screen.note("The last answer has no code block.")
+            return None
+        chosen: dict[int, tuple[str, bool]] = {}
+        if every:
+            chosen = {number: (block.path, False) for number, block in enumerate(blocks, 1) if block.path}
+        for number, path in picks:
+            if not 1 <= number <= len(blocks):
+                self.screen.warn(f"Pick blocks from 1 to {len(blocks)}." if len(blocks) > 1
+                                 else "The last answer has one code block: block 1.")
+                return None
+            if path:
+                if number in chosen and chosen[number][1] and chosen[number][0] != path:
+                    self.screen.warn(f"Code block {number} was given two files, {chosen[number][0]} and {path}.")
+                    return None
+                chosen[number] = (path, True)
+            elif number not in chosen:
+                if not blocks[number - 1].path:
+                    form = f"{verb} {number} PATH" if len(picks) == 1 and not every else f"{verb} {number}=PATH"
+                    self.screen.warn(f"Code block {number} names no file: say which file, as in {form}.")
+                    return None
+                chosen[number] = (blocks[number - 1].path, False)
+        if not chosen:
+            self.screen.note(f"The last answer's code block names no file: say where it goes, as in {verb} 1 PATH."
+                             if len(blocks) == 1 else
+                             f"None of the last answer's {len(blocks)} code blocks names its file: give the files "
+                             f"yourself, as in {verb} 1=src/app.py 2=tests/test_app.py.")
+            return None
+        return [(number, blocks[number - 1], *chosen[number]) for number in sorted(chosen)]
+
+    def _several(self, every: bool, picks: list[tuple[int, str]], *, write: bool, typed: str = "all") -> None:
+        """/code and /diff for blocks picked by number or ``all``: one block goes the usual way, several are
+        one change (coding mode only)."""
+        verb = "/code" if write else "/diff"
+        plan = self._plan(every, picks, verb)
+        if plan is None:
+            return
+        if len(plan) == 1:
+            number, block, path, given = plan[0]
+            if self.workspace is None and not given:
+                self.screen.note(f"Code block {number} names {path}. Outside coding mode, say where it goes: "
+                                 f"{verb} {number} PATH.")
+                return
+            if not given:
+                self.screen.note(f"Code block {number} names {path}.")
+            if not write:
+                self._diff_one(number, block, path)
+            elif self.workspace is not None:
+                self._save_in_workspace(number, block.code, path, ask=not given)
+            else:
+                self._save_outside(number, block, path)
+            return
+        if self.workspace is None:
+            self.screen.note(f"Several files in one change work in coding mode (asble code FOLDER), where every "
+                             f"file must be inside the folder. Here, save one block at a time: {verb} N PATH.")
+            return
+        self._change(plan, write=write, verb=verb, typed=typed)
+
+    def _change(self, plan: list[tuple[int, CodeBlock, str, bool]], *, write: bool, verb: str,
+                typed: str = "all") -> None:
+        """Several blocks to several files of the workspace as one change: every file is checked before
+        anything is shown, every diff is shown, one yes writes them all, and a failure puts back what was
+        written; the change is one /undo-write."""
+        space = self.workspace
+        assert space is not None
+        files: list[tuple[int, str, Path, str, bytes | None]] = []  # (block, path in the folder, file, new text, old)
+        seen: dict[Path, int] = {}
+        for number, block, given, _by_owner in plan:
+            try:
+                target = space.writable(given)
+                before = target.read_bytes() if target.exists() else None
+            except (WorkspaceError, OSError) as exc:
+                others = " ".join(f"{n}={shlex.quote(p)}" if by_owner else str(n)
+                                  for n, _b, p, by_owner in plan if n != number)
+                self.screen.error(f"Code block {number} ({given}): {exc}. Nothing was written"
+                                  + (f"; to leave that block out: {verb} {others}" if others else "") + ".")
+                return
+            if target in seen:
+                self.screen.error(f"Code blocks {seen[target]} and {number} both name {space.relative(target)}, so "
+                                  f"nothing was written: pick one of them, as in {verb} {number}.")
+                return
+            seen[target] = number
+            files.append((number, space.relative(target), target, block.code, before))
+        changes = []
+        for number, rel, target, code, before in files:
+            if before == code.encode("utf-8"):
+                self.screen.note(f"{rel} already holds exactly code block {number}; it stays as it is.")
+                continue
+            diff, added, removed = space.diff(target, code)
+            changes.append((number, rel, target, code, before))
+            lines = len(code.splitlines())
+            what = f"+{added} -{removed} lines" if before is not None else f"a new file, {lines} line{'s' * (lines != 1)}"
+            self.screen.note(f"Code block {number} -> {rel} ({what}):")
+            self.screen.line(diff)
+            if before is not None:
+                old_lines, new_lines = len(before.splitlines()), len(code.splitlines())
+                if old_lines >= 20 and new_lines * 2 < old_lines:
+                    self.screen.warn(f"{rel} has {old_lines} lines and code block {number} has {new_lines}: if the "
+                                     "block is only part of the file, saving it loses the rest.")
+        if not changes:
+            self.screen.note("Every file already holds exactly its code block: there is nothing to write.")
+            return
+        replaced = sum(1 for change in changes if change[4] is not None)
+        if not replaced:
+            summary = f"{len(changes)} new files"
+        else:
+            summary = _files(len(changes)) + (f" ({replaced} replaced, {len(changes) - replaced} new)"
+                                              if replaced < len(changes) else "")
+        if not write:
+            self.screen.note(f"The change touches {summary}. Nothing was written: /code {typed} saves it, after one "
+                             "yes.")
+            return
+        if not self.screen.confirm(f"Save this change to {summary}?"):
+            self.screen.note("Nothing was written.")
+            return
+        for _number, rel, target, _code, before in changes:  # still as shown, or the yes was for something else
+            try:
+                now = target.read_bytes() if target.exists() else None
+            except OSError:
+                now = b""
+            if now != before:
+                self.screen.error(f"{rel} changed while the change was shown, so nothing was written: look at it "
+                                  f"again with /diff and save it again.")
+                return
+        at, done = time.strftime("%H:%M:%S"), list[LastWrite]()
+        for _number, rel, target, code, before in changes:
+            try:
+                target.write_text(code, encoding="utf-8")
+                done.append(LastWrite(target, rel, before, target.read_bytes(), at))
+            except OSError as exc:
+                lost = self._put_back(done + [LastWrite(target, rel, before, b"", at)])
+                self.screen.error(f"Could not save {rel}: {exc}. " + (
+                    "The files saved before it were put back as they were, so nothing changed." if not lost
+                    else f"Could not put back {_join(lost)}: look at them before you go on."))
+                return
+        self.last_write = done
+        self.screen.ok(f"Saved the change to {summary}: {_join([rel for _n, rel, *_rest in changes])}. It was not run; "
+                       "read it before you run it. /undo-write undoes the whole change.")
+
+    @staticmethod
+    def _put_back(writes: list[LastWrite]) -> list[str]:
+        """Undo ``writes``, newest first, without asking (a change that failed half-way); returns the files that
+        could not be put back."""
+        lost = []
+        for last in reversed(writes):
+            try:
+                if last.before is not None:
+                    last.path.write_bytes(last.before)
+                elif last.path.exists():
+                    last.path.unlink()
+            except OSError as exc:
+                lost.append(f"{last.label} ({exc})")
+        return lost
 
     def cmd_undo_write(self, arg: str) -> None:
-        """Put back what the last /code or /save replaced, or remove the file it created (asks first)."""
-        last = self.last_write
-        if last is None:
+        """Put back what the last /code or /save replaced, or remove the file it created (asks first); after a
+        change to several files, all of them."""
+        if not self.last_write:
             self.screen.note("No file was written since the chat started or since the last undo, so there is nothing "
                              "to undo.")
             return
+        if len(self.last_write) > 1:
+            self._undo_change(self.last_write)
+            return
+        last = self.last_write[0]
         try:  # in coding mode, still inside the workspace (links followed) and not a protected file
             target = self.workspace.writable(last.path) if self.workspace is not None else last.path
             now = target.read_bytes() if target.exists() else None
@@ -886,7 +1097,7 @@ class ChatApp:
             self.screen.error(f"Cannot undo the write to {last.label}: {exc}")
             return
         if last.before is None and now is None:
-            self.last_write = None
+            self.last_write = []
             self.screen.note(f"{last.label}, which the write at {last.at} created, no longer exists: nothing to undo.")
             return
         changed_since = now is not None and now != last.after
@@ -922,11 +1133,85 @@ class ChatApp:
         except OSError as exc:
             self.screen.error(f"Could not undo the write: {exc}")
             return
-        self.last_write = None  # one level: the write before it is not kept
+        self.last_write = []  # one level: the write before it is not kept
         self.screen.ok(f"Removed {last.label}." if last.before is None
                        else f"{last.label} has its content from before the write at {last.at} again.")
 
+    def _undo_change(self, group: list[LastWrite]) -> None:
+        """/undo-write after a change to several files: every file is checked first, what would change is shown,
+        and one yes (two for a delete or for losing later edits) undoes them all."""
+        at = group[0].at
+        rows = []
+        for last in group:
+            try:
+                target = self.workspace.writable(last.path) if self.workspace is not None else last.path
+                now = target.read_bytes() if target.exists() else None
+            except (OSError, WorkspaceError) as exc:
+                self.screen.error(f"Cannot undo the change at {at}: {last.label}: {exc}. Nothing was changed.")
+                return
+            rows.append((last, target, now))
+        todo = [(last, target, now) for last, target, now in rows if now != last.before]
+        if not todo:
+            self.last_write = []
+            self.screen.note(f"The {_files(len(group))} the change at {at} wrote have their earlier content again, "
+                             "or are gone: nothing to undo.")
+            return
+        removed = [last.label for last, _target, _now in todo if last.before is None]
+        edited = [last.label for last, _target, now in todo if now is not None and now != last.after]
+        for last, target, _now in todo:
+            if last.before is None:
+                self.screen.note(f"{last.label}: remove it (the change created it).")
+                continue
+            self.screen.note(f"{last.label}: put back its content from before the change.")
+            diff, _added, _removed = file_diff(target, last.before.decode("utf-8", errors="replace"), label=last.label)
+            if diff:
+                self.screen.line(diff)
+        if edited:
+            self.screen.warn(f"{_join(edited)} changed after the change at {at}: undoing it also loses those changes.")
+        put_back = len(todo) - len(removed)
+        actions = ([f"put back {_files(put_back)}"] if put_back else []) + (
+            [f"remove {_files(len(removed))}"] if removed else [])
+        question = f"Undo the change at {at}: {' and '.join(actions)}?"
+        if removed and edited:
+            again: str | None = (f"Delete {_join(removed)} for good and lose the changes made to {_join(edited)} "
+                                 f"after the change at {at}? Neither can be brought back from the chat.")
+        elif removed:
+            again = (f"Delete {_join(removed)} for good? A deleted file cannot be brought back from the chat."
+                     if len(removed) == 1 else
+                     f"Delete {_join(removed)} for good? Deleted files cannot be brought back from the chat.")
+        elif edited:
+            again = (f"Lose the changes made to {_join(edited)} after the change at {at}? They are not kept "
+                     "anywhere.")
+        else:
+            again = None
+        if not self.screen.confirm(question) or (again is not None and not self.screen.confirm(again)):
+            self.screen.note("Nothing was changed.")
+            return
+        failed = []
+        for last, target, _now in todo:
+            try:
+                if last.before is None:
+                    target.unlink()
+                else:
+                    target.write_bytes(last.before)
+            except OSError as exc:
+                failed.append(f"{last.label} ({exc})")
+        if failed:  # the change stays recorded: files already put back are skipped by the next /undo-write
+            self.screen.error(f"Could not undo {_join(failed)}; the other files have their earlier content again. "
+                              "/undo-write tries the rest again.")
+            return
+        self.last_write = []
+        restored = [last.label for last, _target, _now in todo if last.before is not None]
+        parts = ([f"{_join(restored)} {'has its' if put_back == 1 else 'have their'} earlier content again"]
+                 if restored else []) + ([f"{_join(removed)} {'was' if len(removed) == 1 else 'were'} removed"]
+                                         if removed else [])
+        self.screen.ok(f"Undid the change at {at}: {', and '.join(parts)}.")
+
     def cmd_diff(self, arg: str) -> None:
+        several = several_picks(arg)
+        if several is not None:
+            self._several(*several, write=False, typed=arg.strip())
+            return
         parts = arg.split(maxsplit=1)
         number = parts[0] if parts and parts[0].isdigit() else None
         rest = parts[1] if number is not None and len(parts) > 1 else ("" if number is not None else arg)
@@ -936,7 +1221,10 @@ class ChatApp:
         picked = self._pick_block(number)
         if picked is None:
             return
-        index, block = picked
+        self._diff_one(*picked, rest)
+
+    def _diff_one(self, index: int, block: CodeBlock, rest: str) -> None:
+        """Show what saving code block ``index`` to ``rest`` would change; writes nothing."""
         try:
             if self.workspace is not None:  # coding mode: inside the workspace, never a file that holds secrets
                 target = self.workspace.resolve(rest)

@@ -143,6 +143,8 @@ class Workspace:
         path = self.resolve(given)
         if path == self.root or path.is_dir():
             raise WorkspaceError(f"{given} is a folder; give a file name")
+        if path.exists() and not path.is_file():  # a named pipe or a device: reading what it held would hang
+            raise WorkspaceError(f"{given} is not a regular file, so coding mode does not write it")
         if ".git" in path.relative_to(self.root).parts:
             raise WorkspaceError("coding mode does not write inside .git")
         self._refuse_secret(path)
