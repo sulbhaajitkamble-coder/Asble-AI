@@ -46,7 +46,7 @@ Modules are under `src/foundation_model/`. The engine underneath (`model/`, `gen
 | Storage and backups | `services/storage.py` | The storage manifest, weight verification, backups and restore (never weights or, unless asked, credentials) |
 | Training status | `services/training_status.py` | Read-only view of the training lock, runs, approvals and results |
 | Audits | `services/security.py`, `services/vps.py` | `asble security audit` (this installation) and `asble vps audit` (the machine, read-only) |
-| Plugins | `services/plugins.py` | Found in `ASBLE_HOME/plugins`; never loaded until the owner trusts their exact files |
+| Plugins | `services/plugins.py`, `services/sandbox.py`, `services/plugin_runner.py` | Found in `ASBLE_HOME/plugins`; never loaded until the owner trusts their exact files; each runs in a process of its own, sandboxed with Landlock and seccomp |
 | Coding mode | `app/workspace.py`, `app/workspace_tools.py`, `app/project_map.py`, `app/git_view.py`, `app/workspace_commands.py` | One folder that bounds what the chat reads and writes (one file, or several as one change with `/code all`, each diff shown and one yes), the read-only file tools a model may ask for (after a yes), the `/map` overview, the read-only `/git` view, and `/run`; code is never run by itself: the programs started are git, with the repository's own hooks, filters and diff programs switched off, and the commands the owner allowed for the folder in a terminal, each after a yes |
 | Chat | `app/chat.py`, `app/session.py`, `app/render.py`, `app/input.py` | The terminal chat: conversation, slash commands, streaming display, input line |
 | Command registry | `app/groups.py` | Command groups A–T, grouped help, suggestions, `--json`, shell completion; each group carries its status |
@@ -89,6 +89,7 @@ server/               server.json (settings), keys.json (key hashes, never the k
 cache/hub/            Hugging Face API answers, with an expiry
 memory/  sessions/    your documents; saved remote conversations
 backups/  plugins/    backup archives; plugins (loaded only when trusted)
+plugin-data/          each plugin's own data, the one folder its sandbox can always change
 ```
 
 The full layout is in [MODEL_STORAGE.md](MODEL_STORAGE.md). An update replaces only the program (`src/`

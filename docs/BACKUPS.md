@@ -2,8 +2,8 @@
 
 `asble backup` saves Asble's state: settings, profiles, routing policy, providers (without tokens),
 servers this computer uses, API keys (their hashes), usage, the audit log, your memory documents, saved
-conversations, trusted plugins and the storage manifest. Status: **IMPLEMENTED** (tested here on real
-homes, not yet on the VPS).
+conversations, trusted plugins and their data (without their temporary files) and the storage manifest.
+Status: **IMPLEMENTED** (tested here on real homes, not yet on the VPS).
 
 **Model weights are not in a backup.** They are large, and they are the publishers' published files,
 which `asble pull` downloads and checks again by SHA-256. The storage manifest in the backup records

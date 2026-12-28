@@ -3533,7 +3533,8 @@ def _dev_paths(args: argparse.Namespace) -> int:
     home = _home(args)
     data = {"home": str(home.root), "models": str(home.store.models_dir), "server": str(home.server_dir),
             "credentials": str(home.credentials_dir), "cache": str(home.hub_cache_dir), "backups": str(home.backups_dir),
-            "plugins": str(home.plugins_dir), "sessions": str(home.sessions_dir)}
+            "plugins": str(home.plugins_dir), "plugin_data": str(home.plugin_data_dir),
+            "sessions": str(home.sessions_dir)}
     _json(data)
     return 0
 
@@ -3568,15 +3569,20 @@ def build_dev(parser: argparse.ArgumentParser, group: Group) -> None:
 
 
 def _plugins_list(args: argparse.Namespace) -> int:
+    from foundation_model.services import sandbox
     from foundation_model.services.plugins import PluginManager
 
     rows = PluginManager(_home(args)).available()
     if args.json:
         _json(rows)
+    elif not rows:
+        print(f"no plugins in {_home(args).plugins_dir} (docs/PLUGIN_DEVELOPMENT.md)")
     else:
-        print(_table([[r["name"], r["status"], r.get("version", ""), r.get("description", "")] for r in rows],
-                     ["plugin", "status", "version", "description"]) if rows else
-              f"no plugins in {_home(args).plugins_dir} (docs/PLUGIN_DEVELOPMENT.md)")
+        runs = {True: "yes", False: "NO", None: ""}
+        print(_table([[r["name"], r["status"], runs[r.get("sandbox")], r.get("asks_for") or "-", r.get("version", ""),
+                       r.get("description", "")] for r in rows],
+                     ["plugin", "status", "sandbox", "asks for", "version", "description"]))
+        print(f"\nsandbox on this machine: {sandbox.support().describe()}")
     return 0
 
 
@@ -3584,17 +3590,21 @@ def _plugins_trust(args: argparse.Namespace) -> int:
     from foundation_model.services.plugins import PluginManager
 
     manager = PluginManager(_home(args))
+    sandboxed = not args.no_sandbox
     print(manager.describe(args.name))
+    print("\n".join(manager.access(args.name, sandboxed=sandboxed)))
     if not args.yes:
         if not sys.stdin.isatty():
-            raise PlatformError("trusting a plugin lets its code run as you; add --yes after reading it")
-        if input(f"Trust plugin {args.name} as it is now? Its code runs with your rights. [y/N] ").strip().lower() \
-                not in ("y", "yes"):
+            raise PlatformError("trusting a plugin lets its code run; add --yes after reading it")
+        question = (f"Trust plugin {args.name} as it is now? It runs in its sandbox." if sandboxed else
+                    f"Trust plugin {args.name} as it is now, WITHOUT a sandbox? Its code runs with all your rights.")
+        if input(f"{question} [y/N] ").strip().lower() not in ("y", "yes"):
             print("not trusted")
             return 1
-    digest = manager.trust(args.name)
-    record_change(manager.home, "plugins trust", plugin=args.name, sha256=digest)
-    print(f"trusted {args.name} (sha256 {digest[:16]}…); any change to its files undoes this")
+    digest = manager.trust(args.name, sandboxed=sandboxed)
+    record_change(manager.home, "plugins trust", plugin=args.name, sha256=digest, sandbox=sandboxed)
+    print(f"trusted {args.name} (sha256 {digest[:16]}…){'' if sandboxed else ' to run without a sandbox'}; any "
+          f"change to its files undoes this")
     return 0
 
 
@@ -3612,7 +3622,7 @@ def _plugins_untrust(args: argparse.Namespace) -> int:
 def _plugins_run(args: argparse.Namespace) -> int:
     from foundation_model.services.plugins import PluginManager
 
-    return PluginManager(_home(args)).run(args.name, args.arguments)
+    return PluginManager(_home(args)).run(args.name, args.arguments, read=args.read, write=args.write)
 
 
 def build_plugins(parser: argparse.ArgumentParser, group: Group) -> None:
@@ -3621,9 +3631,16 @@ def build_plugins(parser: argparse.ArgumentParser, group: Group) -> None:
     trust = _cmd(sub, group, "trust", "Trust a plugin's exact code (shows it first).", _plugins_trust)
     trust.add_argument("name")
     trust.add_argument("--yes", action="store_true")
+    trust.add_argument("--no-sandbox", action="store_true",
+                       help="let it run without a sandbox, with all your rights (where it needs more than a sandbox "
+                            "allows, or this machine has no sandbox)")
     untrust = _cmd(sub, group, "untrust", "Stop trusting a plugin.", _plugins_untrust)
     untrust.add_argument("name")
     run = _cmd(sub, group, "run", "Run a trusted plugin's command.", _plugins_run)
+    run.add_argument("--read", action="append", default=[], metavar="PATH",
+                     help="let the plugin read this file or folder too, for this run (before the plugin's name)")
+    run.add_argument("--write", action="append", default=[], metavar="PATH",
+                     help="let the plugin change this file or folder, for this run (before the plugin's name)")
     run.add_argument("name")
     run.add_argument("arguments", nargs=argparse.REMAINDER)
 

@@ -212,6 +212,7 @@ def test_trusting_a_plugin_records_the_code_it_trusted(server_home: Home, capsys
     assert run(server_home, "plugins", "untrust", "demo") == 0
     trusted, untrusted = changes(server_home)
     assert (trusted["action"], trusted["plugin"], len(trusted["sha256"])) == ("plugins trust", "demo", 64)
+    assert trusted["sandbox"] is True  # trusted to run in its sandbox, not with all the owner's rights
     assert (untrusted["action"], untrusted["plugin"]) == ("plugins untrust", "demo")
 
 

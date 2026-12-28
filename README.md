@@ -296,7 +296,7 @@ approval records and checkpoints refer to them.
 | Remote client (`asble remote`), Windows client install | Implemented; tested on Linux against a live loopback server. **The Windows client has not been run on Windows** |
 | Hugging Face Hub discovery (`asble hub`), model registry, storage manifest, backups and restore | Implemented and tested |
 | Coding mode (`asble code`) | Implemented: reads and writes only inside one folder, asks before replacing files, never runs the code it writes by itself; `/map` attaches a short map of the folder; `/run` runs only commands you allowed, after a yes |
-| Plugins (`asble plugins`) | Experimental: run only after you trust their exact files; no sandbox |
+| Plugins (`asble plugins`) | Experimental: run only after you trust their exact files, and then in a sandbox on Linux (Landlock and seccomp): they read their own folder, the files you name and what they asked for, change only their data folder and what they asked for, and have no network unless they asked. Tested here on Linux 6.18 (Landlock 7); not yet on an older kernel |
 | Full-screen terminal interface | Not implemented: the chat and screens are line-based ([docs/TUI_GUIDE.md](docs/TUI_GUIDE.md)) |
 | Conversation, tool calling (allowlist, approvals, timeouts), RAG with citations | Implemented. In the chat a Qwen model can call the built-in tools (`/tools on`), each call only after you say yes; the server's API returns a model's tool calls without running them. How well each model calls tools has not been measured |
 | Data pipeline (manifests with licence/provenance, filters, dedup, packing, mixtures, shuffle buffer) | Implemented and tested on tiny synthetic files |

@@ -127,6 +127,20 @@ def audit(home: Home) -> list[dict[str, str]]:
         results.append(_check("plugins", "fail", f"changed since you trusted them (not loaded): {', '.join(changed)}",
                               "review the code, then asble plugins trust NAME again"))
     elif plugins:
-        results.append(_check("plugins", "ok", f"{sum(p['status'] == 'trusted' for p in plugins)} trusted of "
-                              f"{len(plugins)}; untrusted plugins are never loaded"))
+        from foundation_model.services import sandbox
+
+        trusted = [p for p in plugins if p["status"] == "trusted"]
+        unsandboxed = [p["name"] for p in trusted if p.get("sandbox") is False]
+        status = sandbox.support()
+        detail = f"{len(trusted)} trusted of {len(plugins)}; untrusted plugins are never loaded"
+        if unsandboxed:
+            results.append(_check("plugins", "warn", f"{detail}; without a sandbox, with all your rights: "
+                                  f"{', '.join(unsandboxed)}", "trust them again without --no-sandbox, where they "
+                                  "can work in a sandbox"))
+        elif trusted and not status.available:
+            results.append(_check("plugins", "warn", f"{detail}; they do not run here: {status.describe()}",
+                                  "trust a plugin with --no-sandbox only if you would run its code as yourself"))
+        else:
+            results.append(_check("plugins", "ok", f"{detail}; trusted plugins run in a sandbox ("
+                                  f"{status.describe()})" if trusted else detail))
     return results

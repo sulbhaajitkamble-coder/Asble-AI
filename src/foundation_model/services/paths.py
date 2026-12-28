@@ -256,6 +256,12 @@ class Home:
         return self.root / "plugins"
 
     @property
+    def plugin_data_dir(self) -> Path:
+        """Where each plugin keeps its data, in plugin-data/NAME: the one folder its sandbox lets it change
+        unless it asks for more."""
+        return self.root / "plugin-data"
+
+    @property
     def sessions_dir(self) -> Path:
         return self.root / "sessions"
 

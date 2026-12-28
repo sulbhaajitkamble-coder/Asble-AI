@@ -539,20 +539,20 @@ MCP client | Use tools from MCP servers | Many existing tools | | L | Each serve
 File tools inside the workspace | Read and search files through tools, inside coding mode's folder | Models can look at code they need | CODING | M | Same boundary as coding mode; secret files and .git refused before asking; each call after a yes | P2 | A file tool refuses paths outside the folder | I
 
 == PLUGINS: Plugins
-deps: services/plugins.py
-security: a trusted plugin runs with the user's own rights; there is no sandbox
+deps: services/plugins.py, services/sandbox.py
+security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
 Plugin discovery | Find plugins in ASBLE_HOME/plugins | Extend asble without changing it | | S | | P2 | `asble plugins list` shows each plugin and its trust state | E
 Trust by file hashes | Trust records a SHA-256 over every file | Only reviewed code runs | | S | | P0 | An untrusted plugin is refused | E
 Changed plugins refused | A changed file makes the plugin untrusted | Edits cannot slip in after review | | S | | P0 | A changed file is refused until trusted again | E
 Untrust | `asble plugins untrust NAME` | Withdraw trust | | S | | P1 | An untrusted plugin no longer runs | E
 Running plugins | `asble plugins run NAME ARGS` | Use extra commands | | S | | P2 | The plugin gets its arguments | E
-Plugin interface | main(argv, context) with API version 1 | A stable contract | | S | | P2 | A plugin can check context.api_version | E
+Plugin interface | main(argv, context) with API version 2 (adds data_dir and sandboxed) | A stable contract | | S | | P2 | A plugin can check context.api_version | E
 Size and name limits | Plugins up to 1 MB with simple names | Reviewable code | | S | | P2 | A larger plugin is refused | E
 Clear plugin errors | A failing plugin gives a one-line error | Users see whose fault it is | | S | | P2 | The error names the plugin | E
 No bytecode files | Python writes no bytecode into plugin folders | Trusted hashes stay valid | | S | | P1 | No __pycache__ appears after a run | E
 Server never loads plugins | Plugins run only in the CLI | The server's attack surface stays small | | S | | P0 | The server code imports no plugin | I
-Plugin sandbox | Run plugins in a restricted process | Trusted plugins cannot harm the system | | L | | P1 | A plugin cannot read files outside its folder | N
-Permissions manifest | Plugins declare what they need | Review is easier | | M | Declarations must be enforced to mean anything | P2 | An undeclared file read is refused | N
+Plugin sandbox | Run plugins in a restricted process | A trusted plugin reaches only what it was given | | L | | P1 | A plugin cannot read files outside its folder | I
+Permissions manifest | Plugins declare what they need | Review is easier | | M | Declarations must be enforced to mean anything | P2 | An undeclared file read is refused | I
 Signed plugins | Plugins signed by their authors | Know who wrote a plugin | | M | | P3 | A signature check passes before trust | N
 Plugin index | A list of known plugins | Find plugins | | M | An index entry is not a review | P3 | `asble plugins search` lists published plugins | N
 Chat commands from plugins | Plugins add slash commands | Extend the chat | TUI | M | | P3 | A plugin's /command works in the chat | N

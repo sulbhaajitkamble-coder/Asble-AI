@@ -4,7 +4,7 @@
 
 The plan for ASBLE AI: **515 features in 30 categories**. Each one says what it is for, why it helps, what it depends on, how large it is, what it means for security, how urgent it is, when it counts as done, and its status today.
 
-The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 349 are IMPLEMENTED, 35 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 121 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
+The status uses the labels of [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), which has the details and the tests behind them. Features that already exist are listed too, so that the plan is complete: 351 are IMPLEMENTED, 35 PARTIALLY IMPLEMENTED, 9 EXPERIMENTAL, 1 INTERFACE ONLY and 119 NOT IMPLEMENTED. The ones that are not done are a backlog, not a promise and not a description of the product. None of them is added to the `asble` commands as an empty menu; a command appears only when it works. Items that train models, download data or spend money still need the owner's approval when their turn comes.
 
 Priority: **P0** needed before relying on the platform; **P1** next; **P2** later; **P3** an idea, to be decided.
 Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: a week or more; **XL** very large: several weeks, or outside help.
@@ -38,12 +38,12 @@ Complexity: **S** small: hours to a day; **M** medium: a few days; **L** large: 
 | 23 | [Document memory and retrieval](#23-document-memory-and-retrieval) | 17 | 10 | 1 | 1 | 5 | 0 |
 | 24 | [Coding mode](#24-coding-mode) | 17 | 16 | 0 | 0 | 1 | 0 |
 | 25 | [Tools](#25-tools) | 17 | 14 | 0 | 0 | 3 | 0 |
-| 26 | [Plugins](#26-plugins) | 17 | 2 | 0 | 0 | 6 | 9 |
+| 26 | [Plugins](#26-plugins) | 17 | 4 | 0 | 0 | 4 | 9 |
 | 27 | [Training (owner approval)](#27-training-owner-approval) | 18 | 14 | 2 | 0 | 2 | 0 |
 | 28 | [Datasets](#28-datasets) | 17 | 13 | 0 | 0 | 4 | 0 |
 | 29 | [Evaluation](#29-evaluation) | 17 | 8 | 1 | 0 | 8 | 0 |
 | 30 | [Web application and integrations](#30-web-application-and-integrations) | 17 | 2 | 0 | 0 | 15 | 0 |
-| | **All** | **515** | **349** | **35** | **1** | **121** | **9** |
+| | **All** | **515** | **351** | **35** | **1** | **119** | **9** |
 
 By priority: P0 136, P1 117, P2 160, P3 102.
 
@@ -2701,104 +2701,104 @@ By priority: P0 136, P1 117, P2 160, P3 102.
 - **PLUGINS-001 Plugin discovery**: EXPERIMENTAL · P2 · complexity S
   - Purpose: Find plugins in ASBLE_HOME/plugins
   - Benefit: Extend asble without changing it
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: `asble plugins list` shows each plugin and its trust state
 - **PLUGINS-002 Trust by file hashes**: EXPERIMENTAL · P0 · complexity S
   - Purpose: Trust records a SHA-256 over every file
   - Benefit: Only reviewed code runs
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: An untrusted plugin is refused
 - **PLUGINS-003 Changed plugins refused**: EXPERIMENTAL · P0 · complexity S
   - Purpose: A changed file makes the plugin untrusted
   - Benefit: Edits cannot slip in after review
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: A changed file is refused until trusted again
 - **PLUGINS-004 Untrust**: EXPERIMENTAL · P1 · complexity S
   - Purpose: `asble plugins untrust NAME`
   - Benefit: Withdraw trust
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: An untrusted plugin no longer runs
 - **PLUGINS-005 Running plugins**: EXPERIMENTAL · P2 · complexity S
   - Purpose: `asble plugins run NAME ARGS`
   - Benefit: Use extra commands
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: The plugin gets its arguments
 - **PLUGINS-006 Plugin interface**: EXPERIMENTAL · P2 · complexity S
-  - Purpose: main(argv, context) with API version 1
+  - Purpose: main(argv, context) with API version 2 (adds data_dir and sandboxed)
   - Benefit: A stable contract
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: A plugin can check context.api_version
 - **PLUGINS-007 Size and name limits**: EXPERIMENTAL · P2 · complexity S
   - Purpose: Plugins up to 1 MB with simple names
   - Benefit: Reviewable code
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: A larger plugin is refused
 - **PLUGINS-008 Clear plugin errors**: EXPERIMENTAL · P2 · complexity S
   - Purpose: A failing plugin gives a one-line error
   - Benefit: Users see whose fault it is
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: The error names the plugin
 - **PLUGINS-009 No bytecode files**: EXPERIMENTAL · P1 · complexity S
   - Purpose: Python writes no bytecode into plugin folders
   - Benefit: Trusted hashes stay valid
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: No __pycache__ appears after a run
 - **PLUGINS-010 Server never loads plugins**: IMPLEMENTED · P0 · complexity S
   - Purpose: Plugins run only in the CLI
   - Benefit: The server's attack surface stays small
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: The server code imports no plugin
-- **PLUGINS-011 Plugin sandbox**: NOT IMPLEMENTED · P1 · complexity L
+- **PLUGINS-011 Plugin sandbox**: IMPLEMENTED · P1 · complexity L
   - Purpose: Run plugins in a restricted process
-  - Benefit: Trusted plugins cannot harm the system
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Benefit: A trusted plugin reaches only what it was given
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: A plugin cannot read files outside its folder
-- **PLUGINS-012 Permissions manifest**: NOT IMPLEMENTED · P2 · complexity M
+- **PLUGINS-012 Permissions manifest**: IMPLEMENTED · P2 · complexity M
   - Purpose: Plugins declare what they need
   - Benefit: Review is easier
-  - Depends on: services/plugins.py
+  - Depends on: services/plugins.py, services/sandbox.py
   - Security: Declarations must be enforced to mean anything
   - Done when: An undeclared file read is refused
 - **PLUGINS-013 Signed plugins**: NOT IMPLEMENTED · P3 · complexity M
   - Purpose: Plugins signed by their authors
   - Benefit: Know who wrote a plugin
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: A signature check passes before trust
 - **PLUGINS-014 Plugin index**: NOT IMPLEMENTED · P3 · complexity M
   - Purpose: A list of known plugins
   - Benefit: Find plugins
-  - Depends on: services/plugins.py
+  - Depends on: services/plugins.py, services/sandbox.py
   - Security: An index entry is not a review
   - Done when: `asble plugins search` lists published plugins
 - **PLUGINS-015 Chat commands from plugins**: NOT IMPLEMENTED · P3 · complexity M
   - Purpose: Plugins add slash commands
   - Benefit: Extend the chat
   - Depends on: TUI
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: A plugin's /command works in the chat
 - **PLUGINS-016 Interface stability policy**: IMPLEMENTED · P2 · complexity S
   - Purpose: Document what can change between versions
   - Benefit: Plugin authors can rely on the interface
   - Depends on: docs/PLUGIN_DEVELOPMENT.md
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: The guide states the policy
 - **PLUGINS-017 Plugin test helper**: NOT IMPLEMENTED · P3 · complexity S
   - Purpose: Run a plugin's tests against a fake context
   - Benefit: Easier plugin development
-  - Depends on: services/plugins.py
-  - Security: a trusted plugin runs with the user's own rights; there is no sandbox
+  - Depends on: services/plugins.py, services/sandbox.py
+  - Security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
   - Done when: A helper runs a plugin with a temporary home
 
 ## 27. Training (owner approval)

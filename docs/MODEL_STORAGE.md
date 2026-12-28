@@ -38,6 +38,7 @@ ASBLE_HOME/
   hub/favorites.json  models you marked              memory/  your documents, for asble memory
   sessions/           saved remote conversations     workspaces.json  folders trusted for coding mode
   backups/            backup archives                plugins/  plugins (loaded only once trusted)
+  plugin-data/        0700: each plugin's data folder, the one place its sandbox can always write
 ```
 
 ## See and check it

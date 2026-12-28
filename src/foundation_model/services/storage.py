@@ -65,7 +65,8 @@ BACKUP_FORMAT = 1
 BUSY_SECONDS = 15 * 60  # an unfinished file changed this recently may still be written by a pull: it is left alone
 STATE_FILES = ("profiles.json", "router.json", "router.disabled", "providers.json", "remotes.json", "settings.json",
                "storage.json", "history")
-STATE_DIRS = ("server", "hub", "memory", "sessions", "plugins")  # server/ holds keys, usage and the audit log
+# server/ holds keys, usage and the audit log; plugin-data/ each plugin's own data, without its tmp/
+STATE_DIRS = ("server", "hub", "memory", "sessions", "plugins", "plugin-data")
 SKIP_DIRS = {"models", "model", "adapter", "adapters", "downloads", "venv", "cache", "backups", "credentials"}
 
 
@@ -115,7 +116,8 @@ def _state_paths(home: Home, include_credentials: bool) -> list[Path]:
     for directory in STATE_DIRS + (("credentials",) if include_credentials else ()):
         base = root / directory
         if base.is_dir():
-            paths += sorted(p for p in base.rglob("*") if p.is_file() and not p.is_symlink())
+            paths += sorted(p for p in base.rglob("*") if p.is_file() and not p.is_symlink()
+                            and not (directory == "plugin-data" and p.relative_to(base).parts[1:2] == ("tmp",)))
     return paths
 
 

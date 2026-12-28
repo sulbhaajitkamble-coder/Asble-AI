@@ -405,13 +405,68 @@ server log.
   the list of changed files is longer than that, `/git diff` asks for a file or folder instead of showing
   changes of files it could not check; and nothing of it is given to the model.
 
-## 10. Plugins (`services/plugins.py`), experimental
+## 10. Plugins (`services/plugins.py` and `services/sandbox.py`), experimental
 
 * A plugin is loaded only after the owner trusts it. Trust records a SHA-256 over every file of the
-  plugin; if any file changes, the plugin is refused until it is trusted again.
-* Python writes no bytecode into the plugin's folder (that would change what was trusted). The
-  server never loads plugins.
-* **No sandbox**: a trusted plugin runs with the user's own rights. Trust only code you have read.
+  plugin; if any file changes, the plugin is refused until it is trusted again. No bytecode is written
+  (that would change what was trusted). The server never loads plugins.
+* **A trusted plugin runs in a sandbox**, in a process of its own (`services/plugin_runner.py`, started
+  as `python -I -B` in a session of its own, with no file descriptor but its input and output). Before
+  any of the plugin's code is read, that process:
+  * sets no_new_privs and applies a **Landlock** ruleset. Read and execute: the system's program and
+    library folders (`/usr`, `/bin`, `/sbin`, `/lib*`). Read: the plugin's folder, the files and
+    folders named on its command line, the paths it declared in `plugin.json` or the owner gave with
+    `--read`, Python's and Asble's own folders, `/etc/ld.so.cache` and `/etc/localtime` (with the
+    network, also the files that name resolvers, hosts and certificates). Write: its data folder
+    (`ASBLE_HOME/plugin-data/NAME`, 0700) and the paths declared or given with `--write`. `/dev/null`;
+    `/dev/zero` and `/dev/urandom` to read. On Landlock 4 and later, TCP bind and connect are refused
+    there too when the network is not granted; on Landlock 6 and later, signals and abstract Unix
+    sockets are limited to the sandbox. Landlock also keeps it from tracing any process outside it;
+  * installs a **seccomp** filter. `socket()` is refused for every address family, and for IPv4 and
+    IPv6 only when the plugin did not ask for the network; so no Unix sockets (SSH agent, Docker, the
+    desktop bus), netlink or raw packets. Refused too: the TIOCSTI and TIOCLINUX ioctls (typing into the
+    terminal), io_uring, the kernel keyring calls, and 32-bit and x32 system calls. Where Landlock
+    cannot limit truncation (versions 1 and 2), `truncate()` and opening a file read-only with
+    `O_TRUNC` are refused, and `openat2` answers ENOSYS so that every open goes through `openat`,
+    whose flags the filter can check;
+  * checks that this holds: no_new_privs is set, the filter is in place, ASBLE_HOME, the owner's home
+    folder and `/` cannot be opened, and without the network a UDP socket cannot be made. Otherwise
+    the plugin does not run;
+  * reads the plugin's files again, checks them against the trusted SHA-256, and runs exactly the
+    bytes it hashed, so a change made after Asble's own check is refused, not run.
+* Its environment holds a fixed `PATH`, `HOME` and `TMPDIR` in its data folder, `ASBLE_HOME`, the user
+  name, and the language, time zone and terminal settings; with the network, the proxy and certificate
+  settings. No other variable, so no key or token, and no `SSH_AUTH_SOCK`, `DISPLAY` or bus address.
+* Never given, whoever asks: `/`, the owner's home folder or a folder that holds it, a folder that holds
+  ASBLE_HOME, and ASBLE_HOME's `credentials/` and `backups/`. Nothing in ASBLE_HOME is given to write,
+  and a file there named on the command line is given only with `--read`. Paths are resolved before
+  they are checked, so a link cannot reach past these rules; a declared path that does not exist is not
+  given. `trust` lists every path a plugin asks for, with a warning for places that usually hold keys
+  (`~/.ssh`, `~/.aws`, `~/.gnupg`, ...), and so does a run that names one.
+* Ctrl+C stops the plugin's whole process group (SIGINT, then SIGTERM, then SIGKILL, two seconds
+  apart), and what is left of the group when the plugin ends is killed. Core files are off.
+* `tests/app/test_plugin_sandbox.py` (42 tests) runs real plugins in the sandbox: its own files read,
+  Asble's keys, other files, `/etc/passwd` and `/` refused; writes only in its data folder; no keys in
+  its environment; links in its data folder leading nowhere; named files, `--option=FILE` and relative
+  names given, files in Asble's home only with `--read`; every refused `--read` and `--write`; declared
+  permissions given and nothing more, malformed ones refused; no sockets without the network, IPv4 to
+  a test server with it, Unix sockets never; TIOCSTI refused at a real terminal; Asble's own process
+  out of reach of its signals; programs left running stopped; exit codes; Ctrl+C; a plugin trusted
+  before the sandbox; code changed after the check not run; a machine without a sandbox; the audit's
+  answer. The seccomp program is also run through a BPF interpreter for x86-64 and ARM64, and the
+  truncation guard is checked in the kernel.
+* **What the sandbox does not stop:** learning whether a path exists and its size and times; before
+  Linux 6.12, signals to the owner's other programs (stopping one, for example); using as much CPU and
+  memory as the owner's account, and filling its data folder; control codes in its output; with the
+  network, sending whatever it can read anywhere; a program it starts in a session of its own living
+  on, still in the sandbox.
+* **Without a sandbox**: where Landlock is missing (not Linux, Linux before 5.13, Landlock turned off,
+  a processor other than x86-64 or ARM64), a plugin runs only if the owner trusts it with
+  `--no-sandbox`, and then in Asble's process with the owner's rights, as before interface version 2.
+  `asble security audit` warns about every plugin trusted that way.
+* Tested here only on Linux 6.18 with Landlock 7. What older kernels change (no signal limit before
+  Landlock 6, the seccomp truncation guard before Landlock 3) is covered by the interpreter and by the
+  kernel test of the guard, not by a run on an older kernel.
 
 ## Known limitations
 
@@ -428,5 +483,6 @@ server log.
   address-family and namespace restrictions were not.
 * Model behaviour (refusals, following the untrusted-data markers) has not been evaluated. The
   models are small, and they can follow instructions they find in documents or files.
-* Plugins have no sandbox (section 10), and neither has `/run` in coding mode (section 9).
+* `/run` in coding mode has no sandbox (section 9). Plugins run in one on Linux with Landlock, with the
+  limits listed in section 10; elsewhere only when trusted with `--no-sandbox`, with the owner's rights.
 * No security contact has been set up yet (owner decision).
