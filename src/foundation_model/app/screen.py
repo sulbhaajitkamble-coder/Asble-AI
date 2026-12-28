@@ -92,6 +92,10 @@ class PlainScreen:
     def note(self, text: str) -> None:
         self.line(text)
 
+    def item(self, marker: str, text: str, *, style: str | None = None, indent: int = 2) -> None:
+        """One entry of a list, on one line (plain text is often read by programs)."""
+        self.line(" " * indent + (f"{marker} " if marker else "") + text)
+
     def ok(self, text: str) -> None:
         self.line(f"ok: {text}")
 
@@ -130,7 +134,7 @@ class PlainScreen:
         self.line(title)
         width = max((len(k) for k, _ in pairs), default=0)
         for key, value in pairs:
-            self.line(f"  {key.ljust(width)}  {value}")
+            self.line(f"  {key.ljust(width)}  {value}" if key or value else "")  # an empty pair: a blank line
         for note in notes:
             self.line(f"  {note}")
 
@@ -259,6 +263,22 @@ class RichScreen:
 
     def note(self, text: str) -> None:
         self.line(text, "asble.dim")
+
+    def item(self, marker: str, text: str, *, style: str | None = None, indent: int = 2) -> None:
+        """One entry of a list: a long ``text`` wraps under itself, not under ``marker`` or the margin."""
+        from rich.padding import Padding
+        from rich.table import Table
+        from rich.text import Text
+
+        grid = Table.grid(padding=(0, 1) if marker else 0)
+        cells = []
+        if marker:
+            grid.add_column(no_wrap=True)
+            cells.append(Text(marker, style=style or ""))
+        grid.add_column(overflow="fold")
+        cells.append(Text(text, style=style or ""))
+        grid.add_row(*cells)
+        self.console.print(Padding(grid, (0, 0, 0, indent)))
 
     def ok(self, text: str) -> None:
         from rich.text import Text

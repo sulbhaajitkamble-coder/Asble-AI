@@ -778,7 +778,8 @@ def plan_setup(probe_: Probe, *, profile: str | None = None, server_port: int | 
     # -- what will be done, in words
     changes: list[str] = []
     src_state = inst.get("src")
-    code_words = f"Asble's code from this computer ({code_bytes / MIB:.1f} MB)" if code_bytes else "Asble's code from this computer"
+    size = f"{code_bytes / MIB:.1f} MB" if code_bytes >= MIB / 10 else "under 0.1 MB"
+    code_words = f"Asble's code from this computer ({size})" if code_bytes else "Asble's code from this computer"
     if src_state in ("git", "uploaded"):
         changes.append(f"replace the code in {prefix}/src with {code_words}; the old copy is kept in {prefix}/src.previous")
     else:

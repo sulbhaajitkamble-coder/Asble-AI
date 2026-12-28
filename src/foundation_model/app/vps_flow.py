@@ -130,13 +130,13 @@ class _Printer:
         if found:
             screen.line(f"  {_mark(screen, '▸', '>')} {found.group(1)}/{found.group(2)}  {found.group(3)}", "asble.accent")
         elif text.startswith("== "):
-            screen.line(f"    {_mark(screen, '·', '-')} {text[3:]}", "asble.title")
+            screen.item(_mark(screen, '·', '-'), text[3:], indent=4)
         elif text.startswith("error: "):
             screen.error(text[7:])
         elif text.startswith("warning: "):
             screen.warn(text[9:])
         else:
-            screen.note(f"      {text}")
+            screen.item("", text, style="asble.dim", indent=6)
 
 
 def _local_adapter_folders(home: Home) -> list[Any]:
@@ -216,9 +216,9 @@ def _run(screen: Any, home: Home, options: SetupOptions, *, tools: vs.SshTools |
     screen.step(f"The plan: the {plan.profile} profile{why}", 3, 4)
     screen.note(f"{plan.model_title} as {plan.precision}: about {_gb(plan.memory_needed)} of memory while it answers")
     for change in plan.changes:
-        screen.line(f"  {_mark(screen, '+', '+')} {change}")
+        screen.item("+", change)
     for kept in plan.untouched:
-        screen.note(f"  {_mark(screen, '=', '=')} {kept}")
+        screen.item("=", kept, style="asble.dim")
     for warning in plan.warnings:
         screen.warn(warning)
     if not plan.ok:
@@ -263,8 +263,7 @@ def _run(screen: Any, home: Home, options: SetupOptions, *, tools: vs.SshTools |
     store.add(options.name, f"http://127.0.0.1:{port}", key=str(result.pop("key")), ssh=settings)
     store.use(options.name)
     screen.line()
-    screen.ok(f"Asble is set up on {target.label}: the {plan.profile} profile ({plan.model}), its server on "
-              f"127.0.0.1:{port} there")
+    screen.ok(f"Asble is set up on {target.label}: the {plan.profile} profile ({plan.model})")
     screen.note(f"Saved on this computer as the server {options.name}; its API key is in "
                 f"{store.key_path(options.name)}, readable by you only.")
 
@@ -283,25 +282,26 @@ def _run(screen: Any, home: Home, options: SetupOptions, *, tools: vs.SshTools |
             choice = as_dict((reply.get("choices") or [{}])[0])
             text = str(as_dict(choice.get("message")).get("content") or "").strip()
             label = str(as_dict(reply.get("asble")).get("model") or reply.get("model") or plan.model)
-            screen.line(f"  you: {TEST_QUESTION}", "asble.dim")
-            screen.line(f"  {label}: {text or '(an empty answer)'}")
-            screen.note(f"  answered in {seconds:.0f} s, through the tunnel, by your server")
+            took = f"{seconds:.1f}" if seconds < 10 else f"{seconds:.0f}"
+            screen.item("you:", TEST_QUESTION, style="asble.dim")
+            screen.item(f"{label}:", text or "(an empty answer)")
+            screen.note(f"  answered in {took} s, through the tunnel, by your server")
         except PlatformError as exc:
             answered = False
             screen.warn(f"Asble is set up, but the test question got no answer: {exc}")
             screen.note("asble remote test shows whether the server answers; run asble vps setup again to repair it.")
 
     screen.line()
-    chat_hint = "asble remote chat" + ("" if _has_local_model(home) else "    (or just asble)")
+    chat_hint = "asble remote chat" + ("" if _has_local_model(home) else "  (or just asble)")
     screen.panel("Ready" if answered else "Set up", [
         ("server", f"{target.label}; Asble's server on 127.0.0.1:{port} there, not reachable from the internet"),
         ("profile", f"{plan.profile}: {plan.model_title}"),
         ("on this computer", f"saved as {options.name} (asble remote list)"),
-    ], notes=[
-        f"chat:          {chat_hint}",
-        'one question:  asble remote ask "your question"',
-        f"browser chat:  asble vps tunnel {options.name}, then open the address it shows",
-        f"update:        asble vps setup {options.address}  (sends this computer's Asble again)",
+        ("", ""),
+        ("chat", chat_hint),
+        ("one question", 'asble remote ask "your question"'),
+        ("browser chat", f"asble vps tunnel {options.name}, then open the address it shows"),
+        ("update", f"asble vps setup {options.address}  (sends this computer's Asble again)"),
     ])
     return 0 if answered else 1
 

@@ -370,3 +370,21 @@ def test_the_remote_chat_sets_off_its_notes_in_italic_not_dim_in_high_contrast(t
     assert _soft(Terminal(), args) == ("\033[3m", "\033[0m")
     monkeypatch.setenv("ASBLE_THEME", "default")
     assert _soft(Terminal(), args) == ("\033[2m", "\033[0m")
+
+
+def test_a_list_entry_wraps_under_its_own_text() -> None:
+    console = make_console(record=True, force_terminal=False, width=40, file=io.StringIO())
+    screen = RichScreen(console=console, interactive=False)
+    screen.item("+", "download the model from the hub and import it into the folder of models", indent=2)
+    screen.item("", "a note that is long enough to wrap onto a second line here", indent=6)
+    lines = [line.rstrip() for line in console.export_text().splitlines()]
+    note = next(i for i, line in enumerate(lines) if "a note" in line)
+    assert note >= 2 and lines[0].startswith("  + download")
+    assert all(line.startswith("    ") and line[4] != " " for line in lines[1:note])  # under "download"
+    assert len(lines) > note + 1 and all(line.startswith("      ") and line[6] != " " for line in lines[note:])
+    out = io.StringIO()
+    plain = PlainScreen(out=out, err=out, stdin=io.StringIO(), interactive=False)
+    plain.item("+", "one line, however long it is")
+    plain.panel("Ready", [("chat", "asble remote chat"), ("", ""), ("update", "asble vps setup")])
+    assert out.getvalue().splitlines() == ["  + one line, however long it is", "Ready", "  chat    asble remote chat", "",
+                                           "  update  asble vps setup"]
