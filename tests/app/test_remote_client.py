@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import socket
 import stat
 import threading
@@ -112,6 +113,42 @@ def test_cli_ask_labels_the_answer_as_remote(server_home: Home, laptop: Home, to
     assert token not in out + err
 
 
+def test_cli_ask_json_object_prints_only_the_json(server_home: Home, laptop: Home, token: str,
+                                                 capsys: pytest.CaptureFixture[str],
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    from foundation_model.generation.streaming import StreamChunk
+    from foundation_model.runtime.inference import InferenceRuntime
+
+    asked: dict[str, Any] = {}
+
+    def answer(text: str, finish: str) -> Any:  # the model's answer, scripted (the test model is random)
+        def stream(self: Any, prompt_ids: Any, chat_config: Any, **options: Any) -> Iterator[StreamChunk]:
+            asked["json_object"] = chat_config.json_object
+            yield StreamChunk(text, token_ids=[1], completion_tokens=1, finish_reason=finish)
+
+        return stream
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with running_server(server_home) as url:
+        RemoteStore(laptop).add("vps", url, key=token)
+        command = ["remote", "ask", "Two", "colors", "as", "JSON.", "--json-object", "--model", "qwen2.5-1.5b",
+                   "--max-tokens", "8", "--home", str(laptop.root)]
+        monkeypatch.setattr(InferenceRuntime, "stream_prepared", answer('{"colors": ["red", ', "length"))
+        cut_off = dispatch(command)  # out of tokens inside its object
+        cut_out, cut_err = capsys.readouterr()
+        monkeypatch.setattr(InferenceRuntime, "stream_prepared", answer('{"colors": ["red", "blue"]}', "stop"))
+        code = dispatch(command)
+        out, err = capsys.readouterr()
+        refused = dispatch([*command[:2], "Two colors.", *command[6:]])  # the question does not ask for JSON
+        refused_err = capsys.readouterr().err
+    assert cut_off != 0 and "cut off before its JSON object closed" in cut_err
+    assert cut_out == '{"colors": ["red",\n'  # what there was (the server trims an answer's ends), still printed
+    assert code == 0 and asked["json_object"] is True
+    assert out == '{"colors": ["red", "blue"]}\n' and json.loads(out) == {"colors": ["red", "blue"]}
+    assert "REMOTE" not in out + err  # nothing but the JSON on stdout, and no route footer
+    assert refused != 0 and "needs the messages to ask for JSON" in refused_err
+
+
 def test_cli_chat_saves_the_conversation_with_its_route(server_home: Home, laptop: Home, token: str,
                                                         capsys: pytest.CaptureFixture[str],
                                                         monkeypatch: pytest.MonkeyPatch) -> None:
@@ -128,6 +165,68 @@ def test_cli_chat_saves_the_conversation_with_its_route(server_home: Home, lapto
     assert [m["role"] for m in conversation.messages] == ["user", "assistant"]
     assert conversation.routes[0]["location"] == "vps"
     assert "## qwen2.5-1.5b (vps)" in conversation.markdown()
+
+
+def test_cli_chat_resumes_a_saved_conversation(server_home: Home, laptop: Home, token: str,
+                                               capsys: pytest.CaptureFixture[str],
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[int] = []
+    from foundation_model.services import remote
+
+    real_stream = remote.RemoteClient.stream_chat
+
+    def counting_stream(self: Any, messages: list[dict[str, Any]], **kwargs: Any) -> Any:
+        sent.append(len(messages))
+        return real_stream(self, messages, **kwargs)
+
+    monkeypatch.setattr(remote.RemoteClient, "stream_chat", counting_stream)
+    conversations = ConversationStore(laptop)
+    with running_server(server_home) as url:
+        RemoteStore(laptop).add("vps", url, key=token)
+        chat = ["remote", "chat", "--model", "qwen2.5-1.5b", "--max-tokens", "4", "--home", str(laptop.root)]
+        for lines in (["Say hello.", "/exit"], ["Something else.", "/exit"]):
+            answers = iter(lines)
+            monkeypatch.setattr("builtins.input", lambda prompt="", answers=answers: next(answers))
+            assert dispatch(chat) == 0
+        first = next(c for c in conversations.list() if c["title"] == "Say hello.")
+        assert conversations.latest().title == "Something else."  # the one saved most recently
+        answers = iter(["And again.", "/exit"])
+        monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+        assert dispatch([*chat, "--resume", first["id"]]) == 0
+    out = capsys.readouterr().out
+    assert f"(continuing {first['id']}, \"Say hello.\": 1 earlier question" in out
+    assert "last you: Say hello." in out and f"--resume {first['id']} continues it" in out
+    resumed = conversations.get(first["id"])
+    assert [m["content"] for m in resumed.messages if m["role"] == "user"] == ["Say hello.", "And again."]
+    assert len(resumed.routes) == 2 and sent[-1] == 3  # the earlier question and answer went with the new one
+    assert len(conversations.list()) == 2  # no new file
+    with pytest.raises(PlatformError, match="is not a conversation id"):
+        conversations.get("../../etc/passwd")
+    assert dispatch([*chat, "--resume", "not-an-id"]) != 0
+
+
+def test_cli_chat_opens_the_conversation_chosen_from_the_list(server_home: Home, laptop: Home, token: str,
+                                                             capsys: pytest.CaptureFixture[str],
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    conversations = ConversationStore(laptop)
+    with running_server(server_home) as url:
+        RemoteStore(laptop).add("vps", url, key=token)
+        chat = ["remote", "chat", "--model", "qwen2.5-1.5b", "--max-tokens", "4", "--home", str(laptop.root)]
+        for lines in (["Say hello.", "/exit"], ["Something else.", "/exit"]):
+            answers = iter(lines)
+            monkeypatch.setattr("builtins.input", lambda prompt="", answers=answers: next(answers))
+            assert dispatch(chat) == 0
+        first = next(c for c in conversations.list() if c["title"] == "Say hello.")
+        capsys.readouterr()
+        answers = iter(["2", "And again.", "/exit"])  # 2: the older of the two, listed second
+        monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+        assert dispatch([*chat, "--resume"]) == 0
+    out = capsys.readouterr().out
+    assert out.index("Something else.") < out.index("Say hello.")  # the most recently saved is listed first
+    assert f"(continuing {first['id']}, \"Say hello.\": 1 earlier question" in out
+    resumed = conversations.get(first["id"])
+    assert [m["content"] for m in resumed.messages if m["role"] == "user"] == ["Say hello.", "And again."]
+    assert len(conversations.list()) == 2  # no new file
 
 
 def test_wrong_key_and_a_stopped_server(server_home: Home, laptop: Home, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,3 +282,35 @@ def test_a_key_from_the_environment_is_not_stored(laptop: Home, monkeypatch: pyt
     assert store.selected_name() == "office"
     store.remove("office")
     assert not store.key_path("office").exists() and store.selected_name() == "vps"
+
+
+def test_an_admin_key_changes_the_server_from_the_client(server_home: Home, laptop: Home, token: str,
+                                                         capsys: pytest.CaptureFixture[str]) -> None:
+    from foundation_model.services.profiles import ProfileStore
+
+    admin = KeyStore(server_home.keys_path).create("owner", ["admin"])[1]
+    with running_server(server_home) as url:
+        store = RemoteStore(laptop)
+        store.add("vps", url, key=token)
+        store.add("vps-admin", url, key=admin)
+        home = ["--home", str(laptop.root)]
+        assert dispatch(["remote", "profile", "use", "max", *home]) == 1  # a chat key may not
+        refused = capsys.readouterr().err
+        assert "admin scope" in refused and f"asble remote add vps-admin {url} --key-stdin" in refused
+        assert dispatch(["remote", "profile", "use", "max", "--server", "vps-admin", *home]) == 0
+        assert "default profile is now max" in capsys.readouterr().out
+        assert ProfileStore(server_home).selected_name() == "max"
+        assert dispatch(["remote", "profile", "list", *home]) == 0  # listing needs only a chat key
+        assert "* max" in capsys.readouterr().out
+        assert dispatch(["remote", "load", "qwen2.5-1.5b", "--server", "vps-admin", *home]) == 0
+        assert "loaded qwen2.5-1.5b" in capsys.readouterr().out
+        assert store.client("vps").status()["model"]["model"] == "qwen2.5-1.5b"
+        assert dispatch(["remote", "unload", "--server", "vps-admin", *home]) == 0
+        assert "unloaded its model" in capsys.readouterr().out
+        assert dispatch(["remote", "unload", "--server", "vps-admin", *home]) == 0
+        assert "had no model loaded" in capsys.readouterr().out
+        assert dispatch(["remote", "logs", "--server", "vps-admin", "--json", *home]) == 0
+        events = [e["event"] for e in json.loads(capsys.readouterr().out)]
+        assert {"profile_selected", "admin_load", "admin_unload", "scope_denied"} <= set(events)
+        assert dispatch(["remote", "profile", "use", "nonexistent", "--server", "vps-admin", *home]) == 1
+        assert "nonexistent" in capsys.readouterr().err

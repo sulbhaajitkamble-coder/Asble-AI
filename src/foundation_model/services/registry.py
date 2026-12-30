@@ -19,6 +19,7 @@ from typing import Any
 from foundation_model.app.catalog import CatalogModel, find
 from foundation_model.app.store import InstalledModel, Store
 from foundation_model.app.system import Machine, fit, memory_needed
+from foundation_model.interop.converters import converter_status
 from foundation_model.services.paths import as_dict
 
 __all__ = ["ModelRecord", "model_records", "record_for", "verify_weights"]
@@ -55,6 +56,8 @@ class ModelRecord:
     fits_memory: str = "unknown"
     shared: bool = False
     legacy: bool = False
+    converter: str = ""  # which converter wrote the checkpoint, and its version
+    convert_again: str = ""  # why it should be converted again; "" when nothing is known against it
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -71,15 +74,15 @@ def _metadata(path: Path) -> dict[str, Any]:
 def _installed_adapter(store: Store, installed: InstalledModel) -> dict[str, Any] | None:
     """The adapter that ``asble`` would apply to this model, if one is installed and matches it."""
     from foundation_model.adapters.lora import ADAPTER_CONFIG_FILE
+    from foundation_model.app.adapter import adapter_candidates, adapter_match
 
-    candidates = [store.adapter_dir] + ([store.shared_home / "adapter"] if store.shared_home else [])
-    for directory in candidates:
-        try:
-            config = json.loads((directory / ADAPTER_CONFIG_FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        base = config.get("base") if isinstance(config, dict) else None
-        if isinstance(base, dict) and installed.weights_sha256 and base.get("weights_sha256") == installed.weights_sha256:
+    for directory in adapter_candidates(store, installed):
+        match = adapter_match(directory, installed)
+        if match is not None:
+            try:
+                config = json.loads((directory / ADAPTER_CONFIG_FILE).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
             entry = installed.catalog.adapter if installed.catalog else None
             published = entry is not None and (directory / "adapter.safetensors").is_file() and \
                 (directory / "adapter.safetensors").stat().st_size == next(
@@ -88,7 +91,8 @@ def _installed_adapter(store: Store, installed: InstalledModel) -> dict[str, Any
                     "trained_by": entry.trained_by if entry and published else "unknown (not the published adapter)",
                     "title": entry.title if entry and published else "a LoRA adapter",
                     "report": entry.report if entry and published else None,
-                    "license": entry.license if entry and published else None}
+                    "license": entry.license if entry and published else None,
+                    "base_match": match}
     return None
 
 
@@ -98,7 +102,10 @@ def record_for(installed: InstalledModel, store: Store, host: Machine | None = N
     extras = as_dict(meta.get("extras"))
     entry: CatalogModel | None = installed.catalog or (find(installed.name) if installed.name else None)
     quant = (as_dict(extras.get("quantization")) or None)
-    quantization = f"{quant.get('method')} weight-only" if quant else "none (bf16, the publisher's values)"
+    merged = training.get("provenance") == "merged"
+    quantization = f"{quant.get('method')} weight-only" if quant else (
+        "none (bf16: the publisher's values with this project's adapter added)" if merged else
+        "none (bf16, the publisher's values)")
     sources = as_dict(training.get("source_sha256"))
     sizes = {f.name: f.size for f in entry.files} if entry else {}
     files = [{"name": name, "sha256": digest, "size": sizes.get(name)} for name, digest in sorted(sources.items())]
@@ -108,18 +115,28 @@ def record_for(installed: InstalledModel, store: Store, host: Machine | None = N
     adapter = _installed_adapter(store, installed)
     if repo:
         origin = f"downloaded from huggingface.co/{repo} at revision {str(revision)[:12]}, checked against pinned " \
-                 f"SHA-256 hashes and converted by Asble ({installed.precision})"
+                 f"SHA-256 hashes and converted by Asble" + (
+                     f"; then this project's LoRA adapter was merged into a copy ({installed.precision})" if merged
+                     else f" ({installed.precision})")
     else:
         origin = "a local checkpoint (no source repository recorded)"
     provenance = str(training.get("provenance") or "")
-    if provenance == "imported" or repo:
+    untrained = meta.get("weights_status") in ("random_init", "synthetic_test")
+    if provenance == "merged":
+        from foundation_model.adapters.merge import merged_description
+
+        made = (f"pretrained and instruction-tuned by {trained_by or 'its publisher'}, not by Asble" if repo else
+                "RANDOM WEIGHTS: untrained, not an assistant" if untrained else "trained by this project")
+        status = f"{made}; fine-tuned by this project: {merged_description(training)}"
+    elif provenance == "imported" or repo:
         status = f"pretrained and instruction-tuned by {trained_by or 'its publisher'}; not trained by Asble"
-    elif meta.get("weights_status") == "random":
+    elif untrained:
         status = "RANDOM WEIGHTS: untrained, not an assistant"
     else:
         status = f"trained by {trained_by or 'unknown'} ({provenance or 'provenance not recorded'})"
     if adapter is not None:
         status += f"; with the LoRA adapter {adapter['name']}, trained by {adapter['trained_by']}"
+    converter, convert_again = converter_status(training) if meta else ("", "")
     needed = memory_needed(entry, installed.precision, context) if entry and installed.precision in entry.weights_bytes else None
     fits = fit(entry, installed.precision, host, context) if entry and host and needed else "unknown"
     return ModelRecord(
@@ -132,7 +149,8 @@ def record_for(installed: InstalledModel, store: Store, host: Machine | None = N
         weights_bytes=installed.weights_bytes, weights_sha256=installed.weights_sha256, path=str(installed.path),
         installed_at=training.get("imported_at") or meta.get("created_at"), source_url=training.get("source_url"),
         source_files=files, adapter=adapter, weight_origin=origin, training_status=status,
-        memory_needed_bytes=needed, fits_memory=fits, shared=installed.shared, legacy=installed.legacy)
+        memory_needed_bytes=needed, fits_memory=fits, shared=installed.shared, legacy=installed.legacy,
+        converter=converter, convert_again=convert_again)
 
 
 def model_records(store: Store, host: Machine | None = None, *, context: int = 8192) -> list[ModelRecord]:

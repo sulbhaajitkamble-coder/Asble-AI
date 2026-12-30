@@ -11,7 +11,7 @@ from foundation_model.cli import main
 from foundation_model.core.errors import ConfigError, UnsafeOperationError
 from foundation_model.runtime.inference import NOT_LOADED_MESSAGE, InferenceRuntime
 from foundation_model.serving import ServerSettings
-from foundation_model.serving.app import create_app
+from foundation_model.serving.app import SECURITY_HEADERS, create_app
 from foundation_model.tokenizer import ByteLevelTokenizer
 
 LOCAL = "http://localhost"  # loopback Host header, as a local client sends
@@ -56,6 +56,26 @@ def test_request_limits_and_validation(client: TestClient) -> None:
     assert client.post("/v1/tokenize", json={"text": "x", "unexpected": 1}).status_code == 400
     response = client.get("/health")
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_every_kind_of_response_carries_the_security_headers_once() -> None:
+    app = create_app(InferenceRuntime.without_model(ByteLevelTokenizer()))
+
+    def boom() -> None:
+        raise RuntimeError("something unexpected")
+
+    app.add_api_route("/test-only/boom", boom)
+    client = TestClient(app, base_url=LOCAL, raise_server_exceptions=False)
+    responses = [client.get("/health"), client.get("/no/such/path"),
+                 client.post("/v1/tokenize", json={"text": "x", "unexpected": 1}),
+                 client.post("/v1/tokenize", content=b"x" * (2 * 1024 * 1024),
+                             headers={"content-type": "application/json"}),
+                 client.get("/health", headers={"host": "unknown.example"}),
+                 client.get("/test-only/boom")]
+    assert [r.status_code for r in responses] == [200, 404, 400, 413, 400, 500]
+    for response in responses:
+        for name, value in SECURITY_HEADERS.items():
+            assert response.headers.get_list(name) == [value], (response.request.url.path, name)
 
 
 def test_api_key_auth(monkeypatch: pytest.MonkeyPatch) -> None:

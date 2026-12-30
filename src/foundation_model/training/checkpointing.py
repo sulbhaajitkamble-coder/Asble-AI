@@ -203,12 +203,13 @@ def latest_checkpoint(root: str | Path) -> Path | None:
     return checkpoint_for_role(root, LATEST_FILE)
 
 
-def load_training_checkpoint(path: str | Path, *, device: str | torch.device = "cpu") -> tuple[Any, dict[str, Any], TrainingProgress]:
+def load_training_checkpoint(path: str | Path, *, device: str | torch.device = "cpu",
+                             allow_large_allocation: bool = False) -> tuple[Any, dict[str, Any], TrainingProgress]:
     """Returns ``(LoadedCheckpoint, training_state, progress)``; the caller restores states."""
     root = Path(path)
     if not (root / STATE_FILE).is_file() or not (root / PROGRESS_FILE).is_file():
         raise CheckpointError(f"{root} is not a training checkpoint")
-    loaded = load_checkpoint(root, device=device)
+    loaded = load_checkpoint(root, device=device, allow_large_allocation=allow_large_allocation)
     # Optimizer/scheduler/scaler state and RNG state (see rng_state) are tensors and plain
     # Python values, so the restricted unpickler suffices: no code runs while loading.
     try:

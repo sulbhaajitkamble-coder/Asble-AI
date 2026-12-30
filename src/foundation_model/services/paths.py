@@ -34,11 +34,14 @@ __all__ = [
     "LAYOUT_VERSION",
     "Home",
     "PlatformError",
+    "append_private_line",
     "as_dict",
+    "file_lock",
     "private_dir",
     "read_json",
     "read_secret",
     "write_json",
+    "write_private_text",
     "write_secret",
 ]
 
@@ -56,6 +59,25 @@ def private_dir(path: Path) -> Path:
         with contextlib.suppress(OSError):
             os.chmod(path, 0o700)
     return path
+
+
+@contextlib.contextmanager
+def file_lock(path: Path) -> Iterator[None]:
+    """Hold an exclusive lock on ``path`` with ``.lock`` as its suffix, to serialise a
+    read-modify-write of ``path`` between processes (POSIX; elsewhere the caller's in-process lock
+    alone applies)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # Windows: the server runs on Linux
+        yield
+        return
+    with open(path.with_suffix(".lock"), "a+") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def _atomic_write(path: Path, data: bytes, *, private: bool) -> None:
@@ -105,6 +127,30 @@ def as_dict(value: Any) -> dict[str, Any]:
 def as_list(value: Any) -> list[Any]:
     """``value`` if it is a list, else an empty one."""
     return value if isinstance(value, list) else []
+
+
+def append_private_line(path: Path, line: str) -> None:
+    """Append ``line`` (ending with a line break) to ``path``, created with mode 0600.  When the file
+    does not end with a line break, because a write was cut short by a crash, one is written first, so
+    that the new line is not glued to the broken one and lost with it."""
+    data = line.encode("utf-8")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0), 0o600)  # bytes as given
+    try:
+        size = os.fstat(fd).st_size
+        if size:
+            os.lseek(fd, size - 1, os.SEEK_SET)
+            if os.read(fd, 1) != b"\n":
+                data = b"\n" + data
+        view = memoryview(data)
+        while view:  # O_APPEND: every write goes to the end, whatever the read position
+            view = view[os.write(fd, view):]
+    finally:
+        os.close(fd)
+
+
+def write_private_text(path: Path, text: str) -> None:
+    """Replace ``path`` with ``text`` atomically, readable by this user only (mode 0600)."""
+    _atomic_write(path, text.encode("utf-8"), private=True)
 
 
 def write_secret(path: Path, value: str) -> None:
@@ -210,6 +256,12 @@ class Home:
         return self.root / "plugins"
 
     @property
+    def plugin_data_dir(self) -> Path:
+        """Where each plugin keeps its data, in plugin-data/NAME: the one folder its sandbox lets it change
+        unless it asks for more."""
+        return self.root / "plugin-data"
+
+    @property
     def sessions_dir(self) -> Path:
         return self.root / "sessions"
 
@@ -219,8 +271,11 @@ class Home:
 
     def iter_state_files(self) -> Iterator[Path]:
         """Every file of the platform's own state (not the model weights), for backups."""
+        from foundation_model.app.benchmarks import history_path
+
         singles = [self.store.settings_path, self.storage_manifest_path, self.profiles_path, self.router_path,
-                   self.providers_path, self.remotes_path, self.favorites_path, self.store.history_path]
+                   self.providers_path, self.remotes_path, self.favorites_path, self.store.history_path,
+                   history_path(self.root)]
         for path in singles:
             if path.is_file():
                 yield path

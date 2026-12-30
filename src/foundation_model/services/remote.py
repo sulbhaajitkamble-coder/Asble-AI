@@ -18,8 +18,9 @@ import os
 import re
 import time
 import urllib.parse
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from foundation_model.services.paths import (
@@ -32,6 +33,7 @@ from foundation_model.services.paths import (
     write_json,
     write_secret,
 )
+from foundation_model.services.tunnel import SshSettings
 
 __all__ = ["RemoteClient", "RemoteConfig", "RemoteError", "RemoteStore", "StreamEvent", "check_remote_url", "fallback_note"]
 
@@ -66,6 +68,16 @@ class RemoteConfig:
     key_env: str | None = None
     verify_tls: bool = True
     timeout_seconds: float = 900.0
+    # A server that asble vps setup set up: it listens on 127.0.0.1 there, and is reached through an
+    # SSH tunnel that client() opens by itself (services/tunnel.py); url is then where the tunnel ends.
+    ssh: SshSettings | None = None
+
+    @property
+    def where(self) -> str:
+        """Where the server is, in words: its URL, or the SSH tunnel to it."""
+        if self.ssh is not None:
+            return f"SSH tunnel to {self.ssh.label}, server port {self.ssh.remote_port}"
+        return self.url
 
 
 class RemoteStore:
@@ -81,7 +93,8 @@ class RemoteStore:
             if isinstance(values, dict) and values.get("url"):
                 out[name] = RemoteConfig(name=name, url=str(values["url"]), key_env=values.get("key_env"),
                                          verify_tls=bool(values.get("verify_tls", True)),
-                                         timeout_seconds=float(values.get("timeout_seconds", 900.0)))
+                                         timeout_seconds=float(values.get("timeout_seconds", 900.0)),
+                                         ssh=SshSettings.from_dict(values.get("ssh")))
         return out
 
     def selected_name(self) -> str | None:
@@ -101,16 +114,19 @@ class RemoteStore:
         return remotes[chosen]
 
     def add(self, name: str, url: str, *, key: str | None = None, key_env: str | None = None,
-            verify_tls: bool = True) -> RemoteConfig:
+            verify_tls: bool = True, ssh: SshSettings | None = None) -> RemoteConfig:
         if not _NAME.match(name):
             raise PlatformError("a server name is lower-case letters, digits and '-', starting with a letter")
-        config = RemoteConfig(name=name, url=check_remote_url(url), key_env=key_env, verify_tls=verify_tls)
+        config = RemoteConfig(name=name, url=check_remote_url(url), key_env=key_env, verify_tls=verify_tls, ssh=ssh)
         if key is not None:
             if not key.strip() or any(c.isspace() for c in key.strip()):
                 raise PlatformError("an API key is one word without spaces")
             write_secret(self.key_path(name), key.strip())
         data = self._data()
-        data.setdefault("remotes", {})[name] = {"url": config.url, "key_env": key_env, "verify_tls": verify_tls}
+        entry: dict[str, Any] = {"url": config.url, "key_env": key_env, "verify_tls": verify_tls}
+        if ssh is not None:
+            entry["ssh"] = ssh.to_dict()
+        data.setdefault("remotes", {})[name] = entry
         data.setdefault("selected", name)
         write_json(self.home.remotes_path, data)
         return config
@@ -123,7 +139,7 @@ class RemoteStore:
         return config
 
     def remove(self, name: str) -> None:
-        self.get(name)
+        config = self.get(name)
         data = self._data()
         del data["remotes"][name]
         if data.get("selected") == name:
@@ -132,6 +148,12 @@ class RemoteStore:
         path = self.key_path(name)
         if path.exists():
             path.unlink()
+        if config.ssh is not None:  # this computer's tunnel key for it, if asble made it (in <home>/ssh)
+            identity = Path(config.ssh.identity)
+            if identity.parent == self.home.root / "ssh" and identity.name.startswith("tunnel-"):
+                for leftover in (identity, identity.with_name(identity.name + ".pub")):
+                    if leftover.exists():
+                        leftover.unlink()
 
     def key_path(self, name: str) -> Any:
         return self.home.credential_path(f"remote-{name}")
@@ -146,8 +168,15 @@ class RemoteStore:
         config = self.get(name)
         key = self.key(config)
         if not key:
+            if config.ssh is not None:
+                raise PlatformError(f"no API key is stored for {config.name}: run asble vps setup {config.ssh.host} "
+                                    "again (it makes a new one)")
             raise PlatformError(f"no API key is stored for {config.name}: asble remote add {config.name} {config.url} "
                                 "--key-stdin (or set the environment variable the server's settings name)")
+        if config.ssh is not None and transport is None:
+            from foundation_model.services.tunnel import shared_tunnel
+
+            config = replace(config, url=shared_tunnel(config.ssh).url)
         return RemoteClient(config, key, transport=transport)
 
 
@@ -170,9 +199,12 @@ class RemoteClient:
         # http:// (allowed only for this machine: an SSH tunnel) uses no TLS, so it needs no certificate files.
         # With verify on, httpx reads the files SSL_CERT_FILE / SSL_CERT_DIR name as soon as the client is made.
         # Every other scheme keeps verify_tls: remotes.json is read back unchecked, and wss:// is TLS too.
-        plain_http = urllib.parse.urlparse(self.config.url).scheme == "http"
+        parsed = urllib.parse.urlparse(self.config.url)
+        plain_http = parsed.scheme == "http"
+        # http:// is this machine (an SSH tunnel): never through a proxy that HTTP_PROXY or ALL_PROXY may name
+        local = plain_http and parsed.hostname in ("127.0.0.1", "localhost", "::1")
         try:
-            return httpx.Client(base_url=self.config.url, transport=self.transport,
+            return httpx.Client(base_url=self.config.url, transport=self.transport, trust_env=not local,
                                 verify=False if plain_http else self.config.verify_tls,
                                 follow_redirects=False, timeout=httpx.Timeout(timeout or self.config.timeout_seconds,
                                                                               connect=15.0),
@@ -240,19 +272,58 @@ class RemoteClient:
     def usage(self) -> dict[str, Any]:
         return as_dict(self._request("GET", "/v1/usage", timeout=30))
 
-    def explain(self, model: str | None, text: str, *, allow_external: bool = False) -> dict[str, Any]:
-        return as_dict(self._request("POST", "/api/v1/router/explain", timeout=30, json_body={
-            "model": model, "messages": [{"role": "user", "content": text}], "allow_external": allow_external}))
+    # ------------------------------------------------------------------ admin calls (a key with the admin scope)
+    def select_profile(self, name: str) -> dict[str, Any]:
+        """Make ``name`` the server's default profile."""
+        return as_dict(self._request("POST", "/api/v1/server/profile", json_body={"profile": name}, timeout=30))
+
+    def load(self, model: str, *, adapter: bool = True, context: int | None = None) -> dict[str, Any]:
+        """Load a model (a profile or a model on the server) now, so the next answer does not wait for it."""
+        body: dict[str, Any] = {"model": model, "adapter": adapter}
+        if context:
+            body["context"] = context
+        return as_dict(self._request("POST", "/api/v1/server/models/load", json_body=body, timeout=900))
+
+    def unload(self) -> dict[str, Any]:
+        """Free the loaded model's memory."""
+        return as_dict(self._request("POST", "/api/v1/server/models/unload", timeout=300))
+
+    def audit(self, count: int = 50, *, kinds: Sequence[str] | None = None, since: str | None = None,
+              key_name: str | None = None) -> list[dict[str, Any]]:
+        """The server's latest audit events (never keys or conversations), optionally only those of some
+        kinds, since a time (``1d``, ``2026-12-24``) or naming one key."""
+        query: list[tuple[str, str]] = [("count", str(max(1, min(int(count), 500))))]
+        query += [("kind", kind) for kind in kinds or ()]
+        query += [("since", since)] if since else []
+        query += [("key_name", key_name)] if key_name else []
+        data = as_dict(self._request("GET", "/api/v1/server/audit?" + urllib.parse.urlencode(query), timeout=30))
+        events = data.get("events")
+        return [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
+
+    def explain(self, model: str | None, text: str, *, allow_external: bool = False,
+                private: bool = False) -> dict[str, Any]:
+        body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": text}],
+                                "allow_external": allow_external and not private}
+        if private:
+            body["private"] = True
+        return as_dict(self._request("POST", "/api/v1/router/explain", timeout=30, json_body=body))
 
     def chat(self, messages: list[dict[str, Any]], *, model: str | None = None, max_tokens: int | None = None,
-             think: bool | None = None, allow_external: bool = False, temperature: float | None = None) -> dict[str, Any]:
-        return as_dict(self._request("POST", "/v1/chat/completions",
-                                     json_body=self._body(messages, model, max_tokens, think, allow_external,
-                                                          temperature, stream=False)))
+             think: bool | None = None, allow_external: bool = False, temperature: float | None = None,
+             private: bool = False, json_object: bool = False, do_not_store: bool = False) -> dict[str, Any]:
+        """One answer, not streamed.  ``json_object`` asks for JSON output mode: the answer can only be one
+        JSON object (the messages must ask for JSON).  ``do_not_store`` asks the server to leave no line in
+        its usage ledger (answered on the server only)."""
+        body = self._body(messages, model, max_tokens, think, allow_external, temperature, stream=False,
+                          private=private, do_not_store=do_not_store)
+        if json_object:
+            body["response_format"] = {"type": "json_object"}
+        return as_dict(self._request("POST", "/v1/chat/completions", json_body=body))
 
     @staticmethod
     def _body(messages: list[dict[str, Any]], model: str | None, max_tokens: int | None, think: bool | None,
-              allow_external: bool, temperature: float | None, *, stream: bool) -> dict[str, Any]:
+              allow_external: bool, temperature: float | None, *, stream: bool,
+              private: bool = False, do_not_store: bool = False) -> dict[str, Any]:
         body: dict[str, Any] = {"messages": messages, "stream": stream}
         if stream:
             body["stream_options"] = {"include_usage": True}
@@ -266,7 +337,11 @@ class RemoteClient:
         options: dict[str, Any] = {}
         if think is not None:
             options["think"] = think
-        if allow_external:
+        if do_not_store:  # answered on the server only; an older server refuses the field (422): fails closed
+            options["do_not_store"] = True
+        if private:  # an older server refuses the field (422) rather than ignore it: privacy fails closed
+            options["private"] = True
+        elif allow_external and not do_not_store:
             options["allow_external"] = True
         if options:
             body["asble"] = options
@@ -274,12 +349,14 @@ class RemoteClient:
 
     def stream_chat(self, messages: list[dict[str, Any]], *, model: str | None = None, max_tokens: int | None = None,
                     think: bool | None = None, allow_external: bool = False,
-                    temperature: float | None = None) -> Iterator[StreamEvent]:
+                    temperature: float | None = None, private: bool = False,
+                    do_not_store: bool = False) -> Iterator[StreamEvent]:
         """The answer as it is written.  Closing the iterator closes the connection, and the server
         stops writing after its current token."""
         import httpx
 
-        body = self._body(messages, model, max_tokens, think, allow_external, temperature, stream=True)
+        body = self._body(messages, model, max_tokens, think, allow_external, temperature, stream=True,
+                          private=private, do_not_store=do_not_store)
         for attempt in range(RETRIES):
             started = False
             try:
@@ -339,6 +416,44 @@ def fallback_note(info: dict[str, Any]) -> str | None:
     notes = (chosen, "this is not the first choice", "task rule:")  # not reasons a model was passed over
     skipped = [str(r) for r in as_list(route.get("reasons"))[1:] if not str(r).startswith(notes)]
     return "fallback, because " + "; ".join(skipped) if skipped else "fallback: the first choice could not be used"
+
+
+def model_change_note(info: dict[str, Any], previous: dict[str, Any] | None) -> str | None:
+    """A notice when another model answers than the conversation's previous answer, so that the model
+    never changes silently; ``None`` when it is the same.  ``previous`` is that answer's route, as the
+    conversation saved it; the reason comes from the server's own routing reasons."""
+    route = as_dict(info.get("route"))
+    before, now = as_dict(previous).get("model"), route.get("model")
+    if not before or not now or before == now:
+        return None
+    previous = as_dict(previous)
+    reasons = [str(r) for r in as_list(route.get("reasons"))]
+    if route.get("step") == "task":
+        why = next((r for r in reasons if r.startswith("task rule:")), "a task rule chose it")
+    elif previous.get("step") == "task":
+        why = "this question matched no task rule, so the profile's own model answers"
+    elif route.get("fallback"):
+        why = "the first choice could not be used"
+    elif previous.get("fallback"):
+        why = "the first choice can be used again"
+    elif route.get("profile") != previous.get("profile"):
+        why = f"the server now uses the {route.get('profile')} profile"
+    else:
+        why = "the server's routing chose it"
+    return f"model changed: {now} answers this time, not {before} ({why})"
+
+
+def privacy_note(info: dict[str, Any]) -> str | None:
+    """For an answer from an external provider, the server's own words on where the conversation went
+    (``this conversation was sent to office (llm.example.org), outside this server``), or the same
+    built from the route when the server gave none; ``None`` for an answer of the server itself."""
+    route = as_dict(info.get("route"))
+    if route.get("location") != "external":
+        return None
+    said = info.get("privacy")
+    if isinstance(said, str) and said.strip():
+        return said.strip()
+    return f"this conversation was sent to {route.get('provider') or 'an external provider'}, outside this server"
 
 
 def route_label(info: dict[str, Any], server: str) -> str:

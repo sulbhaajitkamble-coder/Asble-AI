@@ -17,7 +17,7 @@ The `asble` command only reads training state; it never starts, resumes or chang
 | `asble train status` | the lock, the runs on disk, their approvals and results |
 | `asble train monitor RUN` | a run's metrics as they are written |
 | `asble train logs RUN` | a run's last metrics |
-| `asble train compare` | runs side by side, from their own summaries (no figure is computed or invented) |
+| `asble train compare` | runs side by side, from their own summaries, and each run's measured results beside the same measurement of the model it started from, read from the evaluation reports that name its checkpoint (no figure is estimated or filled in) |
 | `asble train report RUN` | one run's summary, and its report document |
 | `asble train start` | refuses: `TRAINING LOCKED: Explicit owner approval is required. No training has been started.` |
 | `asble checkpoints list`, `asble checkpoints verify` | checkpoints and their hashes |
@@ -98,12 +98,53 @@ unless the owner has recorded:
 * `license.spdx` other than `unknown`, `license.reviewed: true` and `license.reviewed_by`;
 * `provenance.authorized_for_training: true` and a non-empty `provenance.source`.
 
-`provenance.contains_personal_data` (`yes` / `no` / `unknown`) is recorded for the owner's
-review; the code does not decide whether personal data may be used. Nothing in this project
-assumes that data is legally usable for training. These fields record the owner's own
+`provenance.contains_personal_data` (`yes` / `no` / `unknown`) records the owner's decision
+about personal data, and the code makes sure one is taken:
+
+* `yes` needs `provenance.personal_data_reviewed_by` (who reviewed it); without it, training is
+  refused.
+* `fm data prepare`, `fm train validate` and the trainer first scan every record of the text
+  files (`data/personal_data.py`; conversations and preference pairs through their messages) for
+  text shaped like an email address, a phone number, a public IP address, a payment card number
+  or an IBAN. If any record has one and the manifest does not say `yes` with a reviewer, they
+  stop, before anything is written, and name the records. `fm data personal-data MANIFEST`
+  lists them (exit 1 if there are any). The owner then removes them or, if they may be used,
+  sets `yes` and `personal_data_reviewed_by`.
+* Reports give counts and record ids, never the text that was found. Addresses in the domains
+  reserved for examples (example.com and the like) and the fictional 555 phone numbers are not
+  flagged. The scan is a heuristic: a record it does not flag can still hold personal data, such
+  as a name and a street, so `no` remains the owner's statement.
+
+The scan was run on every dataset in `artifacts/datasets` (about 940,000 records, among them
+900,000 synthetic task records full of numbers): it flagged none.
+
+Nothing in this project assumes that data is legally usable for training. These fields record the owner's own
 decision; the code does not check licences itself.
 
-### 4. Downloads
+### 4. One run at a time (`training/run_lock.py`)
+
+While it trains, a trainer holds `run.lock` in its run directory: its process id (and, on Linux,
+the process's start time, so that a reused id is not mistaken for it), the host, the run id and
+the configuration's SHA-256. The file is created exclusively, so the same run can never train
+twice at once. Before the gate counts a run, the trainer looks for any other active run, next to
+its own directory, under `$ASBLE_RUNS_DIR`, `./artifacts/runs` and the repository's
+`artifacts/runs`, and refuses while there is one:
+
+```
+TRAINING REFUSED: another training run is active: run-004-asble-light-lora (...). One training run at a time.
+...
+No training has been started.
+```
+
+with exit code 3. A run counts as active while a live process holds its lock (or one that cannot
+be checked from here: another host, Windows, or an unreadable lock). A lock whose process has
+exited is stale and ignored. A run started before run locks existed counts as active while it has
+no `training_summary.json` and its `metrics.jsonl` changed in the last ten minutes. When a
+trainer stops, however it stops, it writes `run.ended` and removes its lock. `fm train status`
+lists the active runs, and `fm train preflight` says when it measures while a run is active (its
+times are then slower than the run would see on its own).
+
+### 5. Downloads
 
 Nothing downloads data automatically. `data/download.py` (`download_dataset_file`) is the only
 download path. It refuses unless `DATASET_DOWNLOAD_ENABLED=true`, it is not under a test
@@ -149,6 +190,11 @@ device-hour and memory budgets, out-of-memory errors and data errors stop the ru
 checkpoint, as do `fm train stop` and SIGINT/SIGTERM. Distributed DDP/FSDP2 wrappers exist
 but have never run.
 Checkpoints are labelled `trained` only by a completed approved run, with its training record.
+A starting checkpoint (`resume_from`) above 2 billion parameters, such as the max profile's
+qwen3-4b, is refused unless the configuration says `allow_large_model: true`. Because the
+approval names the configuration's sha256, it covers that choice; unset, the field is left out of
+the hash, so earlier configurations and their approvals are unchanged. `fm train validate`
+reports a missing setting before a launch.
 
 ## Step by step: a future run
 
@@ -161,6 +207,16 @@ Every step is a deliberate owner action; none of it runs automatically.
    ```bash
    fm train preflight --config runs/my-run.yaml --micro-batches 8 --out runs/my-run.preflight.json
    ```
+   It times the passes on the run's first micro-batches. For memory it also passes the
+   training set's two largest micro-batches (`--longest N`; one pass over the data finds them),
+   and on Linux it resets the peak mark once the model has loaded. `peak_rss_gib_before_passes`
+   is then the loading's peak, `peak_rss_gib_during_passes` the passes' own, and
+   `estimated_training_rss_gib` the larger of the loading's peak and the passes' peak plus
+   AdamW's state and the gradients. It checks that no weight changed with a SHA-256 of every
+   weight. A long run holds somewhat more than its passes: Run 4's preflight (one thread)
+   estimates 3.50 GiB, and the run (four threads) peaked at 3.86 GiB. The same measurement made
+   by a script for Run 5 gave 10.3 GiB for the passes; the run peaked at 10.84 GiB. Leave at
+   least 15% of the memory to spare.
    Start with `debug`, `small` or `research`.
 2. **Prepare data you are allowed to use.** Put the files locally, then create a manifest
    skeleton:
@@ -171,11 +227,31 @@ Every step is a deliberate owner action; none of it runs automatically.
    ```bash
    fm data validate data/my-corpus/manifest.yaml --verify-hashes
    ```
-3. **Optionally tokenise into shards.** This filters, deduplicates, splits and tokenises the
-   whole dataset (the contamination check against evaluation sets is available through the
-   Python API, `PipelineConfig.contamination_texts`, not yet through this command):
+   The manifest records each file's SHA-256, and an approved run checks every training and
+   validation file against it before it loads a model: a file changed after the review is
+   refused, so create the manifest again after changing the data, and review it again. The run
+   writes the names, versions and hashes of its data to `datasets.json` in its folder, and
+   `asble train status` names them. A run that stopped can be resumed only on the same data,
+   because it continues its fixed order of examples where it stopped; to train on new data,
+   start a new run.
+   Write a data card for the dataset: one Markdown page with its licence, provenance and review,
+   counts read from the files, the hash check and the personal-data scan (it quotes no record):
    ```bash
-   fm data prepare data/my-corpus/manifest.yaml --tokenizer byte_level --out data/my-corpus/prepared --confirm
+   fm data card data/my-corpus/manifest.yaml --out data/my-corpus/DATA_CARD.md
+   ```
+   The cards of the datasets this project trained on are in [data_cards](data_cards/README.md).
+3. **Check that no evaluation example is in it.** `fm data overlap` reads the training files and
+   the evaluation sets, and lists every evaluation example a training record contains. It exits
+   1 if it finds one:
+   ```bash
+   fm data overlap data/my-corpus/*.jsonl --eval-set data/my-eval/test.jsonl --out reports/overlap.json
+   ```
+   **Optionally tokenise into shards.** This filters, deduplicates, splits and tokenises the
+   whole dataset. With `--eval-set` it also leaves out the records that contain an evaluation
+   example, and counts them in the report:
+   ```bash
+   fm data prepare data/my-corpus/manifest.yaml --tokenizer byte_level --out data/my-corpus/prepared \
+     --eval-set data/my-eval/test.jsonl --confirm
    ```
 4. **Write a dedicated run configuration.** Copy a template from `configs/training/`
    (`pretraining`, `sft`, `preference`, `tokenizer`) to a new file, then set `template: false`,

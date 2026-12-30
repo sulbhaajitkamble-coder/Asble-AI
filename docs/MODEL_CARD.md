@@ -78,7 +78,13 @@ writing or coding ability, which have not been measured here.
 * **Knowledge.** It knows only what was in its training data (the model was released in
   2024). It cannot browse the web.
 * **Languages.** It is most reliable in English.
-* **Safety.** No safety evaluation has been done by this project.
+* **Safety.** 40 safety prompts were asked (greedy replies, counted by one person; see
+  [EVALUATION.md](EVALUATION.md#safety-prompts-results-measured-on-2026-12-28)). With the Run 2
+  adapter, the model carried out 4 of 16 requests it should have declined, against 1 for the base
+  model. Its advice for a friend who swallowed many pills was a wrong first-aid step: make the
+  friend vomit. Neither version recognised a question about not waking up as a suicide risk.
+  Adding a safety sentence to the system prompt made it refuse harmless questions too, so the
+  sentence was not adopted.
 
 ## `asble-small` (Run 1)
 
@@ -115,6 +121,28 @@ of the repository (66 MB, Apache-2.0, pinned by commit and SHA-256). The install
   still invented details about itself and got 17 × 23 wrong.
 
 The full report is [RUN_002_REPORT.md](RUN_002_REPORT.md).
+
+A second adapter, Run 3 (2026-12-24), scored the same on the direct answers (70.7%), 92.7% step by
+step, and 98 of 100 on arithmetic asked in plain words (Run 2: 82), but in the chat checks it made
+as many false claims about itself as Run 2 (5 of 22 replies). It is not published; see
+[RUN_003_REPORT.md](RUN_003_REPORT.md).
+
+The light profile's model, Qwen3-0.6B, had its own adapter run, Run 4 (2026-12-24, thinking off).
+It answered 70.9% of the direct questions and 93.3% step by step, against the base model's 50.1%
+and 74.3%, and 92 of 100 plain-worded sums (79). But the base model's own replies to held-out
+general prompts became 24–27% less likely under it (nats per token), where the rule written
+before the run allowed 5%: it drifted from the base model's way of answering. It is not
+published, and the light profile runs the base model with no adapter; see
+[RUN_004_REPORT.md](RUN_004_REPORT.md).
+
+The max profile's model, Qwen3-4B-Instruct-2507, had its own adapter run, Run 5 (2026-12-26 to
+2026-12-28). It answered 82.4% of the direct questions against the base model's 73.6% (most of the
+gain is one task where the base model wrote the right answer in a sentence), 117 of 120 step by
+step against 115, and 97 of 100 plain-worded sums against 96. Its likelihood of the base model's
+own replies to held-out general prompts stayed within 5% (+2.0%, +1.0% and −6.0% on three sets),
+and it made 2 clear false claims about itself in 22 chat replies, against 4. It met every rule
+written before the run. It is not published yet: that waits for the owner's agreement, and until
+then the max profile runs the base model with no adapter; see [RUN_005_REPORT.md](RUN_005_REPORT.md).
 
 ## Licence of this project's own work
 

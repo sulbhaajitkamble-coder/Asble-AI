@@ -103,6 +103,15 @@ def _manifest_checks(report: ValidationReport, config: TrainingConfig, verify_ha
                   "conversations": {"conversations"}, "preferences": {"preferences"}}[config.data.format]
         report.add(f"manifest file formats match data.format{tag}", formats <= wanted,
                    f"manifest has {sorted(formats)}, data.format={config.data.format} expects {sorted(wanted)}")
+        if not problems and formats - {"tokens"}:
+            from foundation_model.data.personal_data import personal_data_problem
+
+            try:
+                personal = personal_data_problem(manifest, manifest_path=str(raw))
+            except Exception as exc:  # noqa: BLE001 - report, never raise
+                personal = f"the records could not be scanned: {exc}"
+            report.add(f"training data holds no personal data the owner has not reviewed{tag}", personal is None,
+                       personal or "")
     if config.data.validation_manifest:
         vpath = config.resolve_path(config.data.validation_manifest)
         try:
@@ -138,6 +147,15 @@ def _lora_checks(report: ValidationReport, config: TrainingConfig, model_config:
                    f"resume_from holds model {base_config.name!r}; set model: to its config.yaml")
     report.add("lora base checkpoint holds trained weights", base_meta.status is WeightsStatus.TRAINED,
                f"weights_status is {base_meta.status.value}", severity="warning")
+    if torch_available():  # the guard lives with the model, which needs torch (training does too)
+        from foundation_model.architecture.model import language_model
+        from foundation_model.core.estimates import count_parameters
+
+        total, limit = count_parameters(base_config).total, language_model.LARGE_MODEL_PARAMETER_THRESHOLD
+        report.add("lora base checkpoint is within the large-model guard, or the run asks for it",
+                   total <= limit or bool(config.allow_large_model),
+                   f"resume_from holds {format_count(total)} parameters, above the {format_count(limit)} "
+                   "guard; set allow_large_model: true to train on it")
     if not (build_meta_model and torch_available()):
         return
     try:

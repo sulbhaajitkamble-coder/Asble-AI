@@ -1,6 +1,7 @@
 """``fm train ...`` and ``fm tokenizer train`` — every training command refuses by default.
 
-Exit codes: 0 success, 1 validation failure / error, 3 TRAINING LOCKED.
+Exit codes: 0 success, 1 validation failure / error, 3 TRAINING LOCKED (also when another
+run is active: one training run at a time, see :mod:`foundation_model.training.run_lock`).
 """
 
 from __future__ import annotations
@@ -78,7 +79,14 @@ def cmd_status(_args: argparse.Namespace) -> int:
     print(f"  {HARD_LOCK_ENV:<32} {'set' if env.hard_lock else 'not set'}")
     print(f"  {'test harness detected':<32} {env.under_test_harness}")
     print(f"  {'training runs started':<32} {training_runs_started()}")
-    print("Every training command refuses unless all approval conditions hold (docs/TRAINING_GUIDE.md).")
+    from foundation_model.training.run_lock import active_runs, find_run_dirs
+
+    active = active_runs(find_run_dirs())
+    print(f"  {'active runs':<32} {', '.join(a['run_id'] for a in active) or 'none'}")
+    for activity in active:
+        print(f"    {activity['run_id']}: {activity['because']}")
+    print("Every training command refuses unless all approval conditions hold (docs/TRAINING_GUIDE.md), "
+          "and while another run is active.")
     print("No training has been started.")
     return 0
 
@@ -179,6 +187,11 @@ def cmd_tokenizer_train(args: argparse.Namespace) -> int:
     tok_config = load_tokenizer_config(config.tokenizer_profile)  # type: ignore[arg-type]
     manifest = DatasetManifest.load(request.dataset_manifest)  # type: ignore[arg-type]
     problems = manifest.training_problems()
+    if not problems:
+        from foundation_model.data.personal_data import personal_data_problem
+
+        personal = personal_data_problem(manifest, manifest_path=str(request.dataset_manifest))
+        problems = [personal] if personal else []
     if problems:
         return _print_locked("Dataset not authorized for training: " + "; ".join(problems))
     texts = (r.text for r in iter_manifest(manifest, max_records=config.data.max_documents))
@@ -205,7 +218,16 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     from foundation_model.training.trainer import preflight
 
     config = _load_config(args)
-    result = preflight(config, micro_batches=args.micro_batches, device=args.device)
+    from foundation_model.training.run_lock import active_runs, find_run_dirs
+
+    out_dir = config.resolve_path(config.output_dir) if config.output_dir else None
+    busy = active_runs(find_run_dirs([out_dir.parent] if out_dir else []))
+    for activity in busy:
+        print(f"Note: training run {activity['run_id']} is active ({activity['because']}): this preflight shares the "
+              "CPU and memory with it, so its times are slower than the run would see on its own.", file=sys.stderr)
+    result = preflight(config, micro_batches=args.micro_batches, device=args.device, longest=args.longest)
+    if busy:
+        result["active_runs_during_preflight"] = [a["run_id"] for a in busy]
     out = Path(args.out) if args.out else None
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -272,7 +294,8 @@ def add_train_parser(subparsers: argparse._SubParsersAction) -> None:  # type: i
     v.add_argument("--config", required=True)
     v.add_argument("--override", action="append", default=[], metavar="KEY=VALUE")
     v.add_argument("--out")
-    v.add_argument("--verify-hashes", action="store_true", help="hash every data file (reads all bytes)")
+    v.add_argument("--verify-hashes", action="store_true",
+                   help="hash every data file (reads all bytes); an approved run always does, and refuses a changed file")
     v.set_defaults(func=cmd_validate)
     a = sub.add_parser("approval-template", help="write a NON-approving approval record template")
     a.add_argument("--config", required=True)
@@ -286,6 +309,9 @@ def add_train_parser(subparsers: argparse._SubParsersAction) -> None:  # type: i
     f.add_argument("--config", required=True)
     f.add_argument("--override", action="append", default=[], metavar="KEY=VALUE")
     f.add_argument("--micro-batches", type=int, default=3, help="forward/backward passes to time (1-20)")
+    f.add_argument("--longest", type=int, default=2,
+                   help="also pass the training set's N largest micro-batches, for memory (0-5, default 2; "
+                        "finding them takes one pass over the training data)")
     f.add_argument("--device")
     f.add_argument("--out", help="write the JSON report here")
     f.set_defaults(func=cmd_preflight)

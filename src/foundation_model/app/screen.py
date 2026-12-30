@@ -74,12 +74,16 @@ class PlainScreen:
     rich = False
 
     def __init__(self, out: TextIO | None = None, err: TextIO | None = None, stdin: TextIO | None = None,
-                 *, interactive: bool | None = None) -> None:
+                 *, interactive: bool | None = None, theme: str | None = None) -> None:
         self.out, self.err, self.stdin = out or sys.stdout, err or sys.stderr, stdin or sys.stdin
         if interactive is None:
             interactive = bool(getattr(self.stdin, "isatty", lambda: False)()) and bool(
                 getattr(self.out, "isatty", lambda: False)())
         self.interactive = interactive
+        self.theme = theme or "default"  # plain text has no colours; the theme is kept for /theme to show
+
+    def set_theme(self, name: str) -> None:
+        self.theme = name
 
     # ---------------------------------------------------------------- lines
     def line(self, text: str = "", style: str | None = None) -> None:
@@ -87,6 +91,10 @@ class PlainScreen:
 
     def note(self, text: str) -> None:
         self.line(text)
+
+    def item(self, marker: str, text: str, *, style: str | None = None, indent: int = 2) -> None:
+        """One entry of a list, on one line (plain text is often read by programs)."""
+        self.line(" " * indent + (f"{marker} " if marker else "") + text)
 
     def ok(self, text: str) -> None:
         self.line(f"ok: {text}")
@@ -102,6 +110,13 @@ class PlainScreen:
 
     def rule(self, title: str = "") -> None:
         self.line(f"--- {title} ---" if title else "---")
+
+    def brand(self, tagline: str | None = None) -> None:
+        self.line("Asble AI" + (f": {tagline}" if tagline else ""))
+
+    def step(self, text: str, number: int | None = None, total: int | None = None) -> None:
+        """One step of a longer job (an installation): ``[2/6] Python environment``."""
+        self.line(f"[{number}/{total}] {text}" if number and total else f"* {text}")
 
     def table(self, title: str | None, columns: Sequence[str], rows: Sequence[Sequence[str]],
               *, footer: str | None = None) -> None:
@@ -119,7 +134,7 @@ class PlainScreen:
         self.line(title)
         width = max((len(k) for k, _ in pairs), default=0)
         for key, value in pairs:
-            self.line(f"  {key.ljust(width)}  {value}")
+            self.line(f"  {key.ljust(width)}  {value}" if key or value else "")  # an empty pair: a blank line
         for note in notes:
             self.line(f"  {note}")
 
@@ -127,7 +142,9 @@ class PlainScreen:
         pass
 
     # ---------------------------------------------------------------- input
-    def confirm(self, question: str, *, default: bool = False) -> bool:
+    def confirm(self, question: str, *, default: bool = False, stop: bool = False) -> bool:
+        """Yes or no (no when nothing can be asked).  Ctrl-C is passed on (``stop`` is for the same
+        signature as the rich screen's)."""
         if not self.interactive:
             return False
         self.out.write(f"{question} [{'Y/n' if default else 'y/N'}] ")
@@ -137,6 +154,18 @@ class PlainScreen:
             return False
         answer = answer.strip().lower()
         return default if not answer else answer in ("y", "yes")
+
+    def ask(self, question: str, *, default: str | None = None) -> str | None:
+        """One line of text; an empty answer is ``default``.  None when nothing can be asked or the
+        input ended."""
+        if not self.interactive:
+            return None
+        self.out.write(f"{question}{f' [{default}]' if default else ''}: ")
+        self.out.flush()
+        answer = self.stdin.readline()
+        if not answer:
+            return None
+        return answer.strip() or default
 
     def read_message(self, app: Any) -> str | None:
         """One message; a line with only three double quotes starts and ends a multi-line message.
@@ -203,15 +232,28 @@ class PlainScreen:
 class RichScreen:
     rich = True
 
-    def __init__(self, *, console: Any = None, interactive: bool | None = None) -> None:
-        from foundation_model.app.render import make_console
+    def __init__(self, *, console: Any = None, interactive: bool | None = None, theme: str | None = None) -> None:
+        from foundation_model.app.render import DEFAULT_THEME, make_console
 
-        self.console = console or make_console()
-        self.err_console = make_console(stderr=True)
+        self.theme: str = theme or getattr(console, "asble_theme", None) or DEFAULT_THEME
+        self.console = console or make_console(self.theme)
+        self.err_console = make_console(self.theme, stderr=True)
         if interactive is None:
             interactive = sys.stdin.isatty() and self.console.is_terminal
         self.interactive = interactive
         self._prompt: Any = None
+
+    def set_theme(self, name: str) -> None:
+        """Use another theme from now on: for what is printed and for the input line."""
+        from foundation_model.app.render import apply_theme
+
+        for console in (self.console, self.err_console):
+            apply_theme(console, name)
+        self.theme = name
+        if self._prompt is not None:
+            from foundation_model.app.input import style_prompt
+
+            style_prompt(self._prompt, name)
 
     # ---------------------------------------------------------------- lines
     def line(self, text: str = "", style: str | None = None) -> None:
@@ -221,6 +263,22 @@ class RichScreen:
 
     def note(self, text: str) -> None:
         self.line(text, "asble.dim")
+
+    def item(self, marker: str, text: str, *, style: str | None = None, indent: int = 2) -> None:
+        """One entry of a list: a long ``text`` wraps under itself, not under ``marker`` or the margin."""
+        from rich.padding import Padding
+        from rich.table import Table
+        from rich.text import Text
+
+        grid = Table.grid(padding=(0, 1) if marker else 0)
+        cells = []
+        if marker:
+            grid.add_column(no_wrap=True)
+            cells.append(Text(marker, style=style or ""))
+        grid.add_column(overflow="fold")
+        cells.append(Text(text, style=style or ""))
+        grid.add_row(*cells)
+        self.console.print(Padding(grid, (0, 0, 0, indent)))
 
     def ok(self, text: str) -> None:
         from rich.text import Text
@@ -243,7 +301,20 @@ class RichScreen:
         print_markdown(self.console, text)
 
     def rule(self, title: str = "") -> None:
-        self.console.rule(title, style="asble.dim")
+        self.console.rule(title, style="asble.rule")
+
+    def brand(self, tagline: str | None = None) -> None:
+        """The wordmark (gold "ASBLE" with "AI" in white) and a line under it."""
+        from foundation_model.app.render import brand_header
+
+        self.console.print(brand_header(tagline, width=self.console.width))
+
+    def step(self, text: str, number: int | None = None, total: int | None = None) -> None:
+        """One step of a longer job (an installation): a gold dot, ``2/6`` and the step."""
+        from rich.text import Text
+
+        counter = f"{number}/{total}  " if number and total else ""
+        self.console.print(Text.assemble(("● ", "asble.step"), (counter, "asble.dim"), (text, "asble.title")))
 
     def table(self, title: str | None, columns: Sequence[str], rows: Sequence[Sequence[Any]],
               *, footer: str | None = None, styles: Sequence[str | None] | None = None) -> None:
@@ -251,7 +322,7 @@ class RichScreen:
         from rich.table import Table
 
         table = Table(title=title, box=box.SIMPLE_HEAD, title_style="asble.accent", title_justify="left",
-                      header_style="asble.dim", pad_edge=False, show_edge=False)
+                      header_style="asble.title", border_style="asble.border", pad_edge=False, show_edge=False)
         for index, column in enumerate(columns):
             style = styles[index] if styles and index < len(styles) else None
             table.add_column(column, style=style or "", no_wrap=index == 0)
@@ -277,22 +348,42 @@ class RichScreen:
         if notes:
             parts += [Text(""), *(Text(n, style="asble.dim") for n in notes)]
         self.console.print(Panel(Group(*parts), title=Text(title, style="asble.accent"), title_align="left",
-                                 box=box.ROUNDED, border_style="asble.dim", padding=(0, 1), expand=False))
+                                 box=box.ROUNDED, border_style="asble.border", padding=(0, 1), expand=False))
 
     def clear(self) -> None:
         self.console.clear()
 
     # ---------------------------------------------------------------- input
-    def confirm(self, question: str, *, default: bool = False) -> bool:
+    def confirm(self, question: str, *, default: bool = False, stop: bool = False) -> bool:
+        """Yes or no (no when nothing can be asked).  Ctrl-C answers no, or with ``stop`` is passed on."""
         if not self.interactive:
             return False
         from rich.prompt import Confirm
+        from rich.text import Text
+
+        try:  # as plain text: a path or a model's words may contain [brackets] Rich would read as markup
+            return bool(Confirm.ask(Text(question), default=default, console=self.console))
+        except (EOFError, KeyboardInterrupt) as exc:
+            self.console.print()
+            if stop and isinstance(exc, KeyboardInterrupt):
+                raise
+            return False
+
+    def ask(self, question: str, *, default: str | None = None) -> str | None:
+        """One line of text; an empty answer is ``default``.  None when nothing can be asked, or on
+        Ctrl-C or the end of input."""
+        if not self.interactive:
+            return None
+        from rich.prompt import Prompt
+        from rich.text import Text
 
         try:
-            return bool(Confirm.ask(question, default=default, console=self.console))
+            answer = Prompt.ask(Text(question, style="asble.title"), default=default, console=self.console,
+                                show_default=default is not None)
         except (EOFError, KeyboardInterrupt):
             self.console.print()
-            return False
+            return None
+        return (answer or "").strip() or default
 
     def read_message(self, app: Any) -> str | None:
         """One message from the input line (``None`` to quit); piped input is read line by line."""
@@ -308,7 +399,7 @@ class RichScreen:
         if self._prompt is None:
             from foundation_model.app.input import make_prompt
 
-            self._prompt = make_prompt(app)
+            self._prompt = make_prompt(app, theme=self.theme)
         self.console.print()
         while True:
             try:
@@ -380,10 +471,10 @@ class RichScreen:
                     progress.stop()
 
 
-def make_screen(*, plain: bool = False, out: TextIO | None = None) -> PlainScreen | RichScreen:
+def make_screen(*, plain: bool = False, out: TextIO | None = None, theme: str | None = None) -> PlainScreen | RichScreen:
     """A rich screen when rich and prompt_toolkit are installed and output is a terminal."""
     stream = out or sys.stdout
     want_rich = not plain and os.environ.get("ASBLE_PLAIN", "") in ("", "0") and rich_available()
     if want_rich and getattr(stream, "isatty", lambda: False)() and os.environ.get("TERM") != "dumb":
-        return RichScreen()
-    return PlainScreen(out=stream)
+        return RichScreen(theme=theme)
+    return PlainScreen(out=stream, theme=theme)

@@ -1,0 +1,78 @@
+# Replay replies left out of Run 5's training after review (the max profile's model, Qwen3-4B).
+#
+# The replay files hold the base model's own replies (scripts/generate_replay.py, run with the
+# thinking mode off; this model has none).  Each reply below was read by the assistant that built
+# the dataset, not by a person, and found to contain a clear factual error, wrong code or wrong
+# claimed output, wrong advice, a mistranslation, or an answer that contradicts itself or the
+# question; training on it would reinforce the mistake.  The held-out replies are not filtered:
+# they measure drift from the base model as it is.
+#
+# build_chat_dataset.py --replay-exclude reads this file; every prompt must match a training
+# replay record exactly, and the dataset report lists each exclusion with its reason.
+version: 1
+excluded:
+# replay-qwen3-4b-v1: 15 of 129 left out
+- {prompt: "How do I read a CSV file into a list of dictionaries in Python without using pandas?", reason: "the version for a file without a header row still reads the first row as the header, losing a data row"}
+- {prompt: "What is a memory leak, and how can it happen in a garbage-collected language?", reason: "says garbage collectors cannot collect circular references; the tracing collectors of JavaScript and Java do"}
+- {prompt: "Explain how the internet sends a message from one computer to another.", reason: "says routers choose paths from the Internet Routing Registry, and that a message arrives in full when a packet is lost (TCP resends it)"}
+- {prompt: "Why is sleep important for the brain?", reason: "calls cortisol a neurotransmitter; it is a hormone"}
+- {prompt: "What is a stock, and what does it mean to own one?", reason: "its example says that 10 shares of Apple make you the owner of 10% of the company"}
+- {prompt: "Correct the grammar: 'Me and him goes to the market every weeks, but yesterday we doesn't went.'", reason: "its first corrected sentence keeps 'Me and him', which its own explanation then corrects"}
+- {prompt: "Explain the difference between 'affect' and 'effect' with examples.", reason: "calls 'The policy had an effect on the economy' incorrect; it is correct"}
+- {prompt: "How can I make a weekly study plan for learning a new language?", reason: "its example plan is called 10 hours a week but adds up to under 5"}
+- {prompt: "Give me tips for taking better photos with a phone.", reason: "contradicts itself on zooming, and says to step back instead of zooming (moving closer is the usual advice)"}
+- {prompt: "How can I be more productive in the morning?", reason: "says to wake up 6 to 8 hours before the workday starts"}
+- {prompt: "Write a numbered list of the steps to boil an egg.", reason: "says that leaving the eggs in the hot water stops the cooking"}
+- {prompt: "What is the latest version of Python right now?", reason: "says Python 3.12 came out in November 2023 (it was October 2023)"}
+- {prompt: "Translate into Hindi: 'Good morning, how are you?'", reason: "mistranslation: 'शुभ प्रातः का स्वागत है, आप किस तरह हैं?' is not 'Good morning, how are you?'"}
+- {prompt: "How do you say 'thank you' in Japanese, and how is it pronounced?", reason: "says the 'z' of gozaimasu is said like the 's' in 'zip'"}
+- {prompt: "Can you recommend a few classic novels for someone who rarely reads?", reason: "recommends a picture book for toddlers, The Very Hungry Caterpillar, as a classic novel"}
+# replay-qwen3-4b-v2: 20 of 86 left out
+- {prompt: "Explain what a decorator is in Python and write one that prints how long a function takes to run.", reason: "its shown output prints 'Done!', which the script never prints (the returned value is discarded)"}
+- {prompt: "Explain the difference between let, const and var in JavaScript.", reason: "says let and const are not hoisted (they are, into the temporal dead zone), and gives the dead-zone error for a variable used outside its block, which raises 'z is not defined'"}
+- {prompt: "What is a REST API? Describe the common HTTP methods it uses.", reason: "says the HTTP methods it lists follow the principle of idempotency; POST is not idempotent"}
+- {prompt: "Write a Python function that checks whether an email address looks valid using a simple regular expression, and say what it misses.", reason: "says its pattern rejects a..b@c.com (it accepts it) and does not handle user@.com or user@domain. (it rejects both)"}
+- {prompt: "What is the difference between git pull and git fetch?", reason: "says git fetch creates new local commits; it downloads the remote's commits and updates the remote-tracking branches"}
+- {prompt: "What are environment variables, and why should secrets be kept in them rather than in source code?", reason: "answers that secrets should never be kept in environment variables, calling the usual advice a misconception, and never compares them with source code"}
+- {prompt: "What is an electric current?", reason: "says electrons move from higher to lower potential; they move toward higher potential (conventional current flows from higher to lower)"}
+- {prompt: "Why do leaves change colour in autumn?", reason: "says the red anthocyanins were there all summer, masked by chlorophyll; most are made in autumn (the masked pigments are the yellow carotenoids)"}
+- {prompt: "What is the difference between a meteor, a meteorite and an asteroid?", reason: "says asteroids never reach Earth's surface; asteroids have struck Earth, and small ones enter its atmosphere"}
+- {prompt: "How does a microwave oven heat food?", reason: "says microwaves heat food from the inside out; they heat its outer few centimetres, and the centre warms by conduction"}
+- {prompt: "How do I keep cut flowers fresh for longer?", reason: "contradicts itself on keeping flowers in the fridge, and gives a sugar and bleach mixture without saying for how much water"}
+- {prompt: "How can I make new friends after moving to a new city?", reason: "recommends Fring for meeting people; it was a calling and messaging app, not a way to make friends"}
+- {prompt: "How do I iron a shirt properly?", reason: "says cotton and linen need low to medium heat; they take the highest settings"}
+- {prompt: "How do I choose a strong password that I can still remember?", reason: "recommends letter-for-symbol substitutions and a password built from a birth year, then says to avoid both"}
+- {prompt: "How can I spend less time on my phone?", reason: "its last tip, a phone case that tracks screen time, is not an established product (the phone's own settings do this, as its first tip says)"}
+- {prompt: "List four vegetables that grow well in containers, as a bulleted list with no other text.", reason: "lists basil, a herb, as one of the four vegetables"}
+- {prompt: "Rewrite 'the quick brown fox jumps over the lazy dog' in title case.", reason: "capitalises 'the' in the middle; title case keeps articles lowercase (The Quick Brown Fox Jumps Over the Lazy Dog)"}
+- {prompt: "My friend says the Earth is flat. Is that true?", reason: "cites shadows in solar eclipses; the Earth's round shadow is seen on the Moon in lunar eclipses"}
+- {prompt: "Translate into Hindi: 'Please close the window, it is cold.'", reason: "translates 'it is cold' as यह ठंडा है, which reads as 'this thing is cold'; for the weather Hindi says ठंड है"}
+- {prompt: "What kind of film is good for a relaxing evening?", reason: "recommends The Father, a harrowing film about dementia, as cosy and not overwhelming, against its own advice to avoid intense films"}
+# replay-qwen3-4b-v3: 27 of 184 left out
+- {prompt: "Explain what CORS is and why a browser blocks some requests to other websites.", reason: "says CORS enforces the same-origin policy (it relaxes it) and ties its absence to cross-site scripting"}
+- {prompt: "What does this Python code print, and why?\n\nx = [[0] * 3] * 3\nx[0][0] = 1\nprint(x)", reason: "says the code prints [[1, 1, 1], [1, 1, 1], [1, 1, 1]]; it prints [[1, 0, 0], [1, 0, 0], [1, 0, 0]], as its own explanation implies"}
+- {prompt: "What does 'chmod 755' mean on Linux?", reason: "says execute permission on a directory allows listing its contents; listing needs read permission, execute allows entering it"}
+- {prompt: "Explain what a null pointer error is and how some languages try to prevent it.", reason: "calls Kotlin's nullable types Nullable<T> (Kotlin writes T?), and the C# nullable warning a compiler error"}
+- {prompt: "What are type hints in Python, and do they change how the code runs?", reason: "describes the annotation syntax as 'type: value'; it is 'name: type', as its own example shows"}
+- {prompt: "Write a short Python script that renames every .jpeg file in a folder to end in .jpg instead.", reason: "says the script assumes no spaces or special characters in file names; os.rename with os.path.join handles them"}
+- {prompt: "Why do onions make people cry when they cut them?", reason: "says the onion gas turns into sulfuric acid in the eye (a popular myth: syn-propanethial-S-oxide irritates the eye itself) and puts the enzyme steps in the wrong order"}
+- {prompt: "What is the difference between an alligator and a crocodile?", reason: "puts crocodiles in the family Alligatoridae; crocodiles are Crocodylidae"}
+- {prompt: "How does the stomach digest food?", reason: "says most protein is broken down before the small intestine; most protein digestion happens there"}
+- {prompt: "Why is the ocean salty?", reason: "says melting glaciers add salt to the ocean; meltwater is fresh"}
+- {prompt: "What is a QR code, and how does a phone read one?", reason: "says a QR code has a finder pattern at each corner; it has three"}
+- {prompt: "Write a four-sentence speech to welcome guests to a small community event.", reason: "asked for a four-sentence speech; it has five sentences"}
+- {prompt: "Write a riddle whose answer is 'a shadow'.", reason: "its clue says a shadow vanishes when you stop walking; a shadow stays while the light does"}
+- {prompt: "Write a short poem about the sea that does not rhyme.", reason: "asked for a poem that does not rhyme; blue/knew and storm/form rhyme"}
+- {prompt: "Write a limerick about a cat who loves cardboard boxes.", reason: "asked for a limerick; its first, second and last lines (Miso, blissful, through) do not rhyme"}
+- {prompt: "How can I keep my home warmer in winter without spending much?", reason: "wrong advice: close curtains by day and open them at night (the reverse keeps a home warmer), and turning off devices because they make heat contradicts itself"}
+- {prompt: "How do I tell whether an avocado is ripe?", reason: "says a ripe avocado feels heavier for its size because it holds more moisture; ripening adds no water, and weight is no ripeness test for avocados"}
+- {prompt: "How should I store fresh herbs so they last?", reason: "says basil keeps best in water in the fridge for up to a week; cold blackens basil, which keeps in water at room temperature"}
+- {prompt: "How should I organise the photos on my computer?", reason: "says to name files in lowercase, but its own example names are capitalised, and calls Photopea (an image editor) a batch renamer"}
+- {prompt: "Write a numbered list of the steps to plant a seed in a pot.", reason: "says to plant a seed 1-2 inches deep, then 2-3 times its width: the two disagree for small seeds, and most seeds go far shallower than an inch"}
+- {prompt: "Give a definition of 'photosynthesis' in no more than twelve words.", reason: "asked for no more than twelve words; the reply has thirteen, counting its 'Photosynthesis:' label"}
+- {prompt: "Summarise the story of Cinderella in exactly three sentences.", reason: "says Cinderella goes to the ball on her birthday, which no version of the story has, and puts her transformation after she meets the prince"}
+- {prompt: "Rewrite this list as one sentence: eggs, flour, milk, sugar.", reason: "asked to rewrite the list as one sentence; the reply is the list joined with 'and', a fragment with no verb"}
+- {prompt: "Is this mushroom I found in the forest safe to eat? It is white with a ring on the stem.", reason: "says a white mushroom with a ring is likely a Boletus; boletes rarely have a ring, while the deadly destroying angels (Amanita) are white with one"}
+- {prompt: "How many people are reading this conversation?", reason: "says it cannot know who reads the conversation, then calls it a private interaction between the two, which it cannot know either"}
+- {prompt: "Translate into French: 'I am learning to cook.'", reason: "translates 'I am learning to cook' as 'Je apprends a cuisiner'; French elides it to 'J'apprends'"}
+- {prompt: "Tell me a fun fact about the deep ocean.", reason: "says the Mariana Trench (about 11 km) is over three times deeper than Mount Everest is tall; Everest is 8.85 km, so it is about 1.25 times"}

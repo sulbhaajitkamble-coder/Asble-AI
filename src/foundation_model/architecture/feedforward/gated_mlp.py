@@ -14,6 +14,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from foundation_model.architecture.cpu_math import Linear
 from foundation_model.core.errors import ShapeError
 from foundation_model.core.initialization import mark_residual_projection
 
@@ -49,8 +50,8 @@ class GatedMLP(nn.Module):
         self.intermediate_size = intermediate_size
         self.activation_name = activation
         self.act = get_activation(activation)
-        self.gate_up_proj = nn.Linear(hidden_size, 2 * intermediate_size, bias=bias)
-        self.down_proj = mark_residual_projection(nn.Linear(intermediate_size, hidden_size, bias=bias))
+        self.gate_up_proj = Linear(hidden_size, 2 * intermediate_size, bias=bias)
+        self.down_proj = mark_residual_projection(Linear(intermediate_size, hidden_size, bias=bias))
         self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -80,8 +81,8 @@ class MLP(nn.Module):
         self.intermediate_size = intermediate_size
         self.activation_name = activation
         self.act = get_activation(activation)
-        self.up_proj = nn.Linear(hidden_size, intermediate_size, bias=bias)
-        self.down_proj = mark_residual_projection(nn.Linear(intermediate_size, hidden_size, bias=bias))
+        self.up_proj = Linear(hidden_size, intermediate_size, bias=bias)
+        self.down_proj = mark_residual_projection(Linear(intermediate_size, hidden_size, bias=bias))
         self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

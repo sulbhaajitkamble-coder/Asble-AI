@@ -46,8 +46,8 @@ Modules are under `src/foundation_model/`. The engine underneath (`model/`, `gen
 | Storage and backups | `services/storage.py` | The storage manifest, weight verification, backups and restore (never weights or, unless asked, credentials) |
 | Training status | `services/training_status.py` | Read-only view of the training lock, runs, approvals and results |
 | Audits | `services/security.py`, `services/vps.py` | `asble security audit` (this installation) and `asble vps audit` (the machine, read-only) |
-| Plugins | `services/plugins.py` | Found in `ASBLE_HOME/plugins`; never loaded until the owner trusts their exact files |
-| Coding mode | `app/workspace.py` | One folder that bounds what the chat reads and writes; nothing is run |
+| Plugins | `services/plugins.py`, `services/sandbox.py`, `services/plugin_runner.py` | Found in `ASBLE_HOME/plugins`; never loaded until the owner trusts their exact files; each runs in a process of its own, sandboxed with Landlock and seccomp |
+| Coding mode | `app/workspace.py`, `app/workspace_tools.py`, `app/project_map.py`, `app/git_view.py`, `app/workspace_commands.py` | One folder that bounds what the chat reads and writes (one file, or several as one change with `/code all`, each diff shown and one yes), the read-only file tools a model may ask for (after a yes), the `/map` overview, the read-only `/git` view, and `/run`; code is never run by itself: the programs started are git, with the repository's own hooks, filters and diff programs switched off, and the commands the owner allowed for the folder in a terminal, each after a yes |
 | Chat | `app/chat.py`, `app/session.py`, `app/render.py`, `app/input.py` | The terminal chat: conversation, slash commands, streaming display, input line |
 | Command registry | `app/groups.py` | Command groups A–T, grouped help, suggestions, `--json`, shell completion; each group carries its status |
 
@@ -62,7 +62,8 @@ decision lists every step it tried, and why each one was passed over:
 4. `fallback`: the profile's other models on this server, in order;
 5. `external`: the profile's external models (Hugging Face Inference Providers or a dedicated endpoint),
    **only if** external routing is on, the provider is allowed and has a token, the request consents,
-   and the estimated cost fits the per-request limit and the month's budget;
+   and the estimated cost fits the per-request limit, the month's budget and the provider's own
+   monthly budget when it has one;
 6. otherwise, an error that says what is missing.
 
 The order can be configured. External routing is off by default, and the kill switch
@@ -76,6 +77,7 @@ clients print it. See [MODEL_ROUTING.md](MODEL_ROUTING.md).
 ```
 models/<name>/        converted weights + metadata.json (source repo, revision, file hashes, licence, trainer)
 adapter/              the Run 2 LoRA adapter
+adapters/<name>/      adapters published later, one folder per model (none yet)
 settings.json         the default model and the chat's settings
 storage.json          the storage manifest (asble storage manifest --write)
 profiles.json         user-defined profiles and the selected one
@@ -87,6 +89,7 @@ server/               server.json (settings), keys.json (key hashes, never the k
 cache/hub/            Hugging Face API answers, with an expiry
 memory/  sessions/    your documents; saved remote conversations
 backups/  plugins/    backup archives; plugins (loaded only when trusted)
+plugin-data/          each plugin's own data, the one folder its sandbox can always change
 ```
 
 The full layout is in [MODEL_STORAGE.md](MODEL_STORAGE.md). An update replaces only the program (`src/`
@@ -95,8 +98,9 @@ and `venv/`). It never deletes models, the adapter, keys, settings or history.
 ## Security boundaries
 
 * The server binds `127.0.0.1`. Remote access goes through an SSH tunnel, or through a TLS reverse
-  proxy on the same machine (opt-in). Every endpoint except `/health` needs an API key, even on
-  loopback, because a proxy's requests arrive from loopback too.
+  proxy on the same machine (opt-in). Every endpoint except `/health`, `/ready` and the static chat page (`/chat`, which
+  asks for a key and sends it with each request) needs an API key, even on loopback, because a proxy's
+  requests arrive from loopback too.
 * Keys are random tokens with 256 bits of randomness. Only their SHA-256 is stored, compared in
   constant time. Admin endpoints need the `admin` scope.
 * Model output is text: nothing a model writes is executed, in the chat, in coding mode or on the

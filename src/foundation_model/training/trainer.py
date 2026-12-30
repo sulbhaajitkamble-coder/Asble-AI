@@ -13,6 +13,9 @@ An approved run:
   checkpoint, so the starting model is never overwritten;
 * resumes from its own ``latest`` checkpoint when restarted (``resume_from`` is only the
   starting point of a *new* run, e.g. the base model of a fine-tuning stage);
+* trains only on data whose files match the sha256 their reviewed manifests record, writes the
+  names, versions and hashes of its data to ``datasets.json``, and refuses to resume when they
+  have changed since it started;
 * stops gracefully, with a checkpoint, on ``fm train stop`` (a ``STOP`` file), SIGINT/SIGTERM,
   the wall-clock / device-hour / memory limits, out-of-memory, a dataset error, repeated
   non-finite losses or gradients (such steps are skipped, never applied) or, optionally,
@@ -31,11 +34,12 @@ from __future__ import annotations
 import contextlib
 import copy
 import gc
+import hashlib
 import json
 import math
 import random
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -50,11 +54,13 @@ from foundation_model.adapters.lora import (
     check_base,
     set_activation_checkpointing,
 )
+from foundation_model.architecture.cpu_math import math_environment
 from foundation_model.architecture.experts.load_balancing import AuxLossFreeBalancer
 from foundation_model.architecture.experts.moe import MoEFeedForward
 from foundation_model.architecture.model.language_model import FoundationLM
 from foundation_model.conversation.chatml import chat_template_for
 from foundation_model.core.config import load_model_config
+from foundation_model.core.device import peak_memory_bytes, peak_memory_since_reset, reset_peak_memory
 from foundation_model.core.errors import CheckpointError, ConfigError, DatasetError, TrainingLockedError
 from foundation_model.core.metadata import utc_now_iso
 from foundation_model.data.manifests import DatasetManifest
@@ -77,6 +83,7 @@ from foundation_model.training.checkpointing import (
 )
 from foundation_model.training.config import TrainingConfig
 from foundation_model.training.control import StopController
+from foundation_model.training.data_versions import dataset_labels, record_datasets
 from foundation_model.training.distributed import DistributedContext, all_reduce_mean, init_process_group, wrap_model
 from foundation_model.training.loss import IGNORE_INDEX, causal_lm_loss, dpo_loss, sequence_logprobs
 from foundation_model.training.mixed_precision import autocast, make_grad_scaler, make_precision_plan
@@ -87,12 +94,13 @@ from foundation_model.training.monitor import (
     append_jsonl,
     current_rss_gib,
     memory_usage,
-    peak_rss_gib,
 )
 from foundation_model.training.optimizer import build_optimizer
+from foundation_model.training.run_lock import hold_run_lock, refuse_if_active
 from foundation_model.training.scheduler import build_scheduler
 
 MAX_PREFLIGHT_MICRO_BATCHES = 20
+MAX_PREFLIGHT_LONGEST = 5  # the run's largest micro-batches, measured for memory
 
 
 @dataclass
@@ -111,6 +119,7 @@ class TrainingSummary:
     original_checkpoint: str | None = None
     warnings: dict[str, int] = field(default_factory=dict)
     mean_tokens_per_second: float | None = None
+    datasets: list[str] = field(default_factory=list)  # "train: NAME VERSION", ...; details in datasets.json
 
 
 def micro_batch_weights(batches: list[dict[str, Any]], *, per_token: bool) -> list[float] | None:
@@ -153,6 +162,18 @@ def run_chat_template(tokenizer: Any, base: Path | None) -> Any:
     return chat_template_for(tokenizer, thinking=thinking)
 
 
+def _load_base(cfg: TrainingConfig, loader: Callable[..., Any], path: Any, device: Any) -> Any:
+    """Load a checkpoint for training; one above the large-model guard only when the run's own
+    configuration says ``allow_large_model: true``."""
+    from foundation_model.core.errors import LargeModelRefusedError
+
+    try:
+        return loader(path, device=device, allow_large_allocation=bool(cfg.allow_large_model))
+    except LargeModelRefusedError as exc:
+        raise ConfigError(f"{exc} To train on it on purpose, set allow_large_model: true in the run "
+                          "configuration; its approval then covers it.") from exc
+
+
 class Trainer:
     def __init__(self, config: TrainingConfig, request: TrainingRequest | None) -> None:
         self.config = config
@@ -179,8 +200,15 @@ class Trainer:
     def run(self) -> TrainingSummary:
         self._check_consistency()
         assert self.request is not None
+        out_dir = self.config.resolve_path(self.config.output_dir)
+        main = DistributedContext.from_env().is_main
+        if main and out_dir is not None:
+            refuse_if_active(out_dir)  # one run at a time, checked before the gate counts a run
         begin_training_run(self.request)  # raises TrainingLockedError unless every approval condition holds
-        return self._run_approved()
+        if not main or out_dir is None:
+            return self._run_approved()
+        with hold_run_lock(out_dir, run_id=str(self.config.run_id), config_sha256=self.config.sha256()):
+            return self._run_approved()
 
     # ------------------------------------------------------------------ approved run
     def _starting_point(self, out_dir: Path, device: torch.device) -> tuple[Any, dict[str, Any] | None, int, int, Path | None, float]:  # pragma: no cover
@@ -188,7 +216,7 @@ class Trainer:
         cfg = self.config
         own = latest_checkpoint(out_dir)
         if own is not None:  # this run was interrupted: continue it
-            loaded, state, progress = load_training_checkpoint(own, device=device)
+            loaded, state, progress = _load_base(cfg, load_training_checkpoint, own, device)
             if progress.run_id != cfg.run_id:
                 raise ConfigError(f"{out_dir} holds checkpoints of run {progress.run_id!r}; use a new output_dir")
             return loaded.model, state, progress.step, progress.tokens_seen, own, progress.elapsed_seconds
@@ -197,8 +225,8 @@ class Trainer:
             assert src is not None
             if src.resolve().is_relative_to(out_dir.resolve()):
                 raise ConfigError("resume_from must not be inside this run's output_dir (it would be overwritten)")
-            loaded = load_checkpoint(src, device=device) if not (src / STATE_FILE).is_file() \
-                else load_training_checkpoint(src, device=device)[0]
+            loaded = _load_base(cfg, load_checkpoint, src, device) if not (src / STATE_FILE).is_file() \
+                else _load_base(cfg, load_training_checkpoint, src, device)[0]
             return loaded.model, None, 0, 0, None, 0.0
         with torch.device(device):
             model = FoundationLM(load_model_config(cfg.model), seed=cfg.seed, allow_large_allocation=True)
@@ -218,7 +246,7 @@ class Trainer:
             raise ConfigError("lora needs resume_from (the base checkpoint)")
         if src.resolve().is_relative_to(out_dir.resolve()):
             raise ConfigError("resume_from must not be inside this run's output_dir (it would be overwritten)")
-        loaded = load_checkpoint(src, device=device)
+        loaded = _load_base(cfg, load_checkpoint, src, device)
         model = loaded.model
         base = base_identity(loaded.metadata, cfg.resume_from)
         adapters = attach_lora(model, cfg.lora, seed=cfg.seed)
@@ -254,6 +282,11 @@ class Trainer:
         tokenizer = load_tokenizer(cfg.tokenizer)
         if ctx.is_main:
             (out_dir / f"run_config.{cfg.sha256()[:12]}.json").write_text(json.dumps(cfg.to_dict(), indent=2) + "\n", encoding="utf-8")
+        # Before any model is loaded: the data must be authorized and unchanged since it was reviewed,
+        # and a resumed run must still have the data it started with.
+        datasets = self._dataset_versions(authorize=True)
+        if ctx.is_main:
+            record_datasets(out_dir, datasets, resuming=latest_checkpoint(out_dir) is not None)
 
         adapters: LoRAAdapters | None = None
         base: dict[str, Any] | None = None
@@ -451,7 +484,8 @@ class Trainer:
         summary = TrainingSummary(cfg.run_id, cfg.stage, step, tokens_seen, stopped, final_ckpt, started_at,
                                   last_loss=last_loss, best_checkpoint=str(best) if best else None, best_eval_loss=best_eval,
                                   original_checkpoint=original or (str(c) if (c := checkpoint_for_role(out_dir, "original")) else None),
-                                  warnings=dict(monitor.counts), mean_tokens_per_second=round(meter.overall_rate(), 1))
+                                  warnings=dict(monitor.counts), mean_tokens_per_second=round(meter.overall_rate(), 1),
+                                  datasets=dataset_labels(datasets))
         if ctx.is_main:
             (out_dir / "training_summary.json").write_text(json.dumps(asdict(summary), indent=2) + "\n", encoding="utf-8")
         return summary
@@ -491,9 +525,32 @@ class Trainer:
             raise ConfigError("no dataset manifest configured")
         manifest = DatasetManifest.load(path)
         problems = manifest.training_problems()
+        if authorize and not problems:  # the files must be the ones that were reviewed
+            problems = manifest.problems(check_files=True, verify_hashes=True)
+        if authorize and not problems:
+            from foundation_model.data.personal_data import personal_data_problem
+
+            personal = personal_data_problem(manifest, manifest_path=str(path))
+            problems = [personal] if personal else []
         if problems and authorize:
             raise TrainingLockedError(f"dataset {manifest.name!r} is not authorized for training: " + "; ".join(problems))
         return manifest
+
+    def _dataset_versions(self, *, authorize: bool) -> dict[str, Any]:
+        """The run's data: each manifest's name, version and file hashes (``DatasetManifest.version_record``).
+
+        With ``authorize`` every manifest must pass the checks training applies (see ``_manifest``), the
+        validation manifest included, because evaluation reads it the same way."""
+        cfg = self.config
+        train = []
+        for raw, weight in cfg.train_manifests():
+            manifest = self._manifest(raw, authorize=authorize)
+            train.append({"weight": weight, **manifest.version_record(cfg.resolve_path(raw))})  # type: ignore[arg-type]
+        validation = None
+        if cfg.data.validation_manifest:
+            manifest = self._manifest(cfg.data.validation_manifest, authorize=authorize)
+            validation = manifest.version_record(cfg.resolve_path(cfg.data.validation_manifest))  # type: ignore[arg-type]
+        return {"train": train, "validation": validation}
 
     def _single_stream(self, tokenizer: Any, manifest: DatasetManifest, ctx: DistributedContext, *,
                        infinite: bool, seed: int, shuffle: bool) -> Iterator[Any]:
@@ -595,24 +652,66 @@ class Trainer:
 # --------------------------------------------------------------------------------------
 
 
-def _weights_fingerprint(model: torch.nn.Module) -> tuple[float, float]:
-    total = sq = 0.0
+def _weights_fingerprint(module: torch.nn.Module) -> str:
+    """SHA-256 of every parameter's name, shape, dtype and bytes: any change to any weight changes it.
+
+    It reads the weights where they are: a parameter is copied only if it is not contiguous or not
+    on the CPU, one parameter at a time (summing float64 copies, as this once did, held two float64
+    copies of the largest weight: 6 GiB for qwen3-4b's embedding)."""
+    digest = hashlib.sha256()
     with torch.no_grad():
-        for p in model.parameters():
-            d = p.detach().double()
-            total += float(d.sum())
-            sq += float((d * d).sum())
-    return total, sq
+        for name, p in module.named_parameters():
+            flat = p.detach().cpu().contiguous().reshape(-1)
+            digest.update(f"{name}|{tuple(p.shape)}|{p.dtype}|".encode())
+            if flat.numel():
+                digest.update(flat.view(torch.uint8).numpy())
+    return digest.hexdigest()
 
 
-def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | None = None) -> dict[str, Any]:
+def _micro_batch_size(batch: dict[str, Any]) -> tuple[int, int]:
+    """A micro-batch's input tokens (both sides of a preference pair) and its width."""
+    parts = [batch["chosen"], batch["rejected"]] if "chosen" in batch else [batch]
+    return sum(int(p["input_ids"].numel()) for p in parts), max(int(p["input_ids"].shape[-1]) for p in parts)
+
+
+def _largest_micro_batches(trainer: Trainer, tokenizer: Any, ctx: DistributedContext,
+                           count: int) -> tuple[list[tuple[tuple[int, int], dict[str, Any]]], dict[str, Any]]:
+    """The ``count`` largest micro-batches of one pass over the training data, unshuffled, by input
+    tokens and then width, and the spread of the micro-batches' sizes in input tokens.
+
+    The largest is also the largest any shuffled order makes: the micro-batch that holds the
+    longest example is padded to it either way."""
+    sizes: list[int] = []
+    largest: list[tuple[tuple[int, int], dict[str, Any]]] = []
+    for batch in trainer._batches(tokenizer, trainer.config.train_manifests(), ctx, infinite=False, authorize=False,
+                                  shuffle=False, drop_last=False):
+        size = _micro_batch_size(batch)
+        sizes.append(size[0])
+        if count and (len(largest) < count or size > largest[-1][0]):
+            largest = sorted([*largest, (size, batch)], key=lambda item: item[0], reverse=True)[:count]
+    ordered = sorted(sizes)
+    spread = {"micro_batches": len(ordered), "mean": round(float(np.mean(ordered)), 1) if ordered else None,
+              "median": ordered[len(ordered) // 2] if ordered else None,
+              "p90": ordered[int(0.9 * len(ordered))] if ordered else None, "max": ordered[-1] if ordered else None}
+    return largest, spread
+
+
+def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | None = None,
+              longest: int = 2) -> dict[str, Any]:
     """Forward/backward passes on the run's data with **no optimizer**; returns measurements and estimates.
 
-    Weights are never updated (checked with a fingerprint before and after) and nothing is
-    written.  Dataset authorization problems are reported, not enforced: no training happens.
+    Weights are never updated (checked with a SHA-256 of every weight before and after) and nothing
+    is written.  Dataset authorization problems are reported, not enforced: no training happens.
+    The memory figures separate the passes from the loading: on Linux the peak mark is reset once the
+    model has loaded, so ``peak_rss_gib_during_passes`` is the most memory held while the passes ran.
+    The passes are timed on the run's first micro-batches; for memory, the ``longest`` largest
+    micro-batches of the whole training set are passed too (one pass over the data finds them; not
+    for pretraining, whose micro-batches are all ``seq_len`` long; 0 skips them and that pass).
     """
     if not 1 <= micro_batches <= MAX_PREFLIGHT_MICRO_BATCHES:
         raise ConfigError(f"micro_batches must be in 1..{MAX_PREFLIGHT_MICRO_BATCHES}")
+    if not 0 <= longest <= MAX_PREFLIGHT_LONGEST:
+        raise ConfigError(f"longest must be in 0..{MAX_PREFLIGHT_LONGEST}")
     cfg = config
     if cfg.stage in ("tokenizer", "rl"):
         raise ConfigError(f"preflight supports pretraining, sft and preference, not {cfg.stage!r}")
@@ -624,8 +723,12 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
         "readiness_problems": cfg.readiness_problems(),
     }
     trainer = Trainer(cfg, request=None)
-    report["dataset_authorization_problems"] = {
-        str(path): trainer._manifest(path, authorize=False).training_problems() for path, _w in cfg.train_manifests()}
+    report["dataset_authorization_problems"] = {}
+    for path, _w in cfg.train_manifests():
+        manifest = trainer._manifest(path, authorize=False)
+        report["dataset_authorization_problems"][str(path)] = (
+            manifest.training_problems() + manifest.problems(check_files=True, verify_hashes=True))
+    report["datasets"] = trainer._dataset_versions(authorize=False)
     kind = device or cfg.hardware_budget.device_type
     if kind == "unspecified" or (kind == "cuda" and not torch.cuda.is_available()):
         kind = "cpu"
@@ -636,7 +739,7 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     if cfg.resume_from:
         src = cfg.resolve_path(cfg.resume_from)
         assert src is not None
-        model = load_checkpoint(src, device=dev).model
+        model = _load_base(cfg, load_checkpoint, src, dev).model
         if cfg.lora is not None:
             adapters = attach_lora(model, cfg.lora, seed=cfg.seed)
             set_activation_checkpointing(model, cfg.lora.activation_checkpointing)
@@ -650,6 +753,10 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     before = (_weights_fingerprint(model), _weights_fingerprint(adapters) if adapters is not None else None)
     ctx = DistributedContext()
     batches = trainer._batches(tokenizer, cfg.train_manifests(), ctx, authorize=False)
+    largest, spread = (_largest_micro_batches(trainer, tokenizer, ctx, longest)
+                       if longest and cfg.stage != "pretraining" else ([], None))
+    peak_before_passes = peak_memory_bytes() or 0  # loading the model, the fingerprint and the scan
+    passes_peak_measured = reset_peak_memory()  # Linux: from here on, the passes' own peak
 
     def forward_backward(batch: dict[str, Any]) -> tuple[float, float, int]:
         start = time.perf_counter()
@@ -679,6 +786,19 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     # data.pad_to_multiple_of), so the repeat pass is its steady state; the first pass is an
     # upper bound.
     repeat_times = [forward_backward(batch)[0] for batch in measured]
+    passes_peak = (peak_memory_since_reset() or 0) if passes_peak_measured else None
+    gib = 2**30
+    longest_passes: list[dict[str, Any]] = []
+    for (size, width), batch in largest:  # for memory: the run's largest micro-batches, each once
+        marked = reset_peak_memory()
+        elapsed, loss_value, _n = forward_backward(batch)
+        peak = peak_memory_since_reset() if marked else None
+        longest_passes.append({"input_tokens": size, "width": width, "seconds": round(elapsed, 3),
+                               "loss": round(loss_value, 4),
+                               "peak_rss_gib": round(peak / gib, 3) if peak is not None else None})
+        passes_peak = max(passes_peak, peak) if passes_peak is not None and peak is not None else None
+        if not math.isfinite(loss_value):
+            report.setdefault("problems", []).append(f"largest micro-batch ({size} tokens): non-finite loss {loss_value}")
     after = (_weights_fingerprint(model), _weights_fingerprint(adapters) if adapters is not None else None)
 
     def hours(micro_s: float) -> float:
@@ -694,8 +814,17 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     bytes_per_param = 4 if adapters is not None else next(model.parameters()).element_size()
     ckpt_mib = trainable_params * (bytes_per_param + (8 if cfg.checkpoint.save_optimizer else 0)) / 2**20
     retained = cfg.checkpoint.keep_last + int(cfg.checkpoint.save_original) + int(cfg.checkpoint.track_best) + 1
+    whole_peak = peak_memory_bytes() or 0
+    # What training holds besides the passes: AdamW's m and v, and the gradients, which are kept from
+    # one micro-batch to the next while they accumulate (the preflight frees them after each pass).
+    held = trainable_params * 8 + sum(p.numel() * p.element_size()
+                                      for p in (adapters if adapters is not None else model).parameters()
+                                      if p.requires_grad)
+    training_peak = (max(peak_before_passes, passes_peak + held) if passes_peak is not None
+                     else whole_peak + held)
     report.update({
         "device": str(dev), "precision": cfg.precision, "threads": torch.get_num_threads(), "parameters": params,
+        "environment": math_environment(),
         "trainable_parameters": trainable_params, "lora": cfg.lora is not None,
         "weights_unchanged": before == after,
         "losses": [round(v, 4) for v in losses], "measured_micro_batches": micro_batches,
@@ -705,6 +834,8 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
         "input_tokens_per_second": round(float(np.sum(input_tokens)) / float(np.sum(times)), 1),
         "input_tokens_per_second_repeat": round(float(np.sum(input_tokens)) / float(np.sum(repeat_times)), 1),
         "input_lengths": [int(t) for t in input_tokens],
+        "micro_batch_input_tokens": spread,
+        "longest_micro_batches": longest_passes,
         "estimates": {
             "seconds_per_optimizer_step": round(step_s, 3),
             "seconds_per_optimizer_step_repeat": round(repeat_s * cfg.gradient_accumulation_steps, 3),
@@ -716,13 +847,20 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
             "fits_wall_clock_budget": total_h <= cfg.hardware_budget.max_wall_clock_hours,
             "hours_total_repeat": round(repeat_h, 3),
             "fits_wall_clock_budget_repeat": repeat_h <= cfg.hardware_budget.max_wall_clock_hours,
-            "peak_rss_gib_during_preflight": round(peak_rss_gib(), 3),
-            "estimated_training_rss_gib": round(peak_rss_gib() + trainable_params * 8 / 2**30, 3),
+            "peak_rss_gib_during_preflight": round(whole_peak / gib, 3),
+            "peak_rss_gib_before_passes": round(peak_before_passes / gib, 3),
+            "peak_rss_gib_during_passes": round(passes_peak / gib, 3) if passes_peak is not None else None,
+            "estimated_training_rss_gib": round(training_peak / gib, 3),
             "checkpoint_size_mib": round(ckpt_mib, 1),
             "checkpoints_retained_max": retained,
             "checkpoint_disk_mib_max": round(ckpt_mib * retained, 1),
             "assumptions": "optimizer-step cost (AdamW) not measured; eval forward ~1/3 of a training micro-batch; "
-                           "AdamW state 8 bytes per trainable parameter (fp32 m and v); hours_total uses the first "
+                           "estimated_training_rss_gib is the larger of the peak before the passes (loading) and "
+                           "the passes' own peak plus AdamW state (8 bytes per trainable parameter, fp32 m and v) "
+                           "and the trainable parameters' gradients (where the passes' peak cannot be measured, "
+                           "the whole preflight's peak plus the same); the passes' peak includes the run's "
+                           "largest micro-batches (longest_micro_batches); memory that the allocator keeps over a "
+                           "long run, evaluations and checkpoint writes are not measured; hours_total uses the first "
                            "pass over the measured micro-batches (each shape new), hours_total_repeat the second "
                            "pass over the same ones (shapes already seen, as in most of a long run)",
         },
@@ -730,4 +868,4 @@ def preflight(config: TrainingConfig, *, micro_batches: int = 3, device: str | N
     return report
 
 
-__all__ = ["MAX_PREFLIGHT_MICRO_BATCHES", "Trainer", "TrainingSummary", "preflight", "run_chat_template"]
+__all__ = ["MAX_PREFLIGHT_LONGEST", "MAX_PREFLIGHT_MICRO_BATCHES", "Trainer", "TrainingSummary", "preflight", "run_chat_template"]

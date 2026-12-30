@@ -16,12 +16,32 @@ Stored format (one group of entries per original ``<prefix>.weight``; a bias sta
 The int4 file layout is portable.  PyTorch's fast CPU kernel wants a packed layout that
 depends on the CPU's instruction set (AVX-512, AVX2, ...), so it is built when the model is
 loaded (:meth:`QuantizedLinear.prepare`), in row blocks to bound the temporary memory, and is
-never written to disk.  A checkpoint therefore loads correctly on any machine.
+never written to disk.  A checkpoint therefore loads correctly on any machine.  Once it is built,
+the packed copy is the only one a layer reads: block products decode their codes from it, after
+``prepare`` checked that the decoding reproduces every code of the stored copy, and the loader
+gives back the memory of the stored copy's file pages
+(:func:`foundation_model.core.file_pages.release_file_pages`), so the weights are held once.  A
+layer whose packed layout is not one of the known ones (``_INT4_LAYOUTS``) reads the stored copy,
+and holds both.
 
 Kernels: ``torch.ops.aten._weight_int8pack_mm`` and ``_weight_int4pack_mm_for_cpu`` serve
-generation (one token at a time, where reading the weights dominates).  For int8 with many
-tokens at once (reading a prompt) the int8 kernel is slow, so the weight is dequantized to
-bf16 for that call instead.
+generation (a few tokens per call, where reading the weights dominates).  Their cost grows with
+every token of a call, so for many tokens at once (reading a prompt) the weight is instead
+dequantized one block of output rows at a time, into a buffer that each thread reuses, and each
+block is multiplied with an ordinary matrix product, whose cost per token is far lower.  The
+dequantized values are exactly those of :meth:`QuantizedLinear.dequantized_weight`, and no copy
+of the whole weight is made.  On a CPU without native bf16 math the blocks are float32, which
+multiplies faster there (:func:`foundation_model.architecture.cpu_math.work_dtype`).  ``_INT8_KERNEL_ROWS`` and ``_INT4_KERNEL_ROWS`` are the token counts
+up to which the kernels are used; above them the block product is.  When gradients flow to the
+input (an adapter trained on a quantized copy), the whole weight is dequantized for the call
+instead, as neither the kernels nor the block product have gradients.
+
+The int8 kernel's AVX-512 code reads with aligned vector loads and crashes the process
+(a segmentation fault, measured with torch 2.16) unless its input starts on a 32-byte boundary
+and, for 4 or more tokens, its weight on a 16-byte one.  Weights are mapped straight from the
+checkpoint file, whose older copies align tensors to 8 bytes only, so the input is copied to an
+aligned buffer when needed and a weight that is not aligned is read block by block for 4 or more
+tokens (:meth:`QuantizedLinear._int8_kernel_fits`).  The AVX2 and plain code paths need neither.
 """
 
 from __future__ import annotations
@@ -34,10 +54,13 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from foundation_model.architecture.cpu_math import SCRATCH, work_dtype
 from foundation_model.core.errors import CheckpointError, ConfigError
+from foundation_model.core.file_pages import release_file_pages
 
 __all__ = [
     "QUANT_METHODS",
+    "PreparedInt4",
     "QuantSpec",
     "QuantizedLinear",
     "apply_quantization",
@@ -55,7 +78,11 @@ __all__ = [
 
 QUANT_METHODS = ("int8", "int4")
 INT4_GROUP_SIZES = (32, 64, 128, 256)
-_SMALL_BATCH = 4  # at most this many rows (tokens) go through the int8 kernel; more are dequantized
+_INT8_KERNEL_ROWS = 16  # at most this many rows (tokens) per call use the int8 kernel; more go block by block
+_INT8_ANY_ALIGNMENT_ROWS = 3  # up to this many rows the int8 kernel reads a weight at any address
+_INT4_KERNEL_ROWS = 48  # the same for the int4 kernel
+_BLOCK_WEIGHTS = 1 << 22  # weights dequantized at a time for a block product (8 MB in bf16)
+_INT4_STEP_WEIGHTS = 1 << 20  # int4: weights dequantized in float32 at a time inside a block (4 MB)
 _ROW_BLOCK = 4096  # rows quantized / repacked at a time (a multiple of every kernel block size)
 _INT4_CLIP_RATIOS = (1.0, 0.95, 0.9, 0.85, 0.8)
 
@@ -172,12 +199,18 @@ def _int4_attempt(w: torch.Tensor, mid: torch.Tensor, half: torch.Tensor,
     return err, scale, zero, codes
 
 
+def _int4_codes_u8(packed: torch.Tensor) -> torch.Tensor:
+    """Unpack ``[rows, in/2]`` bytes into uint8 codes ``[rows, in]`` (low nibble = even column)."""
+    rows, half = packed.shape
+    out = torch.empty(rows, half, 2, dtype=torch.uint8)
+    torch.bitwise_and(packed, 0x0F, out=out[:, :, 0])
+    torch.bitwise_right_shift(packed, 4, out=out[:, :, 1])
+    return out.view(rows, half * 2)
+
+
 def _int4_codes(packed: torch.Tensor) -> torch.Tensor:
     """Unpack ``[rows, in/2]`` bytes into int32 codes ``[rows, in]`` (low nibble = even column)."""
-    out = torch.empty(packed.shape[0], packed.shape[1] * 2, dtype=torch.int32)
-    out[:, 0::2] = (packed & 0x0F).to(torch.int32)
-    out[:, 1::2] = (packed >> 4).to(torch.int32)
-    return out
+    return _int4_codes_u8(packed).to(torch.int32)
 
 
 def dequantize_int4(qweight: torch.Tensor, qparams: torch.Tensor, dtype: torch.dtype = torch.float32) -> torch.Tensor:
@@ -188,6 +221,68 @@ def dequantize_int4(qweight: torch.Tensor, qparams: torch.Tensor, dtype: torch.d
     scale = qparams[:, :, 0].float().T.reshape(rows, groups, 1)
     zero = qparams[:, :, 1].float().T.reshape(rows, groups, 1)
     return ((codes - 8.0) * scale + zero).reshape(rows, cols).to(dtype)
+
+
+# ---------------------------------------------------------------------------------- int4 kernel layout
+# PyTorch's int4 CPU kernel reads its own packed copy of a weight (``_convert_weight_to_int4pack_for_cpu``):
+# output rows in blocks whose bytes run input column by input column, two rows' codes to a byte
+# (low nibble first).  The block size and which two rows share a byte depend on the CPU's vector
+# width and are not documented: blocks of 64 rows pairing row i with i + 32 under AVX-512, blocks
+# of 32 pairing i with i + 16 under AVX2, adjacent rows without them.  A layer uses a layout from
+# this list only after it reproduced every one of the layer's codes from the packed copy.
+_INT4_LAYOUTS: tuple[tuple[int, str], ...] = (
+    (64, "half"), (32, "half"), (16, "half"), (64, "adjacent"), (32, "adjacent"), (16, "adjacent"))
+_int4_layout_seen: list[tuple[int, str]] = []  # the layout the last layer matched, tried first
+
+
+def _unpack_int4_kernel_rows(packed: torch.Tensor, layout: tuple[int, str], out: torch.Tensor) -> None:
+    """Write the codes of whole row blocks of the kernel's packed layout (``[rows, in/2]``) into ``out``.
+
+    ``out`` is ``[rows, in]`` (uint8); ``rows`` is a multiple of the layout's block."""
+    block, pairing = layout
+    rows, cols = out.shape
+    blocks = rows // block
+    source = packed.reshape(blocks, cols, block // 2)  # each block's bytes, input column by input column
+    target = out.view(blocks, block, cols)
+    if pairing == "half":  # row i and row i + block/2 share a byte
+        low, high = target[:, : block // 2], target[:, block // 2:]
+    else:  # row 2j and row 2j + 1 share a byte
+        pairs = target.view(blocks, block // 2, 2, cols)
+        low, high = pairs[:, :, 0], pairs[:, :, 1]
+    torch.bitwise_and(source, 0x0F, out=low.transpose(1, 2))
+    torch.bitwise_right_shift(source, 4, out=high.transpose(1, 2))
+
+
+def _same_bytes(a: torch.Tensor, b: torch.Tensor) -> bool:
+    if a.shape != b.shape:
+        return False
+    if a.numel() % 8 == 0 and a.is_contiguous() and b.is_contiguous():  # 8 bytes at a time: several times faster
+        return torch.equal(a.reshape(-1).view(torch.int64), b.reshape(-1).view(torch.int64))
+    return torch.equal(a, b)
+
+
+def _int4_kernel_layout(packed: torch.Tensor, codes: torch.Tensor,
+                        candidates: tuple[tuple[int, str], ...]) -> tuple[int, str] | None:
+    """The first layout of ``candidates`` that reproduces ``codes`` (uint8 ``[rows, in]``) exactly from ``packed``."""
+    rows, cols = codes.shape
+    if packed.dtype != torch.uint8 or tuple(packed.shape) != (rows, cols // 2) or not packed.is_contiguous():
+        return None
+    decoded = torch.empty(rows, cols, dtype=torch.uint8)
+    for layout in candidates:
+        if rows % layout[0] == 0:
+            _unpack_int4_kernel_rows(packed, layout, decoded)
+            if _same_bytes(decoded, codes):
+                return layout
+    return None
+
+
+# ---------------------------------------------------------------------------------- block products
+_SCRATCH = SCRATCH  # the per-thread buffers, shared with the dense layers' block products
+
+
+def _block_rows(out_features: int, in_features: int) -> int:
+    """Output rows dequantized per block: about ``_BLOCK_WEIGHTS`` weights, a multiple of 64 rows."""
+    return min(out_features, max(64, _BLOCK_WEIGHTS // in_features // 64 * 64))
 
 
 # ---------------------------------------------------------------------------------- module
@@ -220,6 +315,7 @@ class QuantizedLinear(nn.Module):
         self.bias: nn.Parameter | None = (
             nn.Parameter(torch.empty(out_features, dtype=dtype, device=device), requires_grad=False) if bias else None)
         self._kernel_weight: torch.Tensor | None = None  # int4: CPU-specific packed layout (never saved)
+        self._kernel_layout: tuple[int, str] | None = None  # set when block products can read the packed copy
 
     @property
     def weight(self) -> torch.Tensor:  # pragma: no cover - guard against code that expects nn.Linear
@@ -228,6 +324,10 @@ class QuantizedLinear(nn.Module):
     def dequantized_weight(self, dtype: torch.dtype = torch.float32) -> torch.Tensor:
         if self.method == "int8":
             return dequantize_int8(self.qweight, self.scales, dtype)
+        if self._kernel_layout is not None:  # the same values, from the packed copy the layer reads
+            out = torch.empty(self.out_features, self.in_features, dtype=dtype)
+            self._dequantize_rows(0, self.out_features, out)
+            return out
         return dequantize_int4(self.qweight, self.qparams, dtype)
 
     @property
@@ -235,32 +335,119 @@ class QuantizedLinear(nn.Module):
         """PyTorch's int4 CPU kernel needs a multiple of 16 output rows; other layers dequantize."""
         return self.method == "int4" and self.out_features % 16 == 0
 
-    def prepare(self) -> None:
-        """Build the int4 kernel layout (row block by row block) from the stored portable one."""
+    @property
+    def reads_packed_copy(self) -> bool:
+        """Whether this int4 layer's block products read the kernel's packed copy, not the stored one."""
+        return self._kernel_layout is not None
+
+    def prepare(self, *, release_stored: bool = False) -> int:
+        """Build the int4 kernel layout (row block by row block) from the stored portable one.
+
+        Each row block is decoded again from its packed copy.  When a known layout reproduces
+        every code of the layer, block products read the packed copy from then on, and with
+        ``release_stored`` the memory of the stored copy's file pages is given back: they are read
+        from the file again only if the stored copy is, as when the state dict is.  Pass it only
+        for weights just loaded from a file, which nothing has written.  Returns the bytes given back."""
         if not self.uses_int4_kernel or self._kernel_weight is not None:
-            return
+            return 0
         if self.qweight.device.type != "cpu":
             raise CheckpointError("int4 quantized layers run on the CPU only")
-        parts = [torch.ops.aten._convert_weight_to_int4pack_for_cpu(_int4_codes(self.qweight[block]), 2)
-                 for block in _row_blocks(self.out_features)]
+        parts: list[torch.Tensor] = []
+        layout: tuple[int, str] | None = None
+        for index, block in enumerate(_row_blocks(self.out_features)):
+            codes = _int4_codes_u8(self.qweight[block])
+            parts.append(torch.ops.aten._convert_weight_to_int4pack_for_cpu(codes.to(torch.int32), 2))
+            if index == 0:  # the layout the last layer had is tried first
+                layout = _int4_kernel_layout(parts[-1], codes, tuple(dict.fromkeys(_int4_layout_seen + list(_INT4_LAYOUTS))))
+            elif layout is not None:
+                layout = _int4_kernel_layout(parts[-1], codes, (layout,))
+            del codes
         self._kernel_weight = parts[0] if len(parts) == 1 else torch.cat(parts, dim=0)
+        del parts
+        self._kernel_layout = layout
+        if layout is None:
+            return 0
+        _int4_layout_seen[:] = [layout]
+        return release_file_pages(self.qweight) if release_stored else 0
+
+    def _int8_kernel_fits(self, tokens: int) -> bool:
+        """Whether the int8 kernel can read this weight safely for a call of ``tokens`` rows.
+
+        Each row must keep the alignment of the first (``in_features`` a multiple of 16), and for
+        more than ``_INT8_ANY_ALIGNMENT_ROWS`` rows the weight must start on a 16-byte boundary."""
+        return (self.in_features % 16 == 0
+                and (tokens <= _INT8_ANY_ALIGNMENT_ROWS or self.qweight.data_ptr() % 16 == 0))
+
+    def _dequantize_rows(self, start: int, end: int, out: torch.Tensor) -> None:
+        """Write rows ``start:end`` of the dequantized weight into ``out`` (``[end - start, in]``).
+
+        The values are those of :func:`dequantize_int8` / :func:`dequantize_int4` in ``out``'s
+        dtype: int8 codes are exact in bf16 and their product with the scale is rounded once to
+        that dtype; int4 is computed in float32 and rounded once, as the reference does."""
+        if self.method == "int8":
+            out.copy_(self.qweight[start:end])
+            out.mul_(self.scales[start:end, None].to(out.dtype))
+            return
+        group, half = self.group_size, self.in_features // 2
+        layout = self._kernel_layout
+        if layout is not None and (start % layout[0] or end % layout[0]):
+            layout = None  # not whole blocks of the packed copy: read the stored one
+        unit = layout[0] if layout is not None else 1  # steps cover whole blocks of the packed copy
+        step = max(unit, _INT4_STEP_WEIGHTS // self.in_features // unit * unit)
+        codes = _SCRATCH.get("int4-codes", step * self.in_features, torch.uint8)
+        values = _SCRATCH.get("int4-values", step * self.in_features, torch.float32)
+        for first in range(start, end, step):
+            last = min(end, first + step)
+            rows = last - first
+            flat = codes[: rows * self.in_features]
+            if layout is not None:
+                assert self._kernel_weight is not None
+                _unpack_int4_kernel_rows(self._kernel_weight[first:last], layout, flat.view(rows, self.in_features))
+            else:
+                pairs = flat.view(rows, half, 2)
+                packed = self.qweight[first:last]
+                torch.bitwise_and(packed, 0x0F, out=pairs[:, :, 0])
+                torch.bitwise_right_shift(packed, 4, out=pairs[:, :, 1])
+            work = values[: rows * self.in_features].view(rows, self.in_features // group, group)
+            work.copy_(flat.view(rows, self.in_features // group, group))
+            params = self.qparams[:, first:last].float()  # [groups, rows, 2]
+            work.sub_(8.0).mul_(params[:, :, 0].t().contiguous().unsqueeze(-1))
+            work.add_(params[:, :, 1].t().contiguous().unsqueeze(-1))
+            out[first - start:last - start].copy_(work.view(rows, self.in_features))
+
+    def _block_product(self, x2: torch.Tensor) -> torch.Tensor:
+        """``x2 @ W.T`` for many rows of ``x2``, dequantizing ``W`` one block of output rows at a time."""
+        rows = _block_rows(self.out_features, self.in_features)
+        work = work_dtype(self.compute_dtype)  # float32 where bf16 products are slow
+        block = _SCRATCH.get("block", rows * self.in_features, work).view(rows, self.in_features)
+        x_t = x2.to(work).t()
+        y_t = torch.empty(self.out_features, x2.shape[0], dtype=work)
+        for start in range(0, self.out_features, rows):
+            end = min(self.out_features, start + rows)
+            weight = block[: end - start]
+            self._dequantize_rows(start, end, weight)
+            torch.mm(weight, x_t, out=y_t[start:end])
+        return y_t.t().contiguous()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shape = x.shape
         x2 = x.reshape(-1, self.in_features)
-        if self.method == "int8":
-            if x2.shape[0] <= _SMALL_BATCH:
-                y = torch.ops.aten._weight_int8pack_mm(x2.to(torch.bfloat16).contiguous(), self.qweight, self.scales)
-            else:
-                y = F.linear(x2.to(self.compute_dtype), dequantize_int8(self.qweight, self.scales, self.compute_dtype))
-        elif self.uses_int4_kernel:
+        tokens = x2.shape[0]
+        if x2.requires_grad and torch.is_grad_enabled():
+            y = F.linear(x2.to(self.compute_dtype), self.dequantized_weight(self.compute_dtype))
+        elif self.method == "int8" and tokens <= _INT8_KERNEL_ROWS and self._int8_kernel_fits(tokens):
+            xb = x2.to(torch.bfloat16).contiguous()
+            if xb.data_ptr() % 32:
+                xb = xb.clone()  # a new tensor starts on a 64-byte boundary
+            y = torch.ops.aten._weight_int8pack_mm(xb, self.qweight, self.scales)
+        elif self.method == "int4" and self.uses_int4_kernel and tokens <= _INT4_KERNEL_ROWS:
             if self._kernel_weight is None:
                 self.prepare()
             assert self._kernel_weight is not None
             y = torch.ops.aten._weight_int4pack_mm_for_cpu(x2.to(torch.bfloat16).contiguous(), self._kernel_weight,
                                                             self.group_size, self.qparams)
         else:
-            y = F.linear(x2.to(self.compute_dtype), dequantize_int4(self.qweight, self.qparams, self.compute_dtype))
+            y = self._block_product(x2)
         if self.bias is not None:
             y = y + self.bias.to(y.dtype)
         return y.to(x.dtype).reshape(*shape[:-1], self.out_features)
@@ -328,8 +515,27 @@ def quantize_state_dict(state: dict[str, torch.Tensor], module_names: list[str],
     return out
 
 
-def prepare_quantized(model: nn.Module) -> None:
-    """Build the CPU kernel layouts of every int4 layer (call after loading the weights)."""
+@dataclass(frozen=True)
+class PreparedInt4:
+    """What :func:`prepare_quantized` did to a model's int4 layers."""
+
+    packed_layers: int  # layers given a packed copy for the int4 kernel
+    single_copy_layers: int  # of those, the layers whose block products read the packed copy
+    released_bytes: int  # memory of stored copies given back
+
+
+def prepare_quantized(model: nn.Module, *, release_stored: bool = False) -> PreparedInt4:
+    """Build the CPU kernel layouts of every int4 layer (call after loading the weights).
+
+    ``release_stored``: give back the memory of the stored copies that are no longer read (see
+    :meth:`QuantizedLinear.prepare`); only for weights just loaded from a file."""
+    packed = single = released = 0
     for module in model.modules():
-        if isinstance(module, QuantizedLinear):
-            module.prepare()
+        if isinstance(module, QuantizedLinear) and module.uses_int4_kernel:
+            already = module._kernel_weight is not None
+            released += module.prepare(release_stored=release_stored)
+            packed += 1
+            single += module.reads_packed_copy
+            if already and release_stored and module.reads_packed_copy:
+                released += release_file_pages(module.qweight)
+    return PreparedInt4(packed, single, released)

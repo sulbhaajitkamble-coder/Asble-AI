@@ -179,3 +179,18 @@ def test_index_must_match_the_shards(tmp_path: Path, tokenizer_json: bytes) -> N
     (src / "model.safetensors.index.json").write_text(json.dumps(index))
     with pytest.raises(CheckpointError, match="does not list"):
         import_hf_model(src, tmp_path / "x", name="t", source=SOURCE)
+
+
+def test_each_importer_records_its_converter_and_version(tmp_path: Path, tokenizer_json: bytes) -> None:
+    from foundation_model import __version__
+    from foundation_model.interop.converters import CONVERTERS
+
+    vocab = _vocab(tokenizer_json)
+    src = write_hf_dir(tmp_path / "hf", "qwen2", tokenizer_json, vocab)
+    new = import_hf_model(src, tmp_path / "new", name="tiny-qwen2", source=SOURCE)
+    old = import_qwen2(src, tmp_path / "old", name="tiny-qwen2", source=SOURCE)
+    int8 = import_hf_model(src, tmp_path / "int8", name="tiny-qwen2", source=SOURCE, quantization=QuantSpec("int8"))
+    for meta, name in ((new, "hf-import"), (old, "qwen2-import"), (int8, "hf-import")):
+        assert meta.training["converter"] == {"name": name, "version": CONVERTERS[name], "package_version": __version__}
+    on_disk = json.loads((tmp_path / "new" / "metadata.json").read_text(encoding="utf-8"))
+    assert on_disk["training"]["converter"]["name"] == "hf-import"

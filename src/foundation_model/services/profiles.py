@@ -301,7 +301,8 @@ def profile_report(profile: Profile, store: Store, host: Machine | None, *, loca
         if profile.adapter and entry.adapter is not None:
             status += f"; LoRA adapter trained by {entry.adapter.trained_by} ({entry.adapter.report})"
             report["adapter"] = {"title": entry.adapter.title, "trained_by": entry.adapter.trained_by,
-                                 "applies_to": "bf16 copies only", "report": entry.adapter.report}
+                                 "applies_to": "every copy of this model (int8 and int4 copies run it on approximated "
+                                               "weights; it was measured on bf16)", "report": entry.adapter.report}
         report["training_status"] = status
         report["context_max"] = entry.context
         if precision in entry.weights_bytes:

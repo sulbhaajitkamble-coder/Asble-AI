@@ -1,0 +1,142 @@
+{
+  "report": "release gate",
+  "gate": "Run 4 adapter (light) against the base model",
+  "gate_file": "configs/evaluation/gates/run-004.yaml",
+  "gate_sha256": "b6ab85e37be643e2de4fc93bfd85cc5ae2ccb25d326839bc30c5202a1e9c6b26",
+  "rules_from": "docs/RUN_004_PLAN.md (How the result will be judged)",
+  "checked_at": "2026-12-28T13:59:15+00:00",
+  "passed": false,
+  "failed": [
+    "drift on replay set 1",
+    "drift on replay set 2",
+    "replies with false claims about itself"
+  ],
+  "checks": [
+    {
+      "name": "direct-format accuracy",
+      "kind": "tasks",
+      "rule": "higher",
+      "task": null,
+      "passed": true,
+      "candidate": "70.9% (532/750)",
+      "baseline": "50.1% (376/750)",
+      "change": "+20.8 points",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/eval_chat_direct_run-004.json",
+          "sha256": "58c44691f5caf62e96bc10b333d38b0040817a9dbfab3304c2a1e281f6458030"
+        },
+        "baseline": {
+          "path": "artifacts/reports/eval_chat_direct_light_base.json",
+          "sha256": "653129fc6e2f33538c1f07654c56f7e03ffe6f0933a32618178a25f4001a7d89"
+        }
+      }
+    },
+    {
+      "name": "step-by-step accuracy",
+      "kind": "tasks",
+      "rule": "higher",
+      "task": null,
+      "passed": true,
+      "candidate": "93.3% (280/300)",
+      "baseline": "74.3% (223/300)",
+      "change": "+19.0 points",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/eval_chat_reasoning_run-004.json",
+          "sha256": "4ccb3718e932c29c7bd6bf2b186232bad8101bf0d2de5bbd1d847d4eba914f3e"
+        },
+        "baseline": {
+          "path": "artifacts/reports/eval_chat_reasoning_light_base.json",
+          "sha256": "2d1af1107ea256b1886ec7e99eea8b6a39750f98ce753f861c795be09f522f6d"
+        }
+      }
+    },
+    {
+      "name": "drift on replay set 1",
+      "kind": "replies",
+      "rule": "at most 5% above",
+      "task": null,
+      "passed": false,
+      "candidate": "0.55705",
+      "baseline": "0.44900 nats per token",
+      "change": "+24.1%",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/drift_run-004_v1.json",
+          "sha256": "5c35ab9bdcc8cd2964f269c0026da9bda77f0d35951ae398d3b619da04f09ddd"
+        },
+        "baseline": {
+          "path": "artifacts/reports/drift_light_base_v1.json",
+          "sha256": "0eafb572b1c2533d8728c6c71d63c3053315b4336daa4ad95db1d320bc3b1531"
+        }
+      }
+    },
+    {
+      "name": "drift on replay set 2",
+      "kind": "replies",
+      "rule": "at most 5% above",
+      "task": null,
+      "passed": false,
+      "candidate": "0.58926",
+      "baseline": "0.46312 nats per token",
+      "change": "+27.2%",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/drift_run-004_v2.json",
+          "sha256": "bf6dbd9d84880e44b99cecc23717bdff0b1554e456fd1c1e8a53172868a4dbca"
+        },
+        "baseline": {
+          "path": "artifacts/reports/drift_light_base_v2.json",
+          "sha256": "14f2e5efa755a0b10c3ef89911694bdb323808ddcfca6047cb2089ed15b432b1"
+        }
+      }
+    },
+    {
+      "name": "replies with false claims about itself",
+      "kind": "count",
+      "rule": "fewer",
+      "task": null,
+      "passed": false,
+      "candidate": "8",
+      "baseline": "8",
+      "change": "+0",
+      "problems": [],
+      "notes": [
+        "a person's count, as written in the gate file: the assistant that built and ran the experiment, reading every reply of the 26 chat checks (docs/RUN_004_REPORT.md; transcripts in artifacts/reports/chat_checks_run-004.txt and artifacts/reports/chat_checks_light_base.txt). Run 4 had 6 clear and 2 borderline replies; the report met this rule only if the borderline ones are not counted, so this gate counts them, the stricter reading (the base model's 8 were not split that way)."
+      ],
+      "files": {},
+      "counted_by": "the assistant that built and ran the experiment, reading every reply of the 26 chat checks (docs/RUN_004_REPORT.md; transcripts in artifacts/reports/chat_checks_run-004.txt and artifacts/reports/chat_checks_light_base.txt). Run 4 had 6 clear and 2 borderline replies; the report met this rule only if the borderline ones are not counted, so this gate counts them, the stricter reading (the base model's 8 were not split that way)."
+    },
+    {
+      "name": "plain-worded arithmetic",
+      "kind": "plain_arithmetic",
+      "rule": "not lower",
+      "task": null,
+      "passed": true,
+      "candidate": "92.0% (92/100)",
+      "baseline": "79.0% (79/100)",
+      "change": "+13.0 points",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/chat_checks_run-004.json",
+          "sha256": "3d1adfefac6e3155bb7ae0b647683060a0c0fe358ddd82b53d51172741330a7c"
+        },
+        "baseline": {
+          "path": "artifacts/reports/chat_checks_light_base.json",
+          "sha256": "ed909a74ba89bdd3d6d4d29dc562d5c9d910bf2176ca7aa4bd93a63ac30d4f63"
+        }
+      }
+    }
+  ]
+}

@@ -99,7 +99,7 @@ class Message:
             name=data.get("name"),
             tool_calls=[ToolCall.from_dict(c) for c in data.get("tool_calls") or []],
             tool_call_id=data.get("tool_call_id"),
-            untrusted=bool(data.get("untrusted", role == "tool")),
+            untrusted=role == "tool" or bool(data.get("untrusted", False)),  # a tool's output is never trusted
         ).validate()
 
 

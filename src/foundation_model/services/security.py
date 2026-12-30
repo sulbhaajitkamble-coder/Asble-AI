@@ -16,6 +16,7 @@ from foundation_model.services.paths import Home, PlatformError
 __all__ = ["audit"]
 
 KEY_MAX_AGE_DAYS = 180
+KEY_END_WARNING_DAYS = 7
 
 
 def _check(name: str, status: str, detail: str, fix: str = "") -> dict[str, str]:
@@ -79,7 +80,14 @@ def audit(home: Home) -> list[dict[str, str]]:
                 old.append(record.name)
         if old:
             results.append(_check("key age", "warn", f"older than {KEY_MAX_AGE_DAYS} days: {', '.join(old)}",
-                                  "create new keys and revoke the old ones"))
+                                  "replace each with: asble server keys rotate NAME"))
+        soon = sorted((r.expires_at, r.name) for r in active
+                      if r.expires_at and r.expires_at <= (now + _dt.timedelta(days=KEY_END_WARNING_DAYS))
+                      .strftime("%Y-%m-%dT%H:%M:%SZ"))
+        if soon:
+            results.append(_check("key end dates", "warn", f"ending within {KEY_END_WARNING_DAYS} days: "
+                                  + ", ".join(f"{name} ({when})" for when, name in soon),
+                                  "renew with: asble server keys rotate NAME --expires 90d"))
     for label, path in (("key file", home.keys_path), ("credentials folder", home.credentials_dir)):
         if path.exists():
             ok = _private(path) and all(_private(p) for p in path.rglob("*")) if path.is_dir() else _private(path)
@@ -119,6 +127,20 @@ def audit(home: Home) -> list[dict[str, str]]:
         results.append(_check("plugins", "fail", f"changed since you trusted them (not loaded): {', '.join(changed)}",
                               "review the code, then asble plugins trust NAME again"))
     elif plugins:
-        results.append(_check("plugins", "ok", f"{sum(p['status'] == 'trusted' for p in plugins)} trusted of "
-                              f"{len(plugins)}; untrusted plugins are never loaded"))
+        from foundation_model.services import sandbox
+
+        trusted = [p for p in plugins if p["status"] == "trusted"]
+        unsandboxed = [p["name"] for p in trusted if p.get("sandbox") is False]
+        status = sandbox.support()
+        detail = f"{len(trusted)} trusted of {len(plugins)}; untrusted plugins are never loaded"
+        if unsandboxed:
+            results.append(_check("plugins", "warn", f"{detail}; without a sandbox, with all your rights: "
+                                  f"{', '.join(unsandboxed)}", "trust them again without --no-sandbox, where they "
+                                  "can work in a sandbox"))
+        elif trusted and not status.available:
+            results.append(_check("plugins", "warn", f"{detail}; they do not run here: {status.describe()}",
+                                  "trust a plugin with --no-sandbox only if you would run its code as yourself"))
+        else:
+            results.append(_check("plugins", "ok", f"{detail}; trusted plugins run in a sandbox ("
+                                  f"{status.describe()})" if trusted else detail))
     return results

@@ -25,6 +25,7 @@ ASBLE_HOME/
                       metadata.json (where it came from: repository, revision, SHA-256 of every source
                       file, licence, who trained it, when it was imported, SHA-256 of the weights)
   adapter/            the Run 2 LoRA adapter for qwen2.5-1.5b (adapter_config.json, adapter.safetensors)
+  adapters/NAME/      an adapter published later for the model NAME (none is published yet)
   model/              the first installers' model folder (still read; same layout as models/NAME)
   downloads/          files being downloaded; once a model is converted into models/NAME, they are deleted
   settings.json       the default model; history (the chat's input history)
@@ -37,6 +38,7 @@ ASBLE_HOME/
   hub/favorites.json  models you marked              memory/  your documents, for asble memory
   sessions/           saved remote conversations     workspaces.json  folders trusted for coding mode
   backups/            backup archives                plugins/  plugins (loaded only once trusted)
+  plugin-data/        0700: each plugin's data folder, the one place its sandbox can always write
 ```
 
 ## See and check it
@@ -63,6 +65,10 @@ asble model registry
 `model registry` gives every installed model's record: the repository and revision it came from, the
 publisher, the licence, who trained the weights, the precision, the size, and the adapter. A third-party
 model is always shown as the publisher's. The only weights this project trained are the Run 2 adapter.
+It also names the converter that wrote each checkpoint and its version (`converter: hf-import version
+1`). When this code converts with a later version, because the stored layout, rounding or quantized
+format changed, the record says so and how to convert the model again; a checkpoint converted before
+versions were recorded says that none was recorded, since which version wrote it cannot be known.
 
 ```bash
 asble storage manifest --write

@@ -42,6 +42,7 @@ from foundation_model.generation.config import GenerationConfig
 from foundation_model.generation.stopping import FinishReason
 from foundation_model.generation.streaming import StreamChunk
 from foundation_model.runtime.inference import NOT_LOADED_MESSAGE, InferenceRuntime
+from foundation_model.safety.json_output import JsonStreamingRedactor, redact_json_text
 from foundation_model.safety.validators import (
     OutputPolicy,
     StreamingRedactor,
@@ -53,6 +54,7 @@ from foundation_model.serving.schemas import (
     CompletionRequest,
     DetokenizeRequest,
     TokenizeRequest,
+    reasoning_refusal,
 )
 from foundation_model.serving.settings import ServerSettings
 
@@ -158,13 +160,19 @@ class HostHeaderMiddleware:
         await send({"type": "http.response.body", "body": body})
 
 
+SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
+
+
 class SecurityHeadersMiddleware:
-    HEADERS = (
-        (b"x-content-type-options", b"nosniff"),
-        (b"x-frame-options", b"DENY"),
-        (b"referrer-policy", b"no-referrer"),
-        (b"cache-control", b"no-store"),
-    )
+    """Put :data:`SECURITY_HEADERS` on every HTTP response that passes through, once each (a header
+    of the same name that a route set is replaced).  Add it after every middleware that writes
+    refusals itself (an unknown host, a body over the limit), so it wraps them; one that only
+    watches answers, such as the Asble server's status counter, may wrap it.  Starlette
+    answers unexpected errors outside all middleware, so that handler adds the headers itself."""
+
+    HEADERS = tuple((name.lower().encode("latin-1"), value.encode("latin-1")) for name, value in SECURITY_HEADERS.items())
+    NAMES = frozenset(name for name, _value in HEADERS)
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -173,7 +181,8 @@ class SecurityHeadersMiddleware:
         async def send_with_headers(message: ASGIMessage) -> None:
             if message["type"] == "http.response.start":
                 message = dict(message)
-                message["headers"] = [*message.get("headers", []), *self.HEADERS]
+                kept = [(k, v) for k, v in message.get("headers", []) if bytes(k).lower() not in self.NAMES]
+                message["headers"] = [*kept, *self.HEADERS]
             await send(message)
 
         await self.app(scope, receive, send_with_headers if scope["type"] == "http" else send)
@@ -304,9 +313,9 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
 
         app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_methods=["GET", "POST"],
                            allow_headers=["authorization", "content-type"])
-    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
-    app.add_middleware(HostHeaderMiddleware, allowed_hosts=settings.effective_allowed_hosts())  # outermost
+    app.add_middleware(HostHeaderMiddleware, allowed_hosts=settings.effective_allowed_hosts())
+    app.add_middleware(SecurityHeadersMiddleware)  # outermost: its headers reach every refusal too
 
     # ---------------------------------------------------------------- errors
     @app.exception_handler(APIError)
@@ -326,7 +335,8 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
 
     @app.exception_handler(Exception)
     async def _unexpected(_request: Request, _exc: Exception) -> JSONResponse:
-        return JSONResponse(_error_body("internal server error", "server_error"), status_code=500)
+        return JSONResponse(_error_body("internal server error", "server_error"), status_code=500,
+                            headers=SECURITY_HEADERS)  # sent outside the middleware
 
     # ---------------------------------------------------------------- dependencies
     def require_auth(request: Request) -> None:
@@ -490,16 +500,29 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
     @app.post("/v1/chat/completions", dependencies=[Depends(require_auth)], response_model=None)
     async def chat_completions(req: ChatCompletionRequest) -> Any:
         check_model(req.model)
+        if req.tools:  # refused, never ignored: this server has no way to give the model tools
+            raise APIError(400, "tools are not taken by this single-model server; the Asble server (asble server start) "
+                                "describes tools to models trained to call them and returns their calls",
+                           code="unsupported_parameter")
         if not req.messages or len(req.messages) > settings.max_messages:
             raise APIError(400, f"messages must contain 1..{settings.max_messages} entries")
         messages = validate_conversation([Message.from_dict(m.model_dump(exclude_none=True)) for m in req.messages])
         for m in messages:
             check_text(m.content, f"{m.role} message")
         config = generation_config(req, req.max_completion_tokens if req.max_completion_tokens is not None else req.max_tokens)
+        json_mode, think = req.json_mode(), None
+        if json_mode:  # the answer can only be one JSON object (generation/json_mode.py)
+            problem = req.json_mode_problem()
+            if problem:
+                raise APIError(400, problem)
+            if getattr(runtime.template, "thinking", "none") == "always":
+                raise APIError(400, reasoning_refusal(runtime.model_name or "this model"), code="unsupported_parameter")
+            config, think = config.updated(json_object=True), False  # a hybrid model answers without reasoning
         if req.stream:
             head = envelope("chat.completion.chunk", "chatcmpl")
             first = {"sent": False}
-            redactor = StreamingRedactor(OutputPolicy())
+            redactor: StreamingRedactor | JsonStreamingRedactor = (
+                JsonStreamingRedactor(OutputPolicy()) if json_mode else StreamingRedactor(OutputPolicy()))
 
             def render(chunk: StreamChunk) -> list[dict[str, Any]]:
                 events = []
@@ -521,15 +544,20 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
                 return events
 
             admit()
-            return StreamingResponse(_stream_events(lambda: runtime.stream_chat(messages, config), render, release),
+            return StreamingResponse(_stream_events(lambda: runtime.stream_chat(messages, config, think=think), render,
+                                                    release),
                                      media_type="text/event-stream")
         admit()
         try:
-            result = await run_in_threadpool(runtime.chat, messages, config)
+            result = await run_in_threadpool(runtime.chat, messages, config, think=think)
         finally:
             release()
-        checked = validate_output_text(result.message.content, OutputPolicy())
-        content = checked.text if checked.text is not None else result.message.content
+        if json_mode:  # redacted inside the JSON's strings, so it stays JSON
+            content, findings = redact_json_text(result.message.content, OutputPolicy())
+        else:
+            checked = validate_output_text(result.message.content, OutputPolicy())
+            content = checked.text if checked.text is not None else result.message.content
+            findings = checked.findings
         message: dict[str, Any] = {"role": "assistant", "content": content}
         finish = _finish(result.generation.finish_reason)
         if result.message.tool_calls:
@@ -544,6 +572,6 @@ def create_app(runtime: InferenceRuntime, settings: ServerSettings | None = None
                 "fm_metadata": {**metadata(), "finish_detail": gen.finish_reason.value,
                                 "context": {"dropped_messages": result.fit.dropped_messages,
                                             "truncated_last_message": result.fit.truncated_last_message},
-                                "parse_errors": result.parsed.parse_errors, "output_findings": len(checked.findings)}}
+                                "parse_errors": result.parsed.parse_errors, "output_findings": len(findings)}}
 
     return app

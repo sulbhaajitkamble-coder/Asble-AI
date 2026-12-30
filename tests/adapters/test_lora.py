@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import io
 import json
+import math
+import sys
 from pathlib import Path
 
 import pytest
@@ -275,6 +277,16 @@ def test_preflight_measures_lora_without_updating_or_saving(tmp_path: Path) -> N
     assert report["trainable_parameters"] == attach_lora(tiny_model(), SMALL).num_parameters()
     assert report["trainable_parameters"] < report["parameters"]
     assert report["estimates"]["checkpoint_size_mib"] < 1
+    # For memory, the passes also ran on the training set's two largest micro-batches, found in one
+    # unshuffled pass over it, largest first.
+    spread, largest = report["micro_batch_input_tokens"], report["longest_micro_batches"]
+    assert spread["max"] >= spread["p90"] >= spread["median"] > 0 and spread["micro_batches"] >= 2
+    assert len(largest) == 2 and largest[0]["input_tokens"] == spread["max"] >= largest[1]["input_tokens"]
+    assert all(p["seconds"] > 0 and math.isfinite(p["loss"]) and p["width"] > 0 for p in largest)
+    if sys.platform.startswith("linux"):
+        assert report["estimates"]["peak_rss_gib_during_passes"] >= max(p["peak_rss_gib"] for p in largest) > 0
+    skipped = preflight(config, micro_batches=1, longest=0)
+    assert skipped["longest_micro_batches"] == [] and skipped["micro_batch_input_tokens"] is None
     assert not (tmp_path / "out").exists()
     assert training_runs_started() == 0
 
@@ -370,6 +382,34 @@ def test_loop_dry_run_writes_adapter_checkpoints_and_resumes(tmp_path: Path, mon
     assert training_runs_started() == 0
 
 
+
+def test_a_base_model_above_the_large_model_guard_is_trained_on_only_when_the_config_asks(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from foundation_model.architecture.model import language_model
+
+    config = _lora_config(tmp_path)  # writes the tiny base checkpoint
+    monkeypatch.setattr(language_model, "LARGE_MODEL_PARAMETER_THRESHOLD", 1000)  # which now counts as large
+    assert "allow_large_model" not in config.to_dict()  # unset, it is left out of the hash: old approvals still match
+    asked = _lora_config(tmp_path, allow_large_model=True)
+    assert asked.sha256() != config.sha256()  # an approval names the config, so it covers the choice
+    guard = "lora base checkpoint is within the large-model guard, or the run asks for it"
+    refused = validate_training_config(config)
+    check = {c.name: c for c in refused.checks}[guard]
+    assert not check.passed and "set allow_large_model: true" in check.detail and not refused.passed
+    assert {c.name: c for c in validate_training_config(asked).checks}[guard].passed
+    with pytest.raises(ConfigError, match="set allow_large_model: true in the run configuration"):
+        preflight(config, micro_batches=1)
+    with pytest.raises(ConfigError, match="set allow_large_model: true in the run configuration"):
+        _dry_run(monkeypatch, config)
+    # refused before any step: only the copy of the run's configuration and the record of its data were
+    # written, no checkpoint
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == [
+        "datasets.json", f"run_config.{config.sha256()[:12]}.json"]
+    assert preflight(asked, micro_batches=1)["weights_unchanged"] is True
+    summary = _dry_run(monkeypatch, _lora_config(tmp_path, allow_large_model=True, max_steps=2))
+    assert summary.steps_completed == 2 and training_runs_started() == 0
+
+
 # --------------------------------------------------------------------------- inference with an adapter
 def _trained_adapter(tmp_path: Path) -> tuple[Path, Path, torch.Tensor]:
     base = save_base(tmp_path / "base")
@@ -410,3 +450,19 @@ def test_chat_program_shows_the_adapter(tmp_path: Path) -> None:
     text = out.getvalue()
     assert "with adapter" in text and "Fine-tuned by this project: LoRA adapter unit-adapter (run unit, 3 steps" in text
     assert "model asble-debug+unit-adapter" in text
+
+
+def test_a_merged_copy_of_random_weights_stays_labelled_random(tmp_path: Path) -> None:
+    from foundation_model.adapters.merge import merge_adapter
+    from foundation_model.chat_cli import describe_origin
+
+    base, adapter, expected = _trained_adapter(tmp_path)
+    before = sha256_file(base / "model.pt")
+    meta = merge_adapter(base, adapter, tmp_path / "merged")
+    assert sha256_file(base / "model.pt") == before  # the .pt weights were mapped copy-on-write
+    merged = load_checkpoint(tmp_path / "merged")
+    assert torch.allclose(logits(merged.model), expected, atol=1e-5)
+    assert meta.status.value == "random_init" and not merged.metadata.status.is_trained
+    lines = describe_origin(meta)
+    assert lines[0] == "Weights status: random_init (not a trained assistant)."
+    assert "Fine-tuned by this project: LoRA adapter unit-adapter (run unit, 3 steps) merged into the weights." in lines

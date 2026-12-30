@@ -19,6 +19,7 @@ provenance:
   collected_at: ""
   authorized_for_training: false
   contains_personal_data: unknown
+  personal_data_reviewed_by: ""   # needed when contains_personal_data is yes: who reviewed it
 files:
   - path: data/example/part-0000.jsonl
     format: jsonl

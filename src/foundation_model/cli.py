@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -134,7 +135,8 @@ def _runtime(args: argparse.Namespace):  # type: ignore[no-untyped-def]
     from foundation_model.runtime.inference import InferenceRuntime
 
     if args.checkpoint:
-        return InferenceRuntime.from_checkpoint(args.checkpoint, device=args.device)
+        return InferenceRuntime.from_checkpoint(args.checkpoint, device=args.device,
+                                                allow_large_allocation=args.allow_large_model)
     if args.random_init:
         return InferenceRuntime.random_init(args.model_config, args.tokenizer, seed=args.init_seed, device=args.device)
     return None
@@ -243,14 +245,95 @@ def cmd_data_validate(args: argparse.Namespace) -> int:
     return 0 if not problems else 1
 
 
+def cmd_data_card(args: argparse.Namespace) -> int:
+    from foundation_model.data.data_card import data_card
+
+    card = data_card(args.manifest, max_records=args.max_records)
+    if not args.out:
+        print(card, end="")
+        return 0
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        print(f"{out} exists; refusing to overwrite (add --force to replace it)", file=sys.stderr)
+        return 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(card, encoding="utf-8")
+    print(f"Wrote {out}")
+    return 0
+
+
 def cmd_data_prepare(args: argparse.Namespace) -> int:
     from foundation_model.data.manifests import DatasetManifest
     from foundation_model.data.pipeline import PipelineConfig, prepare_dataset
 
     manifest = DatasetManifest.load(args.manifest)
-    report = prepare_dataset(manifest, _tokenizer(args.tokenizer), args.out,
-                             PipelineConfig(max_records=args.max_records), confirm=args.confirm)
+    config = PipelineConfig(max_records=args.max_records, drop_contaminated=not args.keep_contaminated)
+    if args.eval_set:
+        from foundation_model.data.overlap import load_eval_set
+
+        for path in args.eval_set:
+            eval_set = load_eval_set(path)
+            config.contamination_texts.extend(eval_set.texts)
+            config.contamination_sources.append({"path": eval_set.path, "sha256": eval_set.sha256,
+                                                 "examples": len(eval_set.texts),
+                                                 "skipped_as_training_data": eval_set.skipped})
+    report = prepare_dataset(manifest, _tokenizer(args.tokenizer), args.out, config, confirm=args.confirm)
     _print_json(report.to_dict())
+    return 0
+
+
+def cmd_data_overlap(args: argparse.Namespace) -> int:
+    from foundation_model.core.errors import DatasetError
+    from foundation_model.data.overlap import load_eval_set, overlap_report
+
+    if args.ngram < 1 or args.min_words < 1 or args.examples < 0 or not 0 < args.fail_share <= 1:
+        raise DatasetError("--ngram and --min-words must be at least 1, --examples at least 0, and --fail-share "
+                           "above 0 and at most 1")
+    if args.out and Path(args.out).exists():
+        raise DatasetError(f"{args.out} already exists; choose a new report file")
+    report = overlap_report(args.train, [load_eval_set(p) for p in args.eval_set], n=args.ngram,
+                            min_words=args.min_words, fail_share=args.fail_share, examples=args.examples)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _print_json(report)
+    found = sum(e["found_in_training"] for e in report["evaluation"])
+    whole = sum(e["found_whole"] for e in report["evaluation"])
+    partial = sum(e["partial_overlap"] for e in report["evaluation"])
+    note = (f"; {partial} more share some {args.ngram}-word runs with training text, below --fail-share "
+            f"{args.fail_share} (listed under partial)" if partial else "")
+    if found:
+        print(f"overlap: {found} evaluation example(s) appear in the training data, {whole} of them word for word "
+              f"({report['training_records_with_overlap']} training record(s)){note}", file=sys.stderr)
+        return 1
+    print(f"no evaluation example appears in the training data{note}", file=sys.stderr)
+    return 0
+
+
+def cmd_data_personal(args: argparse.Namespace) -> int:
+    from foundation_model.core.errors import DatasetError
+    from foundation_model.data.manifests import DatasetManifest
+    from foundation_model.data.personal_data import KINDS, scan_manifest
+
+    if args.examples < 0:
+        raise DatasetError("--examples must be 0 or more")
+    manifest = DatasetManifest.load(args.manifest)
+    problems = manifest.problems(check_files=True)
+    if problems:
+        raise DatasetError("manifest problems: " + "; ".join(problems))
+    scan = scan_manifest(manifest, max_records=args.max_records, examples=args.examples)
+    _print_json({"manifest": manifest.name, **scan.to_dict(),
+                 "contains_personal_data": manifest.provenance.contains_personal_data,
+                 "reviewed": manifest.personal_data_reviewed(), "looked_for": list(KINDS),
+                 "note": "a heuristic: it cannot find names or street addresses, and what it finds may be "
+                         "harmless; the owner reviews the records and decides"})
+    if scan.flagged:
+        kinds = ", ".join(f"{kind} {count}" for kind, count in sorted(scan.kinds.items()))
+        print(f"personal data: {scan.flagged} of {scan.records} records look like they contain some ({kinds}); "
+              "review the records listed under flagged_record_ids", file=sys.stderr)
+        return 1
+    print(f"no record of {scan.records} looks like it contains an email address, phone number, public IP "
+          "address, card number or IBAN", file=sys.stderr)
     return 0
 
 
@@ -349,6 +432,22 @@ def cmd_checkpoint_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_checkpoint_merge_adapter(args: argparse.Namespace) -> int:
+    from foundation_model.adapters.merge import merge_adapter
+    from foundation_model.app.pull import quant_spec
+    from foundation_model.core.config import sha256_file
+
+    meta = merge_adapter(args.base, args.adapter, args.dst, quantization=quant_spec(args.precision),
+                         allow_large_allocation=args.allow_large_model)
+    out = Path(args.dst)
+    _print_json({"path": str(out), "precision": args.precision, "weights_status": meta.weights_status,
+                 "weights_sha256": meta.weights_sha256, "base": args.base, "adapter": args.adapter,
+                 "base_weights_unchanged_note": "the base checkpoint and the adapter were only read",
+                 "size_mib": round(sum(f.stat().st_size for f in out.rglob("*") if f.is_file()) / 2**20, 2),
+                 "weights_file_sha256_checked": sha256_file(out / meta.weights_file) == meta.weights_sha256})
+    return 0
+
+
 def cmd_model_fetch_base(args: argparse.Namespace) -> int:
     from foundation_model.interop.base_model import download_plan, fetch_and_import
 
@@ -394,7 +493,8 @@ def _eval_tasks_chat(args: argparse.Namespace) -> int:
         print("error: --chat needs --checkpoint (a chat model)", file=sys.stderr)
         return 2
     _config, meta = read_checkpoint_metadata(args.checkpoint)
-    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype, adapter=args.adapter)
+    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype, adapter=args.adapter,
+                                               allow_large_allocation=args.allow_large_model)
     if getattr(runtime.template, "format_name", None) != "chatml":
         print("error: this checkpoint has no chat template; evaluate it without --chat", file=sys.stderr)
         return 2
@@ -411,7 +511,8 @@ def _eval_tasks_chat(args: argparse.Namespace) -> int:
                                           system_prompt(training.get("source_repo"), training.get("trained_by")))
     label = {"name": status.model_name, "checkpoint": args.checkpoint, "weights_status": status.weights_status,
              "weights_sha256": meta.weights_sha256, "parameters": model.num_parameters(),
-             "dtype": str(next(model.parameters()).dtype).replace("torch.", ""), "adapter": runtime.adapter}
+             "dtype": str(next(model.parameters()).dtype).replace("torch.", ""), "adapter": runtime.adapter,
+             "quantization": runtime.quantization}  # None for a model at its own precision
 
     def progress(done: int, total: int, seconds: float) -> None:
         print(f"  {done}/{total} questions, {seconds:.0f} s", file=sys.stderr, flush=True)
@@ -432,13 +533,37 @@ def _eval_tasks_chat(args: argparse.Namespace) -> int:
     print(f"{'overall':<20}{o['n']:>6}{o['accuracy']:>10.3f}{o['strict_accuracy']:>8.3f}   macro {o['macro_accuracy']:.3f} "
           f"(majority baseline macro {o['macro_majority_baseline']:.3f})")
     print(f"generated {g['generated_tokens']} tokens in {g['seconds']} s ({g['tokens_per_second']} tok/s); "
-          f"{g['replies_cut_at_max_new_tokens']} replies hit the length limit")
+          f"{g['replies_cut_at_max_new_tokens']} replies hit the length limit{_peak_memory_note(report)}")
     return 0
+
+
+def _peak_memory_note(report: dict[str, Any]) -> str:
+    """"; peak memory 9.1 GiB" from a report's environment, or "" where it was not recorded."""
+    peak = report.get("environment", {}).get("peak_memory_bytes") if isinstance(report.get("environment"), dict) else None
+    return f"; peak memory {peak / 2**30:.1f} GiB" if isinstance(peak, int) and peak > 0 else ""
+
+
+def cmd_eval_gate(args: argparse.Namespace) -> int:
+    from foundation_model.evaluation.gate import load_gate, render, run_gate
+
+    gate = load_gate(args.gate)
+    out = Path(args.out) if args.out else None
+    if out is not None and out.exists() and not args.force:
+        print(f"{out} exists; refusing to overwrite (add --force to replace it)", file=sys.stderr)
+        return 1
+    result = run_gate(gate)
+    print(render(result), end="")
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"Wrote {out}")
+    return 0 if result.passed else 1
 
 
 def cmd_eval_replies(args: argparse.Namespace) -> int:
     import torch
 
+    from foundation_model.architecture.cpu_math import math_environment
     from foundation_model.core.config import sha256_file
     from foundation_model.core.metadata import utc_now_iso
     from foundation_model.evaluation.reply_likelihood import load_conversations, reply_nll
@@ -446,18 +571,27 @@ def cmd_eval_replies(args: argparse.Namespace) -> int:
 
     if args.threads:
         torch.set_num_threads(args.threads)
-    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype, adapter=args.adapter)
+    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, dtype=args.dtype, adapter=args.adapter,
+                                               allow_large_allocation=args.allow_large_model)
     status = runtime.status()
     model = runtime.backend.model  # type: ignore[union-attr]
+    started = time.monotonic()
     result = reply_nll(model, runtime.template, load_conversations(args.records))
+    seconds = time.monotonic() - started
     report = {"report": "likelihood of recorded assistant replies (teacher forcing)", "created_at": utc_now_iso(),
               "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter,
-                        "dtype": str(next(model.parameters()).dtype).replace("torch.", "")},
-              "records_file": {"path": args.records, "sha256": sha256_file(args.records)}, **result}
+                        "dtype": str(next(model.parameters()).dtype).replace("torch.", ""),
+                        "quantization": runtime.quantization},
+              "records_file": {"path": args.records, "sha256": sha256_file(args.records)},
+              "environment": math_environment(),
+              "speed": {"seconds": round(seconds, 2),
+                        "reply_tokens_per_second": round(int(result["reply_tokens"]) / max(seconds, 1e-9), 1)},
+              **result}
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"model: {status.model_name}: {result['records']} replies, {result['reply_tokens']} tokens, "
-          f"NLL {result['nll_per_token']} nats/token (perplexity {result['perplexity']})")
+          f"NLL {result['nll_per_token']} nats/token (perplexity {result['perplexity']}); scored in "
+          f"{seconds:.1f} s{_peak_memory_note(report)}")
     return 0
 
 
@@ -482,7 +616,7 @@ def cmd_eval_tasks(args: argparse.Namespace) -> int:
         print("error: --adapter needs --chat (adapters are used with chat models)", file=sys.stderr)
         return 2
     if args.checkpoint:
-        loaded = load_checkpoint(args.checkpoint)
+        loaded = load_checkpoint(args.checkpoint, allow_large_allocation=args.allow_large_model)
         model, tokenizer = loaded.model, loaded.tokenizer or load_tokenizer("byte_level")
         label = {"name": served_model_id(model.config.name), "checkpoint": args.checkpoint,
                  "weights_status": loaded.metadata.status.value,
@@ -521,6 +655,13 @@ def _model_source_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--tokenizer", default="byte_level")
     p.add_argument("--init-seed", type=int, default=0)
     p.add_argument("--device", default="cpu")
+    _large_model_option(p)
+
+
+def _large_model_option(p: argparse.ArgumentParser) -> None:
+    from foundation_model.core.errors import ALLOW_LARGE_MODEL_HELP, ALLOW_LARGE_MODEL_OPTION
+
+    p.add_argument(ALLOW_LARGE_MODEL_OPTION, action="store_true", help=ALLOW_LARGE_MODEL_HELP)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -595,13 +736,46 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("manifest")
     p.add_argument("--verify-hashes", action="store_true")
     p.set_defaults(func=cmd_data_validate)
+    p = dsub.add_parser("card", help="a Markdown data card for a manifest: licence, provenance, review, counts read "
+                                     "from the files, hash and personal-data checks (reads only; quotes no record)")
+    p.add_argument("manifest")
+    p.add_argument("--out", help="write the card to this file (default: print it)")
+    p.add_argument("--force", action="store_true", help="with --out: replace an existing file")
+    p.add_argument("--max-records", type=int, help="read at most this many records (default: all)")
+    p.set_defaults(func=cmd_data_card)
     p = dsub.add_parser("prepare", help="filter/dedup/split/tokenize an AUTHORIZED manifest (needs --confirm)")
     p.add_argument("manifest")
     p.add_argument("--tokenizer", default="byte_level")
     p.add_argument("--out", required=True)
     p.add_argument("--max-records", type=int)
+    p.add_argument("--eval-set", action="append", default=[], metavar="FILE",
+                   help="evaluation set (.jsonl, .yaml, .txt) whose examples no record may contain (repeatable); "
+                        "see fm data overlap")
+    p.add_argument("--keep-contaminated", action="store_true",
+                   help="count records that contain an evaluation example but keep them")
     p.add_argument("--confirm", action="store_true")
     p.set_defaults(func=cmd_data_prepare)
+    p = dsub.add_parser("overlap", help="report which evaluation examples appear in training files (reads only; "
+                                        "exit 1 if any do)")
+    p.add_argument("train", nargs="+", help="training JSONL files (records with text or messages)")
+    p.add_argument("--eval-set", action="append", required=True, metavar="FILE",
+                   help="evaluation set: .jsonl (question, prompt, text or user turns), .yaml (question, prompt, "
+                        "text and document fields, top-level lists), .txt (blank-line separated); repeatable")
+    p.add_argument("--ngram", type=int, default=13, help="words per n-gram for long examples (default 13)")
+    p.add_argument("--min-words", type=int, default=3,
+                   help="shorter examples are too short to check; they are counted (default 3)")
+    p.add_argument("--fail-share", type=float, default=0.5,
+                   help="an example a training text does not contain whole counts as found when the text has this "
+                        "share of its n-grams (default 0.5)")
+    p.add_argument("--examples", type=int, default=3, help="matches to show per evaluation set (default 3)")
+    p.add_argument("--out", help="also write the report to this new JSON file")
+    p.set_defaults(func=cmd_data_overlap)
+    p = dsub.add_parser("personal-data", help="list the records that look like they contain personal data (reads "
+                                              "only; exit 1 if any do)")
+    p.add_argument("manifest")
+    p.add_argument("--max-records", type=int)
+    p.add_argument("--examples", type=int, default=50, help="flagged record ids to list (default 50)")
+    p.set_defaults(func=cmd_data_personal)
     p = dsub.add_parser("synth", help="generate the synthetic verifiable task dataset (local; never overwrites)")
     p.add_argument("--out", required=True)
     p.add_argument("--seed", type=int, default=1234)
@@ -646,6 +820,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--out", help="write the full JSON report here")
+    _large_model_option(p)
     p.set_defaults(func=cmd_eval_tasks)
 
     p = esub.add_parser("replies", help="likelihood of recorded assistant replies (drift check after fine-tuning)")
@@ -655,7 +830,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dtype", choices=["bfloat16", "float32"], help="weight dtype (default: as stored)")
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--out", help="write the full JSON report here")
+    _large_model_option(p)
     p.set_defaults(func=cmd_eval_replies)
+    p = esub.add_parser("gate", help="apply a release gate's rules to saved reports; exit 1 blocks the release "
+                                     "(reads reports only; see configs/evaluation/gates)")
+    p.add_argument("gate", help="gate file (YAML): checks, each a candidate and a baseline report and a rule")
+    p.add_argument("--out", help="also write the verdict to this JSON file")
+    p.add_argument("--force", action="store_true", help="with --out: replace an existing file")
+    p.set_defaults(func=cmd_eval_gate)
 
     ck = sub.add_parser("checkpoint", help="checkpoint utilities")
     csub = ck.add_subparsers(dest="checkpoint_command", required=True)
@@ -677,6 +859,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dst")
     p.add_argument("--dtype", choices=["float32", "bfloat16", "float16"])
     p.set_defaults(func=cmd_checkpoint_export)
+    p = csub.add_parser("merge-adapter", help="a NEW checkpoint with a trained LoRA adapter merged into a copy of "
+                                               "the weights it was trained on (the base and the adapter are only read)")
+    p.add_argument("base", help="the checkpoint the adapter was trained on")
+    p.add_argument("adapter", help="the adapter directory")
+    p.add_argument("dst", help="a new, empty directory for the merged copy")
+    p.add_argument("--precision", choices=["bf16", "int8", "int4"], default="bf16",
+                   help="how the merged linear layers are stored (int8 and int4 approximate them; default bf16)")
+    _large_model_option(p)
+    p.set_defaults(func=cmd_checkpoint_merge_adapter)
 
     md = sub.add_parser("model", help="the base model Asble runs on: pinned download, import and checks")
     msub = md.add_subparsers(dest="model_command", required=True)
@@ -711,10 +902,11 @@ def main(argv: list[str] | None = None) -> int:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
     except Exception as exc:  # concise error for CLI users
-        from foundation_model.core.errors import FoundationModelError
+        from foundation_model.core.errors import FoundationModelError, large_model_hint
 
         if isinstance(exc, FoundationModelError):
-            print(f"error: {exc}", file=sys.stderr)
+            text = large_model_hint(exc) if hasattr(args, "allow_large_model") else str(exc)
+            print(f"error: {text}", file=sys.stderr)
             return 1
         raise
 

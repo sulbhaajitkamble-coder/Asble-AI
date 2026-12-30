@@ -22,11 +22,11 @@ Admin model load and unload | Let an admin key load or unload a model through th
 Server settings file | Validate and store host, port, limits and labels in server.json | Settings survive updates and are checked before use | | S | Refuses a public bind unless allow_public_bind is set | P0 | `asble server config --set` saves only valid values | I
 Health endpoint | Answer /health without a key | systemd, proxies and clients can check that the server is up | | S | Open endpoint, so it must stay free of private detail | P0 | /health answers 200 without a key | I
 Request IDs | Give every response an X-Request-ID header | An error can be matched to its log line | services/audit.py | S | IDs carry no user data | P1 | Every response carries X-Request-ID | I
-Stop on client disconnect | Stop writing an answer when the client goes away | The CPU is freed for the next request | generation streaming | M | Limits work wasted on abandoned requests | P1 | Closing a stream stops generation within one token | N
+Stop on client disconnect | Stop writing an answer when the client goes away | The CPU is freed for the next request | generation streaming | M | Limits work wasted on abandoned requests | P1 | Closing a stream stops generation within one token | I
 Batched answers | Answer several requests together with the batch scheduler | More throughput when several clients ask at once | runtime/batching.py | L | Needs a memory budget per request | P2 | Two concurrent requests finish sooner than one after the other, measured on the VPS | P
-Idle unload | Unload the model after a period without requests | Frees memory for the other services on the VPS | services/manager.py | S | | P2 | After the idle time memory falls, and the next request loads the model again | N
-Readiness endpoint | Report whether a model is loaded and ready, apart from liveness | Proxies send traffic only to a ready server | | S | Needs no key, so it reveals only ready or not ready | P2 | /ready answers 503 until a model is loaded | N
-Graceful shutdown | Close open streams cleanly when the service stops | Clients see a clear error instead of a cut connection | systemd unit | M | | P2 | On SIGTERM open streams end with an error event before TimeoutStopSec | N
+Idle unload | Unload the model after a period without requests | Frees memory for the other services on the VPS | services/manager.py | S | | P2 | After the idle time memory falls, and the next request loads the model again | I
+Readiness endpoint | Report whether a model is loaded and ready, apart from liveness | Proxies send traffic only to a ready server | | S | Needs no key, so it reveals only ready or not ready | P2 | /ready answers 503 until a model is loaded | I
+Graceful shutdown | Close open streams cleanly when the service stops | Clients see a clear error instead of a cut connection | systemd unit | M | | P2 | On SIGTERM open streams end with an error event before TimeoutStopSec | I
 Settings reload | Apply changed limits without a restart | Fewer interruptions on a busy server | | M | A reload must validate everything again | P3 | A changed requests_per_minute applies without a restart | N
 Several server instances | Run two servers on different ports for different profiles | Keep a coding server apart from a chat server | DEPLOY | M | Each instance needs its own keys and memory limit | P3 | Two units run side by side without sharing state by accident | N
 
@@ -37,6 +37,8 @@ systemd service | Run the server as asble-server.service | Restarts after failur
 Service user | Run the server as the no-login system user asble | A compromised server process cannot act as root | | S | The program stays root's; only the state belongs to asble | P0 | The process runs as asble and cannot write the program files | P
 Service memory limit | Cap the service's memory, three quarters of the machine by default | A large model cannot push other services out | | S | No swap for the service | P0 | The unit carries MemoryMax, and --memory-max changes it | P
 Read-only VPS audit | List ports, firewall, services, containers, memory and disk | Know what runs before installing anything | services/vps.py | S | Reads only and changes nothing | P0 | `asble vps audit` runs and changes nothing | I
+One-command setup from the computer | `asble vps setup ADDRESS` looks at the server over SSH, shows the plan, asks, then installs this computer's code there and tests it | The owner gives the server's address and nothing else | services/vps_setup.py, deploy/remote_setup.sh | L | The system's OpenSSH reads the password; the API key comes back over SSH and is never shown; no firewall or other service is touched | P0 | `asble vps setup` sets up a real VPS and answers a question through the tunnel | P
+Plan before changes | The setup shows what it found, the profile that fits and every change, and changes nothing without a yes | No surprise on a server that runs other things | services/vps_setup.py | M | Refuses folders, units and users it did not make | P0 | A declined plan leaves the server as it was | I
 Port check before install | Refuse a port that is already in use | Never collides with an existing service | | S | | P0 | The installer stops when 127.0.0.1:8000 is taken | P
 Protection of existing units | Refuse to overwrite a unit file that Asble did not write | Other services are never replaced | | S | | P0 | An unknown asble-server.service stops the installer with nothing changed | P
 Service removal | `--remove-server` stops and removes the service and keeps the data | Leave the server without losing models or keys | | S | | P1 | After removal there is no unit, and /opt/asble is intact | P
@@ -45,10 +47,10 @@ Caddy example | Document a minimal Caddy setup for servers where ports 80 and 44
 SSH tunnel as the default | Document the tunnel as the way to connect | Nothing new is exposed to the internet | docs/VPS_DEPLOYMENT.md | S | Uses the owner's own SSH access | P0 | A client connects through the tunnel by following the guide on a real VPS | P
 Server log command | `asble server logs` shows recent log lines | Diagnose problems without hunting for files | | S | Logs never hold prompt text | P1 | Shows the last lines of the server log | I
 Server status command | `asble server status` shows whether it answers, the profile, models, keys, routing and usage | One command to check the server | | S | Needs local access to the server's home | P0 | The output matches the server's state | I
-Swap warning | Warn when a model would only fit with swap | Avoids answers that crawl | app/system.py | S | | P2 | `asble doctor` warns when a model needs swap | N
-Security updates check | Report whether automatic security updates are on | The server stays patched | services/vps.py | S | Read-only | P2 | `asble vps audit` shows the setting | N
-Disk space warning | Warn when the model store's disk is nearly full | Downloads and logs do not fail without warning | MONITOR | S | | P2 | A warning appears below 10% free space | N
-Clock check | Report whether the clock is synchronised | Valid certificates and correct usage months | services/vps.py | S | | P3 | `asble vps audit` shows the time synchronisation state | N
+Swap warning | Warn when a model would only fit with swap | Avoids answers that crawl | app/system.py | S | | P2 | `asble doctor` warns when a model needs swap | I
+Security updates check | Report whether automatic security updates are on | The server stays patched | services/vps.py | S | Read-only | P2 | `asble vps audit` shows the setting | I
+Disk space warning | Warn when the model store's disk is nearly full | Downloads and logs do not fail without warning | MONITOR | S | | P2 | A warning appears below 10% free space | I
+Clock check | Report whether the clock is synchronised | Valid certificates and correct usage months | services/vps.py | S | | P3 | `asble vps audit` shows the time synchronisation state | I
 Uninstall that keeps data | `--uninstall` removes the program, service and command and keeps the data | Installs can be undone | | S | Data is kept unless the owner deletes it | P0 | After uninstall the command is gone and the data remains | P
 
 == REGISTRY: Model registry and storage
@@ -66,9 +68,9 @@ Licence next to the weights | Keep each model's licence in its folder | Licence 
 Delete with confirmation | `asble rm` asks unless --yes is given | No accidental loss | | S | | P1 | rm without a terminal and without --yes refuses | I
 Moving the store | Document moving ASBLE_HOME to another disk | Use a larger disk | docs/MODEL_STORAGE.md | S | File permissions must stay private | P2 | A moved home works after setting ASBLE_HOME, tested on a real disk | P
 Shared identical files | Store identical tokenizer files once | Saves disk | | M | | P3 | Two models share one file by hash | N
-Clean-up of partial downloads | Remove unfinished downloads | Recovers disk | | S | Must never touch a complete model | P2 | `asble storage clean` removes only unfinished files | N
+Clean-up of partial downloads | Remove unfinished downloads | Recovers disk | | S | Must never touch a complete model | P2 | `asble storage clean` removes only unfinished files | I
 Registry as JSON | Print the registry as JSON | Audit installed models with other tools | | S | | P2 | `asble model registry --json` prints valid JSON | I
-Engine compatibility record | Record the runtime, whether the model fits, and the converter's version | Detect models that need converting again | | S | | P1 | The registry shows the converter version for each model (runtime and fit are shown today) | P
+Engine compatibility record | Record the runtime, whether the model fits, and the converter's version | Detect models that need converting again | | S | | P1 | The registry shows the converter version for each model, with runtime and fit | I
 Signed metadata | Sign each model's metadata | Weight labels cannot be forged by editing a file | | M | Needs key management | P2 | Editing metadata.json makes verification fail | N
 Model notes | Let the owner attach a note to a model | Remember why it was installed | | S | | P3 | `asble model note NAME TEXT` is stored in the registry | N
 
@@ -85,12 +87,12 @@ Cache with expiry | Keep Hub answers for an hour | Fewer requests, and short off
 Refresh on demand | --refresh skips the cache | Fresh results when needed | | S | | P3 | --refresh always makes a request | I
 Compatibility check | Compare a model's architecture and files with the importers | Never assume a model will load | interop/ | M | | P0 | Unsupported architectures are labelled unsupported | I
 From Hub to catalog | Turn an inspected model into a pinned catalog entry after review | More models without blind downloads | REGISTRY | L | The owner reviews licence, size and files | P2 | A reviewed model gets pinned hashes and a catalog entry | N
-Licence filter | Filter results by licence | Find models the owner may use | | S | | P2 | --license apache-2.0 returns only Apache-2.0 models | N
-Size filter | Filter results by parameters or file size | Find models that fit the VPS | | S | | P2 | --max-size 4GB returns only smaller models | N
+Licence filter | Filter results by licence | Find models the owner may use | | S | | P2 | --license apache-2.0 returns only Apache-2.0 models | I
+Size filter | Filter results by parameters or file size | Find models that fit the VPS | | S | | P2 | --max-size 4GB returns only smaller models | I
 Gated model notice | Mark models that require accepting terms first | No failed downloads | | S | | P2 | Gated models are marked in lists and in inspect | I
 Model card summary | Show the start of a model's card | Know what a model is for | | S | Card text is untrusted content | P3 | `asble hub inspect` shows the card's first paragraph | N
 Mirror support | Use HF_ENDPOINT for a mirror | Works where huggingface.co is blocked | | S | Pinned hashes are still checked | P2 | A pull works from a real mirror | P
-Back-off on Hub rate limits | Wait and retry when the Hub answers 429 (today a 429 gives a clear message) | A polite client | | S | | P2 | A 429 is retried after the time the Hub asks for | N
+Back-off on Hub rate limits | Wait and retry when the Hub answers 429 (today a 429 gives a clear message) | A polite client | | S | | P2 | A 429 is retried after the time the Hub asks for | I
 Hub token for private models | Use a token for private or gated models | Reach the owner's private repositories | | M | The token stays in credentials/ and goes only to the Hub | P3 | A private repository lists with a token and never without | N
 
 == ENGINE: Inference engine
@@ -106,14 +108,14 @@ Chat templates | ChatML, Qwen3 thinking and DeepSeek-R1 formats | Each model is 
 Prompt reuse between turns | Keep the previous turn's cache and read only new tokens | Faster follow-up answers | | M | | P1 | Reused and fresh prompts give the same tokens (tested) | I
 Reasoning display | Show a model's thinking dimmed, then fold it | Readable answers from reasoning models | app/render.py | S | | P2 | `/think show` shows the last reasoning again | I
 LoRA adapter at inference | Apply an adapter beside the original weights | The original model is never changed | adapters/ | M | | P0 | Answers with and without the adapter are both available | I
-Merged adapter copy | Merge an adapter into a separate copy of the weights | A faster PRO profile | adapters/ | M | The original checkpoint is never overwritten | P1 | The merged copy matches the unmerged answers and writes faster | P
-Speculative decoding | Draft with a small model and check with a large one | Faster answers from larger models | | L | | P2 | Same output as normal decoding, measured faster | N
+Merged adapter copy | Merge an adapter into a separate copy of the weights | A faster PRO profile | adapters/ | M | The original checkpoint is never overwritten: `fm checkpoint merge-adapter` only reads the base and the adapter and writes a new directory; tested on tiny models, not yet timed on real weights | P1 | The merged copy matches the unmerged answers and writes faster | P
+Speculative decoding | Draft with a small model and check with a large one | Faster answers from larger models | | L | | P2 | Same output as normal decoding, measured faster | P
 Beam search | Search several continuations | Better answers for some tasks | | M | | P3 | Beam search returns the highest-scoring sequence (tested) | N
 Prefix caching across requests | Reuse the cache for a shared system prompt | Faster first tokens for every client | | L | Caches must never mix two users' text | P2 | A repeated system prompt is read once | N
 Sliding-window cache trimming | Keep only the window for local attention layers | Less memory for long conversations | | M | | P2 | Memory stays flat past the window length | N
 Paged cache memory | Allocate the cache in pages | Many conversations in little memory | runtime/ | XL | | P3 | Memory grows with used tokens only | N
 More architectures | Import Gemma, Mistral and Phi models | A wider choice | interop/ | L | Each needs reference tests | P2 | Each new architecture matches a reference implementation | N
-Tool-call parsing | Read tool calls in a model's output | A precondition for tool use | TOOLS | M | A parsed call still needs the owner's approval | P2 | Calls in the model's own format are parsed (tested) | N
+Tool-call parsing | Read tool calls in a model's output | A precondition for tool use | TOOLS | M | A parsed call still needs the owner's approval | P2 | Calls in the model's own format are parsed (tested) | I
 
 == PERF: Performance and quantization
 deps: architecture/quantization.py, runtime/
@@ -123,18 +125,19 @@ int4 weights | Store linear layers in 4 bits | Even larger models fit | | L | | 
 Automatic precision | Choose bf16, int8 or int4 from free memory | MAX works on an 8 GB VPS | services/profiles.py | S | | P0 | The chosen precision fits in free memory | I
 Thread setting | Use all cores or a set number | Leave room for other services | | S | | P2 | --threads 2 uses two cores | I
 Benchmark command | `asble bench` measures reading and writing speed | Real figures for this machine | | S | | P1 | Prints tokens per second for reading and writing | I
-Faster int8 prompt reading | Read prompts in int8 as fast as in bf16 | Long prompts on int8 models | | L | | P1 | int8 reads at least 80% as fast as bf16 | N
-int4 using less memory than int8 | Keep int4 peak memory below int8's | Room for longer conversations | | M | | P1 | int4 peak memory is measured below int8 | N
+Faster int8 prompt reading | Read prompts in int8 as fast as in bf16 | Long prompts on int8 models | | L | | P1 | int8 reads at least 80% as fast as bf16 | I
+int4 using less memory than int8 | Keep int4 peak memory below int8's | Room for longer conversations | | M | | P1 | int4 peak memory is measured below int8 | I
 Cache quantization | Store the key-value cache in 8 bits | Longer conversations in the same memory | | L | | P2 | Memory per token halves with small quality loss, measured | N
 Compiled models | Use torch.compile for decoding | Faster answers | | M | | P3 | Measured faster on the VPS with the same output | P
 Chunked prompt reading | Read long prompts in chunks with progress | Long files without a frozen screen | | S | | P1 | Progress shows while a long prompt is read | I
-Benchmark history | Save benchmark results per machine | Compare machines and versions | | S | Holds no prompt text | P1 | `asble bench --save` keeps a record | N
-Memory estimate check | Compare estimated with measured memory on every benchmark | Trustworthy fit decisions | app/system.py | S | | P2 | The benchmark prints estimate and measurement side by side | N
+Benchmark history | Save benchmark results per machine | Compare machines and versions | app/benchmarks.py | S | Holds no prompt text | P1 | `asble bench --save` keeps a record | I
+Memory estimate check | Compare estimated with measured memory on every benchmark | Trustworthy fit decisions | app/system.py | S | | P2 | The benchmark prints estimate and measurement side by side | I
 Export to other runtimes | Export weights to GGUF or ONNX | Use the same models elsewhere | | XL | Licence terms travel with the weights | P3 | An exported model loads in another runtime | N
-CPU feature report | Show AVX2, AVX-512 and AMX support | Explains speed differences between machines | app/system.py | S | | P3 | `asble doctor` lists the CPU's vector features | N
+CPU feature report | Show AVX2, AVX-512 and AMX support | Explains speed differences between machines | app/system.py | S | | P3 | `asble doctor` lists the CPU's vector features | I
 One tensor at a time conversion | Convert weights tensor by tensor | Converting needs little memory | interop/ | M | | P0 | Conversion reads and writes one tensor at a time | I
 VPS speed figures | Measure LIGHT, PRO and MAX on the 2-vCPU VPS | Honest expectations for the owner | DEPLOY | S | | P0 | Figures from the VPS itself are in the docs | N
 Start-up time | Measure and shorten model load time | Faster restarts | | M | | P2 | Load time is printed and tracked | N
+bf16 math without AMX | Compute long bf16 products in float32 blocks on CPUs without native bf16 math | Prompts read 2-3 times faster on such CPUs | architecture/cpu_math.py | M | | P1 | Results within bf16 rounding (tested) and reading measured faster on a CPU without AMX | I
 
 == PROFILES: Product profiles
 deps: services/profiles.py
@@ -153,8 +156,8 @@ Profile validation | Refuse unknown models and options | No broken profiles | | 
 Fits-now check | Say whether a profile fits in free memory now | No surprise failures | services/manager.py | S | | P1 | `asble profile show` says fits or does not fit | I
 Profile export and import | Share a profile as a file | Move profiles between servers | | S | Imported profiles are validated like new ones | P3 | An exported profile imports on another server | N
 Default profile per key | Give each API key its own default profile | Different devices get different defaults | AUTH | M | | P3 | Requests from that key use its profile | N
-Notice when the model changes | Tell the user when the model differs from the previous turn | The model never changes silently during a task | REMOTE | S | | P1 | The chat prints a notice when the answering model changes (today it names a fallback only) | P
-Measured figures per profile | Show this server's measured speed for each profile | Choose a profile from real numbers | PERF | S | | P2 | `asble profile list` shows the last measured speed | N
+Notice when the model changes | Tell the user when the model differs from the previous turn | The model never changes silently during a task | REMOTE | S | | P1 | The chat prints a notice when the answering model changes | I
+Measured figures per profile | Show this server's measured speed for each profile | Choose a profile from real numbers | PERF | S | | P2 | `asble profile list` shows the last measured speed | I
 Reasoning model in a profile | Let MAX send hard questions to a thinking model | Better step-by-step answers | | M | | P3 | A reasoning question goes to the thinking model when installed | N
 
 == ROUTER: Routing
@@ -176,7 +179,7 @@ Routing explanation in the API | Return a routing explanation without generating
 Model-based classifier | Classify questions with a small model instead of keywords | Better task detection | | L | Must be labelled a model, measured and optional | P3 | The classifier beats the keyword rules on a labelled set | N
 Routing by speed | Prefer the faster model when quality is equal | Shorter waits | PERF | M | | P3 | Measured waits fall with the same answer quality | N
 Routing by load | Send requests elsewhere when the server is busy | Fewer 429 answers | | M | Must not send text outside without consent | P3 | Under load, requests go to an allowed alternative | N
-Private conversations | Mark a conversation as never external | Sensitive work stays on the server | REMOTE | S | | P1 | A private conversation is never routed outside, even with routing on | N
+Private conversations | Mark a conversation as never external | Sensitive work stays on the server | REMOTE | S | | P1 | A private conversation is never routed outside, even with routing on | I
 
 == PROVIDERS: External providers and budgets
 deps: services/providers.py, services/usage.py
@@ -185,18 +188,18 @@ Hugging Face Inference Providers | Send requests to HF providers | Bigger models
 OpenAI-compatible endpoints | Send requests to a dedicated endpoint | Use a private GPU endpoint | | M | | P2 | A request to an endpoint is labelled with its name | P
 Tokens kept private | Keep provider tokens in 0600 files | Tokens never leak into logs or settings | services/paths.py | S | | P0 | Tokens are never printed or stored in providers.json | I
 Allowed provider list | Only listed providers may be used | No unknown destinations | | S | | P0 | An unlisted provider is refused | I
-Cost estimates | Estimate the cost before sending | Budgets can be enforced | | M | | P0 | Each external request records its estimate | P
+Cost estimates | Estimate the cost before sending | Budgets can be enforced | | M | | P0 | Each external request records its estimate | I
 Usage ledger with costs | Record counts and costs per request | Spending is visible | services/usage.py | S | No prompt text recorded | P0 | `asble server usage` shows the month's spending | I
 Billable label | Mark external answers as billable | The user knows when money is spent | | S | | P0 | External answers say billable | I
-Privacy notice | Say plainly that text was sent to a provider | Informed consent | REMOTE | S | | P0 | Every external answer names the provider | P
+Privacy notice | Say plainly that text was sent to a provider | Informed consent | REMOTE | S | | P0 | Every external answer names the provider | I
 Live provider test | Send one small budgeted request to each provider kind | Check costs against the provider's bill | owner approval | S | Spends money; needs approval | P1 | Recorded cost matches the provider's bill | N
-Provider health check | Check whether a provider answers before routing | Fewer failed requests | | S | | P2 | An unreachable provider is skipped with a reason | N
-Price updates | Keep the price table current | Accurate budgets | | S | | P2 | Prices carry the date they were checked | N
-Budget per provider | Separate budgets for each provider | Finer spending control | | S | | P3 | A provider over its own budget is refused | N
-Retry with back-off | Retry provider errors 429 and 5xx with back-off | Fewer failures | | S | Retries must respect the budget | P2 | A 503 is retried once, within budget | N
+Provider health check | Check whether a provider answers before routing | Fewer failed requests | | S | | P2 | An unreachable provider is skipped with a reason | I
+Price updates | Keep the price table current | Accurate budgets | | S | | P2 | Prices carry the date they were checked | I
+Budget per provider | Separate budgets for each provider | Finer spending control | | S | | P3 | A provider over its own budget is refused | I
+Retry with back-off | Retry provider errors 429 and 5xx with back-off | Fewer failures | | S | Retries must respect the budget | P2 | A 503 is retried once, within budget | I
 Endpoint guide | Document dedicated endpoints | Owners can add their own | docs/INFERENCE_PROVIDERS.md | S | | P2 | The guide covers adding and removing an endpoint | I
 External label in the API | Route information says location external | Clients can show it | API | S | | P0 | asble.route.location is external for provider answers | I
-Spending report | Show the month's spending by provider | Know where money goes | | S | | P2 | `asble server usage` groups costs by provider | P
+Spending report | Show the month's spending by provider | Know where money goes | | S | | P2 | `asble server usage` groups costs by provider | I
 Bring your own key per request | Let a client send its own provider token | Users pay for their own use | | M | Tokens in transit must never be logged | P3 | A request with its own token is billed to that token | N
 
 == API: HTTP API
@@ -215,10 +218,10 @@ OpenAPI schema | `asble api openapi` prints the schema | Clients can be generate
 OpenAI-style errors | Errors in the OpenAI format with a code | Clients handle errors | | S | Errors reveal no internals | P0 | Each error has type, code and message | I
 Log probabilities | Return token log probabilities | Tools and evaluation | ENGINE | M | | P3 | logprobs returns values for each token | N
 Several answers per request | Support n greater than 1 | Compare answers | ENGINE | M | Limited by the generation time limit | P3 | n=2 returns two answers | N
-JSON output mode | response_format json_object | Structured output for programs | ENGINE | L | Output is still untrusted text | P2 | Answers parse as JSON | N
+JSON output mode | response_format json_object | Structured output for programs | ENGINE | L | Output is still untrusted text | P2 | Answers parse as JSON | I
 Embeddings | POST /v1/embeddings | Retrieval with the server's models | MEMORY | L | | P3 | Returns vectors for input texts | N
-Tool calling | tools and tool_choice in chat requests | Models can ask for tools | TOOLS | L | Every call needs approval; nothing runs automatically | P2 | A tool call is returned, not executed | N
-Versioning policy | Document what changes break clients | Clients upgrade safely | docs/API_GUIDE.md | S | | P2 | The guide states the compatibility promise | N
+Tool calling | tools and tool_choice in chat requests | Models can ask for tools | TOOLS | L | Every call needs approval; nothing runs automatically | P2 | A tool call is returned, not executed | I
+Versioning policy | Document what changes break clients | Clients upgrade safely | docs/API_GUIDE.md | S | | P2 | The guide states the compatibility promise | I
 Background jobs | Submit long requests and fetch the result later | Long answers without an open connection | | M | Results belong to the key that asked | P3 | A job id returns the finished answer | N
 
 == AUTH: Authentication and API keys
@@ -234,13 +237,13 @@ Key shown once | A new key is printed once or written to a private file | Keys d
 Key age warning | Warn about keys older than the limit | Old keys get replaced | services/security.py | S | | P2 | `asble security audit` warns about old keys | I
 Failed-key limit | Block a client after ten failed keys a minute | Slows guessing | | S | | P0 | The eleventh failure gets 429 | I
 Requests per key | Limit each key's requests per minute | One device cannot starve the others | | S | | P0 | The 31st request in a minute gets 429 | I
-Key rotation | Replace a key and revoke the old one in one step | Regular rotation is easy | | S | | P2 | `asble server keys rotate NAME` prints the new key once | N
-Key expiry | Give a key an end date | Temporary access | | S | | P2 | An expired key gets 401 | N
+Key rotation | Replace a key and revoke the old one in one step | Regular rotation is easy | | S | | P2 | `asble server keys rotate NAME` prints the new key once | I
+Key expiry | Give a key an end date | Temporary access | | S | | P2 | An expired key gets 401 | I
 Models per key | Limit a key to some models or profiles | Shared servers with different rights | PROFILES | M | | P3 | A key gets 403 for a model it may not use | N
 Monthly quota per key | Limit tokens per key per month | Fair use on a shared server | services/usage.py | M | | P3 | A key over quota gets 429 with the reason | N
 Client certificates | Mutual TLS as a second factor | Stolen keys alone are not enough | DEPLOY | L | Certificate handling must be documented | P3 | Requests without a valid certificate are refused | N
 Web sign-in | Sign-in for a future web app | People use the web app without pasting keys | WEB | L | Sessions, CSRF and logout needed | P3 | A browser session works and expires | N
-Key last used | Show when each key was last used | Spot unused or stolen keys | services/usage.py | S | | P2 | `asble server keys list` shows the last use | N
+Key last used | Show when each key was last used | Spot unused or stolen keys | services/usage.py | S | | P2 | `asble server keys list` shows the last use | I
 
 == SECURITY: Security hardening
 deps: services/api.py, services/security.py
@@ -255,13 +258,13 @@ No public bind by default | Refuse a non-loopback address unless allowed | The s
 Service hardening | systemd options that confine the service | A compromised process can do little | DEPLOY | M | | P0 | `systemd-analyze security asble-server` rates the unit well on a real VPS | P
 Installation audit | `asble security audit` checks settings, files, keys and routing | Mistakes are found early | | M | | P0 | The audit flags a world-readable key file | I
 Dynamic scan of the API | Run a DAST scanner against the running server | Finds web vulnerabilities | | M | Run only against the owner's own server | P1 | A scan report with findings fixed or explained | N
-Dependency audit | Check Python dependencies for known vulnerabilities | Known holes are fixed | pyproject.toml | S | | P1 | A dependency audit runs in CI and passes | N
+Dependency audit | Check Python dependencies for known vulnerabilities | Known holes are fixed | pyproject.toml | S | `asble security deps` runs on demand; there is no CI yet | P1 | A dependency audit runs in CI and passes | P
 Locked dependencies | Pin exact versions with hashes for the server | Reproducible, tamper-resistant installs | INSTALL | M | | P1 | The server installs from a hash-pinned lock file | N
 Installer checksums | Publish checksums of the install scripts | Owners can check what they run | INSTALL | S | | P2 | A published checksum matches the script | N
-Longer blocks for repeated failures | Block addresses that keep failing for longer | Slows persistent attackers | services/ratelimit.py | S | | P2 | Repeated failures over 10 minutes block for an hour | N
+Longer blocks for repeated failures | Block addresses that keep failing for longer | Slows persistent attackers | services/ratelimit.py | S | | P2 | Repeated failures over 10 minutes block for an hour | I
 Security contact | A published way to report vulnerabilities | Problems reach the owner | docs/SECURITY.md | S | | P1 | SECURITY.md names a contact | N
-Secret scanning | Check commits for secrets before they are pushed | Keys never reach the repository | | S | | P1 | A commit with a key is refused by a hook | N
-Security headers | Send no-sniff and frame-deny headers on every response | Safer if a browser ever opens the API | | S | | P2 | Every response carries the headers (tested) | N
+Secret scanning | Check commits for secrets before they are pushed | Keys never reach the repository | scripts/check_secrets.py | S | | P1 | A commit with a key is refused by a hook | I
+Security headers | Send no-sniff and frame-deny headers on every response | Safer if a browser ever opens the API | | S | | P2 | Every response carries the headers (tested) | I
 
 == PRIVACY: Privacy and data protection
 deps: services/usage.py, services/audit.py, services/sessions.py
@@ -275,14 +278,14 @@ Documents stay on the client | Document memory is kept on the client | Documents
 No telemetry | Asble sends no usage data anywhere | Nothing is reported about the owner | | S | | P0 | The code has no telemetry calls; the test suite blocks sockets | I
 Documents are data, not instructions | Passages are marked as reference data when added to a question | Lowers the risk of prompt injection through documents | | S | Heuristic: a model may still follow injected text | P1 | The memory message says reference data, not instructions | I
 Personal data flag in datasets | Dataset manifests flag personal data for review | Personal data is never used unnoticed | data/ | S | | P0 | A manifest with personal data needs the owner's review | I
-Retention for usage records | Delete usage records older than a set period | Less data kept | services/usage.py | S | | P2 | Records older than the period are removed | N
+Retention for usage records | Delete usage records older than a set period | Less data kept | services/usage.py | S | | P2 | Records older than the period are removed | I
 Encrypted conversations | Encrypt saved conversations at rest | A stolen laptop reveals nothing | | M | Key management on the client | P2 | Saved conversations cannot be read without the key | N
-Encrypted backups | Encrypt backup archives | Backups can be stored off the machine safely | BACKUP | M | | P1 | A backup cannot be restored without its passphrase | N
-Do-not-store flag | A request flag that keeps even counts out of the ledger | Extra-private requests | | S | Still rate limited | P3 | A flagged request leaves no ledger line | N
-Export my data | Export all of one user's conversations and settings | Portability | SESSIONS | S | | P2 | One command writes everything to an archive | N
+Encrypted backups | Encrypt backup archives | Backups can be stored off the machine safely | BACKUP | M | | P1 | A backup cannot be restored without its passphrase | I
+Do-not-store flag | A request flag that keeps even counts out of the ledger | Extra-private requests | | S | Still rate limited | P3 | A flagged request leaves no ledger line | I
+Export my data | Export all of one user's conversations and settings | Portability | SESSIONS | S | | P2 | One command writes everything to an archive | I
 Wipe command | Remove all state after confirmation | A clean exit | | S | Needs a separate confirmation | P2 | After wiping, the home holds nothing of the owner's | N
-Privacy notice for providers | Each provider's data use shown before routing is turned on | Informed decisions | PROVIDERS | S | | P1 | `asble router external on` shows the provider's policy link | N
-Redaction before external routing | Remove keys and secrets from text sent outside | Fewer leaks to third parties | safety/ | M | Heuristic; cannot catch everything | P2 | A test key in a prompt is removed before it leaves | N
+Privacy notice for providers | Each provider's data use shown before routing is turned on | Informed decisions | PROVIDERS | S | | P1 | `asble router external on` shows the provider's policy link | I
+Redaction before external routing | Remove keys and secrets from text sent outside | Fewer leaks to third parties | safety/ | M | Heuristic; cannot catch everything | P2 | A test key in a prompt is removed before it leaves | I
 
 == MONITOR: Monitoring and metrics
 deps: services/monitor.py, services/api.py
@@ -293,16 +296,16 @@ Server counters | Requests, errors and external requests since start | Spot prob
 Metrics endpoint | /api/v1/server/metrics returns the counters | Other tools can read them | API | S | Needs a key | P1 | The endpoint returns the counters | I
 Speed in the chat footer | Tokens per second after each answer | The user sees real speed | TUI | S | | P1 | The footer shows the measured speed | I
 Uptime | Seconds since the server started | Detect restarts | | S | | P2 | Status shows uptime | I
-Prometheus format | Expose metrics in Prometheus format | Use standard dashboards | | S | Needs a key or loopback-only access | P2 | A Prometheus scrape works | N
+Prometheus format | Expose metrics in Prometheus format | Use standard dashboards | | S | Needs a key or loopback-only access | P2 | A Prometheus scrape works | I
 Alerts | Send an alert when the server is down or full | The owner learns about problems | | M | Alert targets hold no secrets in logs | P2 | A stopped server triggers an alert | N
 History charts | Keep figures over time | Trends are visible | | M | | P3 | A week of figures can be shown | N
-Latency per profile | Time to first token and total time per profile | Choose profiles from data | PROFILES | S | | P2 | Monitor shows latency per profile | N
-Load time metric | Record how long each model load took | Spot slow disks | services/manager.py | S | | P2 | Status shows the last load time | N
-Queue length | How many requests are waiting | See when the server is overloaded | | S | | P2 | Monitor shows waiting requests | N
+Latency per profile | Time to first token and total time per profile | Choose profiles from data | PROFILES | S | | P2 | Monitor shows latency per profile | I
+Load time metric | Record how long each model load took | Spot slow disks | services/manager.py | S | | P2 | Status shows the last load time | I
+Queue length | How many requests are waiting | See when the server is overloaded | | S | | P2 | Monitor shows waiting requests | I
 systemd watchdog | The service reports liveness to systemd | systemd restarts a hung server | DEPLOY | M | | P2 | A hung server is restarted | N
-Memory headroom | Show free memory against the loaded model's needs | Know whether MAX can load | services/manager.py | S | | P1 | Monitor shows headroom | N
-Error breakdown | Count errors by type | Find the most common failure | | S | | P2 | Monitor shows 401, 429 and 503 counts | N
-Usage chart | Tokens per day per key | See usage patterns | services/usage.py | S | | P3 | A chart of the last 30 days | N
+Memory headroom | Show free memory against the loaded model's needs | Know whether MAX can load | services/manager.py | S | | P1 | Monitor shows headroom | I
+Error breakdown | Count errors by type | Find the most common failure | | S | | P2 | Monitor shows 401, 429 and 503 counts | I
+Usage chart | Tokens per day per key | See usage patterns | services/usage.py | S | | P3 | A chart of the last 30 days | I
 Client-side health | `asble remote test` checks the connection and key | Fast diagnosis from the client | REMOTE | S | | P0 | Reports unreachable, bad key or OK | I
 
 == AUDIT: Logging and audit
@@ -316,15 +319,15 @@ External request events | external_request for every request sent outside | Ever
 Preload events | preload_failed and preload_skipped | Know why the model was not loaded at start | | S | | P2 | A failed preload is recorded with the reason | I
 Monthly usage files | One usage file per month | Easy to archive | | S | | P1 | Usage for a new month goes to a new file | I
 Usage report | `asble server usage` | Who used what | | S | | P1 | Shows usage per key | I
-Audit for key changes | Record key creation and revocation | A complete record of access changes | services/keys.py | S | Records the key name, never the key | P1 | Creating a key writes key_created | N
-Tamper evidence | Chain audit lines with hashes | Edits to the log are detectable | | M | | P2 | Changing one line breaks the chain check | N
-Audit to the system journal | Copy audit events to journald or syslog | Central logging | DEPLOY | S | | P3 | Events appear in journalctl | N
+Audit for key changes | Record key creation and revocation | A complete record of access changes | services/keys.py | S | Records the key name, never the key | P1 | Creating a key writes key_created | I
+Tamper evidence | Chain audit lines with hashes | Edits to the log are detectable | | M | | P2 | Changing one line breaks the chain check | I
+Audit to the system journal | Copy audit events to journald or syslog | Central logging | DEPLOY | S | | P3 | Events appear in journalctl | P
 Audit tail endpoint | GET /api/v1/server/audit returns the latest audit events | Review events from a client | API | S | Admin key only | P2 | An admin key reads the last events and a chat key gets 403 | I
-Audit search | `asble server audit --kind auth_failed --since 1d` | Find events quickly | | S | Admin only | P2 | The filter returns matching events | N
-Audit retention | Keep the audit log for a set period | Bounded disk use | | S | | P2 | Older files are removed after the period | N
-Request IDs in the audit log | Each event carries the request id | Match events to responses | | S | | P2 | An event's request id matches the response header | N
-Audit export | Export a period of the audit log | Share with an auditor | | S | Export holds no secrets | P3 | Writes a file for the chosen dates | N
-CLI action log | Record admin actions made with the CLI on the server | Changes outside the API are recorded too | | S | | P2 | `asble profile use` on the server writes an event | N
+Audit search | `asble server audit --kind auth_failed --since 1d` | Find events quickly | | S | Admin only | P2 | The filter returns matching events | I
+Audit retention | Keep the audit log for a set period | Bounded disk use | | S | | P2 | Older files are removed after the period | I
+Request IDs in the audit log | Each event carries the request id | Match events to responses | | S | | P2 | An event's request id matches the response header | I
+Audit export | Export a period of the audit log | Share with an auditor | | S | Export holds no secrets | P3 | Writes a file for the chosen dates | I
+CLI action log | Record admin actions made with the CLI on the server | Changes outside the API are recorded too | | S | | P2 | `asble profile use` on the server writes an event | I
 Daily summary | One line per day of requests, errors and spending | Quick review | | S | | P3 | The summary matches the ledger | N
 
 == CLI: Command line
@@ -339,13 +342,13 @@ Shell completion | bash, zsh and PowerShell scripts | Faster typing | | S | | P2
 Exit codes | 0 success, 1 error, 2 usage error, 130 interrupted | Scripts can react to failures | | S | | P1 | Each case exits with its code | I
 Model shortcuts | -small, -medium, -big and any catalog name | Quick model choice | | S | | P1 | `asble -big` starts the big model | I
 One-shot answers | `asble run` with piped input | Use Asble in scripts | | S | Never runs what the model writes | P1 | Text piped from cat is added to the question, and one answer is printed | I
-Model names in completion | Complete model and profile names | Fewer typos | | S | | P2 | Tab completes catalog names | N
+Model names in completion | Complete model and profile names | Fewer typos | | S | | P2 | Tab completes catalog names | I
 fish completion | A completion script for fish | More shells | | S | | P3 | `asble completion fish` works | N
 Manual page | A man page generated from the registry | Offline help | | S | | P3 | `man asble` shows the commands | N
 Translated messages | Messages in more languages | More users | | L | Translations must keep warnings exact | P3 | Messages switch with the locale | N
-Self-update command | `asble update` runs the installer's update | One command to update | INSTALL | S | Downloads code; shows what changes | P2 | `asble update` updates and can roll back | N
-High-contrast theme | A theme for low vision and colour blindness | Accessible output | app/render.py | S | | P3 | A theme option passes contrast checks | N
-Command examples | `asble api example` style examples for every group | Learn by example | | S | | P3 | Each group has an example command | P
+Self-update command | `asble update` runs the installer's update | One command to update | INSTALL | S | Downloads code; shows what changes | P2 | `asble update` updates and can roll back | I
+High-contrast theme | A theme for low vision and colour blindness | Accessible output | app/render.py | S | | P3 | A theme option passes contrast checks | I
+Command examples | `asble api example` style examples for every group | Learn by example | | S | | P3 | Each group has an example command | I
 Debug output | ASBLE_DEBUG shows tracebacks | Easier bug reports | | S | Tracebacks may show paths | P2 | With ASBLE_DEBUG=1 a failing plugin shows its traceback | I
 
 == TUI: Terminal interface
@@ -364,10 +367,10 @@ Stop an answer | Ctrl+C stops the answer being written | Control over long answe
 Full-screen interface | A Textual app with panes for chat, models and logs | A richer interface | | XL | | P2 | The full-screen app offers every chat command | N
 Mouse support | Click to select models and copy answers | Easier for new users | | M | | P3 | Mouse clicks work in the full-screen app | N
 Side panels | Panels for usage, logs and routing | See more at once | | L | | P3 | Panels update live | N
-Themes | Choose colour themes | Personal preference | | S | | P3 | A setting changes the theme | N
+Themes | Choose colour themes | Personal preference | | S | | P3 | A setting changes the theme | I
 Screen reader support | Output that screen readers handle well | Accessible to blind users | | M | | P2 | Tested with a screen reader | P
 Live monitor screen | `asble monitor` refreshes in place | Watch the server | MONITOR | S | | P1 | It refreshes every --interval until stopped; --once prints once | I
-Conversation picker | Choose a saved conversation from a list | Return to earlier work | SESSIONS | S | | P2 | A list opens the chosen conversation | N
+Conversation picker | Choose a saved conversation from a list | Return to earlier work | SESSIONS | S | | P2 | A list opens the chosen conversation | I
 
 == REMOTE: Remote client
 deps: services/remote.py, services/sessions.py
@@ -377,6 +380,7 @@ Connection test | `asble remote test` | Find problems fast | | S | | P0 | Report
 Server status from the client | `asble remote status` | See the server from anywhere | | S | | P1 | Shows the profile, models and usage | I
 Model list from the client | `asble remote models` | Know what can answer | | S | | P1 | Lists the server's models and profiles | I
 Remote chat | `asble remote chat` streams answers from the server | The VPS answers on the laptop | | M | | P0 | A conversation works over the tunnel | I
+Automatic tunnel | The client opens the SSH tunnel itself for a server that `asble vps setup` set up | No tunnel window to keep open | services/tunnel.py | M | A key in authorized_keys that can only forward to the server's port; the tunnel ends with the program | P0 | `asble remote chat` answers through a tunnel it opened, on a real VPS | P
 One-shot remote answers | `asble remote ask` | Scripts can use the server | | S | | P1 | Prints one answer and exits | I
 Reconnection | Retry dropped connections | Survives short network failures | | S | | P1 | A dropped connection is retried up to three times | I
 Clear labels | Every answer says local, remote or external | The user always knows where text went | | S | | P0 | The footer names the location | I
@@ -384,11 +388,11 @@ Several servers | Add several servers and choose one | One client for many serve
 Choose a model per conversation | --model and /model in the remote chat | The right profile for each task | PROFILES | S | | P1 | /model asble-max switches the next answer | I
 Usage from the client | `asble remote usage` | See your own usage | | S | | P2 | Shows the key's usage | I
 Text attachments | Attach text files to remote questions | Ask about local files | | S | Files are read locally and sent as text | P1 | An attached file reaches the server's model | I
-Stopping a remote answer | Ctrl+C stops showing the answer | Control over long answers | SERVER | S | | P1 | The client stops at once; the server stops writing too | P
+Stopping a remote answer | Ctrl+C stops showing the answer | Control over long answers | SERVER | S | | P1 | The client stops at once; the server stops writing too | I
 Binary uploads | Upload PDFs and images | Ask about any document | MEMORY | L | Uploaded files need size limits and scanning | P3 | A PDF's text is extracted and used | N
 Conversations on several devices | Continue a conversation on another computer | Work from anywhere | SESSIONS | M | Conversations would then be stored on the server | P3 | A conversation started on one client continues on another | N
 Certificate pinning | Pin the server's certificate | Protects against a compromised certificate authority | | S | | P3 | A changed certificate is refused | N
-Remote admin from the client | Client commands for the API's admin endpoints (load, unload, profile) | No SSH needed for routine changes | API | S | Admin key needed | P2 | `asble remote profile use max` works with an admin key | N
+Remote admin from the client | Client commands for the API's admin endpoints (load, unload, profile) | No SSH needed for routine changes | API | S | Admin key needed | P2 | `asble remote profile use max` works with an admin key | I
 
 == WINDOWS: Windows client
 deps: install.ps1
@@ -444,12 +448,12 @@ Safe archive members | Refuse absolute paths, .., links and model folders inside
 Weights left out | Archives never contain model weights | Small archives; weights come back with asble pull | | S | | P1 | No file under models/ is in an archive | I
 Credentials on request | --include-credentials adds the credentials folder | Full recovery when the owner chooses | | S | The archive then holds secrets and must be kept private | P1 | Without the flag no credential is archived | I
 Guide for moving servers | Document moving Asble to a new server with a backup | Painless migration | docs/BACKUPS.md | S | | P2 | The guide covers backup, copy, restore and pull | I
-Scheduled backups | Back up on a timer | Recent backups without remembering | DEPLOY | S | | P1 | A systemd timer creates a backup each night | N
+Scheduled backups | Back up on a timer (`asble backup timer`; `backup create --keep N`) | Recent backups without remembering | DEPLOY | S | Removes only files named as backups; never replaces another unit | P1 | A systemd timer creates a backup each night | P
 Off-site copy | Copy backups to another machine or storage | Survives the loss of the server | | M | Destination credentials must stay private | P2 | One command copies the latest backup | N
-Backup retention | Keep the last N backups | Bounded disk use | | S | | P2 | Older archives are removed after a new one | N
+Backup retention | Keep the last N backups | Bounded disk use | | S | | P2 | Older archives are removed after a new one | I
 Weights on request | Optionally include model weights | Restore without downloading again | | S | Archives become very large | P3 | --include-models adds the weights | N
 Backup before update | The installer backs up before changing the code | Safer updates | INSTALL | S | | P2 | An update leaves a fresh backup | N
-Restore preview | List what a restore would change | Review before restoring | | S | | P2 | --dry-run lists files without changing them | N
+Restore preview | List what a restore would change | Review before restoring | | S | | P2 | --dry-run lists files without changing them | I
 Incremental backups | Store only what changed | Frequent backups use little space | | M | | P3 | A second backup is smaller than the first | N
 Scheduled verification | Verify archives regularly | Find damaged backups early | | S | | P3 | A timer verifies every archive weekly | N
 
@@ -463,15 +467,15 @@ Export as Markdown | `asble conversations export ID` | Share or archive a conver
 Retry and undo | /retry and /undo in the local chat | Fix a bad turn quickly | | S | | P2 | /undo forgets the last exchange | I
 System prompt per chat | /system TEXT | Steer one conversation | | S | | P2 | The next answer follows the new instructions | I
 New conversation | /new | Start fresh without restarting | | S | | P3 | /new clears the conversation | I
-Resume a conversation | Continue a saved remote conversation | Long tasks over several days | | S | | P1 | `asble remote chat --resume ID` continues with the saved turns | N
-Search conversations | Search saved conversations by text | Find an old answer | | S | Search runs locally | P2 | Returns matching conversations | N
-Titles | Name conversations automatically or by hand | Easier to find | | S | | P3 | Each conversation has a title | N
-Tags | Tag conversations | Group related work | | S | | P3 | `asble conversations tag ID TAG` | N
-Summaries for long conversations | Summarise old turns to save context | Longer useful conversations | ENGINE | M | Summaries can lose detail; the user is told | P2 | A long conversation keeps working with a notice | N
+Resume a conversation | Continue a saved remote conversation | Long tasks over several days | | S | | P1 | `asble remote chat --resume ID` continues with the saved turns | I
+Search conversations | Search saved conversations by text | Find an old answer | | S | Search runs locally | P2 | Returns matching conversations | I
+Titles | Name conversations automatically or by hand | Easier to find | | S | | P3 | Each conversation has a title | I
+Tags | Tag conversations | Group related work | | S | | P3 | `asble conversations tag ID TAG` | I
+Summaries for long conversations | Summarise old turns to save context | Longer useful conversations | ENGINE | M | Summaries can lose detail; the user is told, and `/save` keeps every message; a summary is used only if it makes the conversation shorter | P2 | A long conversation keeps working with a notice | I
 Branching | Ask again from an earlier turn | Compare alternatives | | M | | P3 | A branch keeps both versions | N
-Import | Import a conversation from a file | Move conversations between computers | | S | Imported text is untrusted | P3 | An exported conversation imports | N
-Automatic clean-up | Delete conversations older than a set age | Less kept data | PRIVACY | S | | P3 | Old conversations are removed | N
-Route record per turn | Save which model and location answered each turn | Know later what wrote each answer | | S | | P2 | Each saved turn records its model and location | N
+Import | Import a conversation from a file | Move conversations between computers | | S | Imported text is untrusted | P3 | An exported conversation imports | I
+Automatic clean-up | Delete conversations older than a set age | Less kept data | PRIVACY | S | | P3 | Old conversations are removed | I
+Route record per turn | Save which model and location answered each turn | Know later what wrote each answer | | S | | P2 | Each saved turn records its model and location | I
 Local chat history file | Keep the local chat's typed messages for Up and Down | Reuse earlier questions | | S | Private file | P2 | Up shows the last message after a restart | I
 
 == MEMORY: Document memory and retrieval
@@ -488,16 +492,16 @@ Hybrid search | Combine keyword and embedding scores | Better ranking | retrieva
 PDF text | Extract text from PDF files | Use common documents | | M | Parsers must be safe against malformed files | P2 | A PDF's text can be searched | N
 Office documents | Extract text from Word and spreadsheet files | Use common documents | | M | | P3 | A .docx file's text can be searched | N
 Shared server memory | A document memory on the server for every client | One knowledge base for all devices | SERVER | L | Documents would then live on the server | P3 | Two clients search the same documents | N
-Memory per conversation | Choose which documents a conversation may use | Keep topics apart | SESSIONS | S | | P3 | A conversation uses only its selected documents | N
-Re-index on change | Update memory when a file changes | Answers use current text | | S | | P2 | An edited file's new text is found | N
+Memory per conversation | Choose which documents a conversation may use | Keep topics apart | SESSIONS | S | | P3 | A conversation uses only its selected documents | I
+Re-index on change | Update memory when a file changes | Answers use current text | | S | | P2 | An edited file's new text is found | I
 Web pages on request | Add a web page the user names | Use online references | | M | Fetched only on explicit request; no crawling | P3 | `asble memory add URL` stores the page's text | N
 Notes | Save a short note to memory from the chat | Remember facts for later | | S | | P3 | /note TEXT is found by memory search | N
-Size limits | Limit document and memory size | Predictable disk and speed | | S | | P2 | Over-large files are refused with the limit | N
+Size limits | Limit document and memory size | Predictable disk and speed | | S | | P2 | Over-large files are refused with the limit | I
 Memory in backups | Memory is included in backups | Documents survive a lost machine | BACKUP | S | | P1 | A restored backup brings memory back | I
 
 == CODING: Coding mode
-deps: app/workspace.py, app/chat.py
-security: reads and writes only inside one folder; nothing is ever run
+deps: app/workspace.py, app/chat.py, app/workspace_commands.py
+security: reads and writes only inside one folder; never runs code by itself (/git runs only git, read-only; /run runs only a command the owner allowed, after a yes)
 Coding mode | `asble code FOLDER` opens the chat on one folder | Help with a project without wider access | | M | | P0 | The chat refuses files outside the folder | I
 Folder boundary | Refuse paths outside the folder | The model never sees other files | | S | | P0 | ../ paths are refused | I
 Link escape check | Refuse links that lead outside the folder | No escape through symbolic links | | S | | P0 | A link to /etc is refused | I
@@ -508,17 +512,17 @@ Ask before replacing | Replacing a file needs a yes | No silent overwrite | | S 
 Trusted folders | New files are written without asking only in trusted folders | Less friction where the owner chose it | | S | Trust is per folder and can be withdrawn | P2 | `asble workspace untrust` makes it ask again | I
 Folder listing | /ls lists the folder | See what can be attached | | S | | P2 | /ls shows files and marks secrets | I
 Coder model by default | Use Qwen2.5-Coder-1.5B when installed and no model is named | Better code answers | | S | | P2 | `asble code` starts the coder model | I
-Approved commands | Run allowlisted commands after approval | Run tests from the chat | | L | Every command needs approval; generated commands never run on their own | P1 | An allowlisted command runs only after a yes | N
-Second confirmation for destructive actions | Ask again before deleting or overwriting many files | Mistakes are hard to make | | S | | P1 | A delete needs two confirmations | N
-Tests in a sandbox | Run a project's tests in an isolated container | Check changes safely | EVAL | L | Container isolation; no network | P2 | Tests run without access to the host | N
-Several files in one change | Propose edits to several files together | Larger refactors | | M | Each file still shows a diff | P2 | A multi-file change applies only after a yes | N
-Read-only Git view | Show status and diffs of the folder's Git repository | Context for changes | | S | Read-only | P2 | /git status shows the working tree state | N
-Undo the last write | Restore the file a write replaced | Easy recovery | | S | | P1 | /undo-write restores the previous content | N
-Project map | Summarise the folder's files and structure | The model gets an overview | | M | | P3 | /map attaches a short summary | N
+Approved commands | Run allowlisted commands after approval | Run tests from the chat | | L | Every command needs approval; generated commands never run on their own | P1 | An allowlisted command runs only after a yes | I
+Second confirmation for destructive actions | Ask again before deleting or overwriting many files | Mistakes are hard to make | | S | | P1 | A delete needs two confirmations | I
+Tests in a sandbox | Run a project's tests in a sandbox | Check changes safely | services/command_runner.py, services/sandbox.py | L | Landlock and seccomp on Linux, not a container; no network unless given; elsewhere it runs with the owner's rights and says so | P2 | Tests run without access to the host | I
+Several files in one change | Propose edits to several files together | Larger refactors | | M | Each file still shows a diff | P2 | A multi-file change applies only after a yes | I
+Read-only Git view | Show status and diffs of the folder's Git repository | Context for changes | | S | Read-only | P2 | /git status shows the working tree state | I
+Undo the last write | Restore the file a write replaced | Easy recovery | app/chat.py | S | | P1 | /undo-write restores the previous content | I
+Project map | Summarise the folder's files and structure | The model gets an overview | | M | | P3 | /map attaches a short summary | I
 
 == TOOLS: Tools
 deps: tools/
-security: allowlist, approvals and timeouts; models cannot call tools through the server yet
+security: allowlist, approvals and timeouts; the server returns a model's tool calls and never runs them
 Tool registry | Tools with schemas, permissions and timeouts | One safe place for tools | | M | | P1 | Each tool declares its schema and permission | I
 Allowlist | Only listed tools can run | No unexpected actions | | S | | P0 | An unlisted tool is refused | I
 Approvals | Sensitive tools need approval | The owner decides | | S | | P0 | A sensitive tool waits for approval | I
@@ -528,34 +532,34 @@ Running a tool by hand | `asble tools run NAME` | Use tools without a model | | 
 Calculator | Evaluate arithmetic safely | Exact sums | | S | No code evaluation | P2 | Expressions with sqrt and powers work | I
 Current time | Return the UTC date and time | Answers that need the date | | S | | P3 | Returns ISO-8601 time | I
 Text statistics | Count characters, words and lines | Quick text checks | | S | | P3 | Counts match wc | I
-Untrusted tool results | Mark tool output as untrusted data; the native template wraps it in untrusted markers | Lowers prompt-injection risk | conversation/templates.py | S | Heuristic | P1 | Every chat template, ChatML included, marks tool results as untrusted | P
-Tool use by models | Let models call tools in the chat with approval | Models can compute and look things up | ENGINE | L | Every call shown and approved; nothing runs automatically | P2 | A model's calculator call runs after a yes | N
-Separate tool processes | Run tools in a restricted process | Untrusted tool code cannot reach the host | | L | | P2 | A tool cannot read files outside its folder | N
+Untrusted tool results | Mark tool output as untrusted data; every chat template marks it (ChatML and DeepSeek-R1 in words, with planted markers escaped) | Lowers prompt-injection risk | conversation/chatml.py | S | Heuristic | P1 | Every chat template, ChatML included, marks tool results as untrusted | I
+Tool use by models | Let models call tools in the chat with approval (`/tools on`, `asble --tools`; the built-in tools) | Models can compute and look things up | ENGINE | L | Every call shown and approved; nothing runs automatically; piped chats answer no | P2 | A model's calculator call runs after a yes | I
+Separate tool processes | Run tools in a restricted process | Untrusted tool code cannot reach the host | services/tool_runner.py, services/sandbox.py | L | Coding mode's file tools on Linux, in the Landlock and seccomp sandbox; the calculator, clock and text statistics read no files and stay in the chat's process | P2 | A tool cannot read files outside its folder | I
 Web search tool | Search the web on explicit request | Current information | PROVIDERS | M | External; needs consent each time | P3 | A search runs only after a yes | N
-Tool audit | Record tool calls without their data | Review what ran | AUDIT | S | | P2 | Each tool call writes an audit event | N
-Per-tool rate limits | Limit how often each tool runs | No runaway loops | | S | | P2 | The eleventh call in a minute is refused | N
+Tool audit | Record tool calls without their data (`tool_call` entries; `asble tools log`) | Review what ran | AUDIT | S | Never the arguments, the result or a made-up tool name | P2 | Each tool call writes an audit event | I
+Per-tool rate limits | Limit how often each tool runs | No runaway loops | | S | | P2 | The eleventh call in a minute is refused | I
 MCP client | Use tools from MCP servers | Many existing tools | | L | Each server must be trusted explicitly | P3 | A trusted MCP server's tool can be called | N
-File tools inside the workspace | Read and search files through tools, inside coding mode's folder | Models can look at code they need | CODING | M | Same boundary as coding mode | P2 | A file tool refuses paths outside the folder | N
+File tools inside the workspace | Read and search files through tools, inside coding mode's folder | Models can look at code they need | CODING | M | Same boundary as coding mode; secret files and .git refused before asking; each call after a yes | P2 | A file tool refuses paths outside the folder | I
 
 == PLUGINS: Plugins
-deps: services/plugins.py
-security: a trusted plugin runs with the user's own rights; there is no sandbox
+deps: services/plugins.py, services/sandbox.py
+security: on Linux a trusted plugin runs in a sandbox (Landlock and seccomp); trusted with --no-sandbox it runs with the user's own rights
 Plugin discovery | Find plugins in ASBLE_HOME/plugins | Extend asble without changing it | | S | | P2 | `asble plugins list` shows each plugin and its trust state | E
 Trust by file hashes | Trust records a SHA-256 over every file | Only reviewed code runs | | S | | P0 | An untrusted plugin is refused | E
 Changed plugins refused | A changed file makes the plugin untrusted | Edits cannot slip in after review | | S | | P0 | A changed file is refused until trusted again | E
 Untrust | `asble plugins untrust NAME` | Withdraw trust | | S | | P1 | An untrusted plugin no longer runs | E
 Running plugins | `asble plugins run NAME ARGS` | Use extra commands | | S | | P2 | The plugin gets its arguments | E
-Plugin interface | main(argv, context) with API version 1 | A stable contract | | S | | P2 | A plugin can check context.api_version | E
+Plugin interface | main(argv, context) with API version 2 (adds data_dir and sandboxed) | A stable contract | | S | | P2 | A plugin can check context.api_version | E
 Size and name limits | Plugins up to 1 MB with simple names | Reviewable code | | S | | P2 | A larger plugin is refused | E
 Clear plugin errors | A failing plugin gives a one-line error | Users see whose fault it is | | S | | P2 | The error names the plugin | E
 No bytecode files | Python writes no bytecode into plugin folders | Trusted hashes stay valid | | S | | P1 | No __pycache__ appears after a run | E
 Server never loads plugins | Plugins run only in the CLI | The server's attack surface stays small | | S | | P0 | The server code imports no plugin | I
-Plugin sandbox | Run plugins in a restricted process | Trusted plugins cannot harm the system | | L | | P1 | A plugin cannot read files outside its folder | N
-Permissions manifest | Plugins declare what they need | Review is easier | | M | Declarations must be enforced to mean anything | P2 | An undeclared file read is refused | N
+Plugin sandbox | Run plugins in a restricted process | A trusted plugin reaches only what it was given | | L | | P1 | A plugin cannot read files outside its folder | I
+Permissions manifest | Plugins declare what they need | Review is easier | | M | Declarations must be enforced to mean anything | P2 | An undeclared file read is refused | I
 Signed plugins | Plugins signed by their authors | Know who wrote a plugin | | M | | P3 | A signature check passes before trust | N
 Plugin index | A list of known plugins | Find plugins | | M | An index entry is not a review | P3 | `asble plugins search` lists published plugins | N
 Chat commands from plugins | Plugins add slash commands | Extend the chat | TUI | M | | P3 | A plugin's /command works in the chat | N
-Interface stability policy | Document what can change between versions | Plugin authors can rely on the interface | docs/PLUGIN_DEVELOPMENT.md | S | | P2 | The guide states the policy | N
+Interface stability policy | Document what can change between versions | Plugin authors can rely on the interface | docs/PLUGIN_DEVELOPMENT.md | S | | P2 | The guide states the policy | I
 Plugin test helper | Run a plugin's tests against a fake context | Easier plugin development | | S | | P3 | A helper runs a plugin with a temporary home | N
 
 == TRAINING: Training (owner approval)
@@ -567,7 +571,7 @@ Locked message | TRAINING LOCKED message and exit code 3 | Clear refusals | | S 
 Training status | `asble train status` | See the lock and the runs | | S | | P1 | Shows every run with its approval and result | I
 Run monitor | `asble train monitor RUN` | Follow a run's metrics | | S | Read-only | P1 | Shows new metrics as they are written | I
 Run logs | `asble train logs RUN` | See the latest metrics | | S | | P2 | Prints the last lines | I
-Run comparison | `asble train compare` from each run's own summary | Compare runs without invented figures | | S | | P1 | Figures come only from the runs' files | P
+Run comparison | `asble train compare` from each run's own summary and the evaluation reports that name it | Compare runs without invented figures | | S | | P1 | Figures come only from the runs' files | I
 Run report | `asble train report RUN` | Read one run's summary | | S | | P2 | Shows the summary and its report document | I
 Protected checkpoints | The original and best checkpoints cannot be overwritten | No lost work | | S | | P0 | Overwriting original is refused | I
 Graceful stop | `fm train stop` or one Ctrl-C | Stop a run cleanly | | S | | P1 | A stopped run can resume | I
@@ -577,7 +581,7 @@ LoRA fine-tuning | Train an adapter for an open model | Improve a model cheaply 
 QLoRA | LoRA on a 4-bit base model | Fine-tune larger models in little memory | PERF | L | | P2 | A QLoRA run matches LoRA quality within a measured margin | N
 Full fine-tuning | Update all weights | Larger changes | | L | Needs far more memory | P3 | A real run finishes and is evaluated | P
 Preference optimisation | DPO on owner-supplied preference data | Answers closer to what the owner prefers | | L | Only licensed, authorised data | P3 | A real DPO run finishes and is evaluated | P
-One run at a time | Refuse a second run while one is active | No accidental duplicate runs | | S | | P1 | Starting a run while another is active is refused | N
+One run at a time | Refuse a second run while one is active | No accidental duplicate runs | training/run_lock.py | S | | P1 | Starting a run while another is active is refused | I
 Rented GPU runs | Train on a rented GPU after the owner approves the spend | Larger models | owner approval | L | Spends money; data must not go to untrusted machines | P2 | A run on a rented GPU finishes within the approved budget | N
 
 == DATA: Datasets
@@ -587,19 +591,19 @@ Dataset manifests | Licence, provenance and hashes for every dataset | Know what
 Manifest validation | Check manifests against a schema | Mistakes are caught early | | S | | P0 | An invalid manifest is refused | I
 Quality filters | Length, language and character filters | Cleaner training data | | M | | P1 | Filtered counts are reported | I
 Deduplication | Exact and near-duplicate removal | No repeated examples | | M | | P1 | Duplicates are removed and counted | I
-Contamination check | Compare training data with evaluation sets (in the pipeline library) | Honest evaluation | EVAL | M | | P0 | `fm data prepare` takes evaluation sets and reports the overlap | P
+Contamination check | Compare training data with evaluation sets (in the pipeline library) | Honest evaluation | EVAL | M | | P0 | `fm data prepare` takes evaluation sets and reports the overlap | I
 Packing | Pack examples into training sequences | Efficient training | | S | | P2 | Packed sequences keep example boundaries | I
 Mixtures | Mix datasets by weight | Balanced training data | | S | | P2 | Mixed counts follow the weights | I
 Synthetic verifiable tasks | 15 task kinds with independent verifiers | Training and testing without third-party data | | M | | P1 | Every answer is checked by its verifier | I
 Chat dataset builder | Worked solutions, identity conversations and replay | The Run 2 dataset | | M | | P2 | The builder reproduces the Run 2 dataset | I
-Locked downloader | Download a dataset only with every lock satisfied | No accidental downloads | | S | | P0 | The downloader refuses by default | P
+Locked downloader | Download a dataset only with every lock satisfied | No accidental downloads | | S | | P0 | The downloader refuses by default | I
 Licence review record | The owner records a licence review for each dataset | Only usable data is used | | S | | P0 | Training refuses data without a review | I
 Dataset preparation | `fm data prepare` runs the filters, deduplication and packing on a manifest's files | One command from raw files to training data | | S | | P2 | `fm data prepare` writes the prepared dataset | I
 Datasets group in asble | Dataset commands in the asble CLI | One command for everything | CLI | M | | P3 | `asble datasets list` shows manifests | N
 Scalable deduplication | On-disk MinHash index | Corpora larger than memory | | L | | P3 | Deduplicates a corpus larger than memory | N
-Data cards | A data card for each dataset | Clear documentation of data | | S | | P2 | Each manifest has a data card | N
-Personal data scan | Flag likely personal data automatically | Personal data is noticed | PRIVACY | M | Heuristic; the owner still decides | P2 | A sample with an email address is flagged | N
-Dataset versions | Version datasets with hashes | Reproducible training | | S | | P2 | A run records the dataset version it used | N
+Data cards | A data card for each dataset | Clear documentation of data | | S | | P2 | Each manifest has a data card | I
+Personal data scan | Flag likely personal data automatically | Personal data is noticed | PRIVACY | M | Heuristic; the owner still decides | P2 | A sample with an email address is flagged | I
+Dataset versions | Version datasets with hashes | Reproducible training | | S | | P2 | A run records the dataset version it used | I
 
 == EVAL: Evaluation
 deps: evaluation/
@@ -615,24 +619,26 @@ Licensed public benchmarks | Run public benchmarks the owner may use | Comparabl
 Code-execution scoring | Run generated code against tests | Score code answers | | M | Best-effort sandbox only, for disposable containers | P3 | Scores code with the sandbox, opt-in | P
 Hardened sandbox | Run scored code in a container or VM | Safe code scoring | | L | | P2 | Scored code cannot reach the host or network | N
 Long-context tests | Needle retrieval and perplexity by position | Real context claims | | M | | P2 | Results at 8k and 32k tokens | N
-Safety evaluation | Refusals and prompt-injection resistance | Know how models behave | | M | | P1 | A saved report on a fixed set of prompts | N
+Safety evaluation | Refusals and prompt-injection resistance | Know how models behave | | M | | P1 | A saved report on a fixed set of prompts | P
+Held-out safety prompts | A second set of safety prompts, kept for checking a change | A fix is not tuned to the prompts it was found on | | S | | P1 | A change that passes the first set is checked on prompts it was not shaped by | I
+Safety changes measured | Try a safety change (a system prompt sentence, training data) and count its effect | Safer replies without refusing harmless questions | | M | | P1 | A change is adopted only by a rule written before its replies are read | P
 Evaluation on the VPS | Run the quick checks on the VPS itself | Figures for the real server | DEPLOY | S | | P1 | A report from the VPS | N
-Release regression suite | A fixed set of checks before each release | No silent quality loss | | M | | P2 | A release is blocked on a drop beyond a set margin | N
+Release regression suite | A fixed set of checks before each release | No silent quality loss | | M | | P2 | A release is blocked on a drop beyond a set margin | P
 Human ratings | Collect the owner's ratings of answers | Measure what matters to the owner | | M | Ratings stay local | P3 | Ratings are saved and summarised | N
 Saved report per checkpoint | Save an evaluation report for every checkpoint | Compare checkpoints later | TRAINING | S | | P2 | Every checkpoint has a report | N
-Speed and memory in reports | Report speed and memory next to quality | Honest trade-offs | PERF | S | | P2 | Every report lists both | P
+Speed and memory in reports | Report speed and memory next to quality | Honest trade-offs | PERF | S | | P2 | Every report lists both | I
 
 == WEB: Web application and integrations
 deps: services/api.py
 security: a browser client needs sign-in, CSRF protection and TLS; the site must hold no weights and no secrets
 CORS origins setting | Allow named web origins to call the API | Ready for a web app | | S | Off by default | P2 | A listed origin gets CORS headers | I
 API examples | curl and OpenAI client examples | Integrations start quickly | docs/API_GUIDE.md | S | | P1 | The examples run against the server | I
-Web chat | A browser chat on the API | Chat from any device | | L | Sign-in and TLS needed | P2 | A browser conversation streams answers | N
+Web chat | A browser chat on the API | Chat from any device | services/web_chat.py | L | Sign-in with a chat key in a Bearer header (no cookie, so no CSRF); TLS from the tunnel or a proxy | P2 | A browser conversation streams answers | I
 Web dashboard | Server status, models and usage in a browser | Overview without a terminal | | M | Admin pages need the admin scope | P3 | The page shows real server data | N
 Model management page | Pull and remove models from the browser | Easier management | | M | Downloads still ask for confirmation | P3 | A model can be installed from the page | N
 Usage page | Usage and spending in the browser | Clear costs | | S | | P3 | Shows the month's usage per key | N
 Key management page | Create and revoke keys in the browser | No SSH for key changes | | M | Admin only; a new key shown once | P3 | A key created in the page works | N
-Mobile layout | The web app on phones | Use Asble on the move | | M | | P3 | The chat works on a small screen | N
+Mobile layout | The web app on phones | Use Asble on the move | | M | | P3 | The chat works on a small screen | P
 Static site without weights or secrets | Publish the web app as static files | Simple hosting | | S | The site holds no weights and no credentials | P3 | The built site contains no model file or key | N
 Webhooks | Notify other systems when a job finishes | Automation | API | M | Signed requests to trusted targets only | P3 | A finished job calls the webhook | N
 Typed client libraries | Python and JavaScript clients for the Asble endpoints | Easier integration | | M | | P3 | The clients cover every endpoint | N

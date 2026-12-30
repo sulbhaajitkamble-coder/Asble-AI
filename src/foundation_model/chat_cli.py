@@ -70,9 +70,23 @@ def resolve_adapter_dir(explicit: str | None, disabled: bool) -> Path | None:
 
 def describe_origin(meta: Any, adapter: dict[str, Any] | None = None) -> list[str]:
     """Human-readable lines on where a checkpoint's weights (and its adapter) come from."""
+    from foundation_model.adapters.merge import MERGED_PROVENANCE, merged_description
+
     training = meta.training if isinstance(meta.training, dict) else {}
     status = meta.status.value
-    if training.get("provenance") == "imported":
+    provenance = training.get("provenance")
+    if provenance == MERGED_PROVENANCE:
+        if training.get("source_repo"):
+            rev = str(training.get("source_revision", ""))[:12]
+            lines = [f"Weights: {training.get('source_repo')} (revision {rev}), trained by "
+                     f"{training.get('trained_by')}, {training.get('license')} licence."]
+        elif status == "trained":
+            lines = ["Weights: a checkpoint trained by this project."]
+        else:
+            lines = [f"Weights status: {status} (not a trained assistant)."]
+        lines.append(f"Fine-tuned by this project: {merged_description(training)}.")
+        lines.append("It runs in Asble's own engine on this computer's CPU and sends nothing anywhere.")
+    elif provenance == "imported":
         rev = str(training.get("source_revision", ""))[:12]
         lines = [f"Weights: {training.get('source_repo')} (revision {rev}), trained by {training.get('trained_by')}, "
                  f"{training.get('license')} licence.",

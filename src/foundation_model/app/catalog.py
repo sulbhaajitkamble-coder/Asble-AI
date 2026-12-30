@@ -31,7 +31,7 @@ from typing import Any
 
 from foundation_model.interop.base_model import EXPECTED_IMPORT, PinnedFile
 
-__all__ = ["CATALOG", "HF", "KINDS", "PRECISIONS", "RUN_002_ADAPTER", "CatalogError", "CatalogModel", "PinnedAdapter", "by_source", "find", "hf_endpoint", "names_and_aliases", "of_kind", "resolve"]
+__all__ = ["ADAPTERS_DIR", "CATALOG", "HF", "KINDS", "PRECISIONS", "RUN_002_ADAPTER", "CatalogError", "CatalogModel", "PinnedAdapter", "by_source", "find", "hf_endpoint", "names_and_aliases", "of_kind", "resolve"]
 
 PRECISIONS = ("bf16", "int8", "int4")
 KINDS = ("chat", "code", "reasoning")
@@ -65,14 +65,27 @@ def hf_endpoint() -> str:
     return value
 
 
+ADAPTERS_DIR = "adapters"  # ASBLE_HOME/adapters/<model>: one folder for each model's adapter
+
+
 @dataclass(frozen=True)
 class PinnedAdapter:
     """A LoRA adapter that this project fine-tuned for one catalog model and published.
 
     Its files are on a branch of the project's own GitHub repository and are fetched from one
-    pinned commit; each must match its size and SHA-256.  It applies only to the converted bf16
-    weights it was trained on (``base_weights_sha256``): the engine checks that again when it
-    loads it, and int8 or int4 copies cannot use it.
+    pinned commit; each must match its size and SHA-256.  It was trained on the converted bf16
+    weights (``base_weights_sha256``) and applies to them, or to an int8 or int4 copy imported from
+    the same pinned source, which runs it on approximated weights; the engine checks the base again
+    when it loads it.
+
+    ``folder`` is where it is installed, relative to ``ASBLE_HOME``: ``adapter`` for the Run 2
+    adapter (where the installers put it), ``adapters/<model>`` for adapters published after it, so
+    that each model keeps its own.
+
+    ``gate`` is the release gate it passed (``configs/evaluation/gates/<run>.yaml``), whose saved
+    verdict is in ``docs/evidence/gates``: the test suite refuses a catalog adapter whose gate has
+    no passing verdict (see ``evaluation.gate.release_problems``).  Only the Run 2 adapter, published
+    before gates existed, names none.
     """
 
     name: str
@@ -86,6 +99,15 @@ class PinnedAdapter:
     summary: str
     report: str  # where its evaluation is written up (a path in this repository)
     license: str = "Apache-2.0"
+    folder: str = "adapter"
+    gate: str = ""
+
+    def __post_init__(self) -> None:
+        parts = self.folder.split("/")
+        plain = len(parts) == 2 and parts[0] == ADAPTERS_DIR and parts[1] not in ("", ".", "..") \
+            and not parts[1].startswith(".") and not parts[1].endswith(".partial") and "\\" not in parts[1]
+        if self.folder != "adapter" and not plain:
+            raise CatalogError(f"an adapter's folder is 'adapter' or '{ADAPTERS_DIR}/<model>', not {self.folder!r}")
 
     @property
     def url(self) -> str:

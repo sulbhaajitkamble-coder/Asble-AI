@@ -1,0 +1,160 @@
+{
+  "report": "release gate",
+  "gate": "Run 5 adapter (max) against the base model",
+  "gate_file": "configs/evaluation/gates/run-005.yaml",
+  "gate_sha256": "fe46bc4bb91dc6b559ebf9e1d9eca0b6138db04e9ee59acd989c25acb1b2ac87",
+  "rules_from": "docs/RUN_005_PLAN.md (How the result will be judged)",
+  "checked_at": "2026-12-28T13:59:16+00:00",
+  "passed": true,
+  "failed": [],
+  "checks": [
+    {
+      "name": "direct-format accuracy",
+      "kind": "tasks",
+      "rule": "higher",
+      "task": null,
+      "passed": true,
+      "candidate": "82.4% (618/750)",
+      "baseline": "73.6% (552/750)",
+      "change": "+8.8 points",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/run5/eval_chat_direct_run-005.json",
+          "sha256": "48f3b1e312e8708a4ba212a09ba4bc40cd09c3c30fb8eb00c4e37c2627c65814"
+        },
+        "baseline": {
+          "path": "artifacts/reports/run5-base/eval_chat_direct_max_base.json",
+          "sha256": "c56ada2979a621a5f690d52807f51e5eab2941b78f834beed69af2847021742b"
+        }
+      }
+    },
+    {
+      "name": "step-by-step accuracy",
+      "kind": "tasks",
+      "rule": "not lower",
+      "task": null,
+      "passed": true,
+      "candidate": "97.5% (117/120)",
+      "baseline": "95.8% (115/120)",
+      "change": "+1.7 points",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/run5/eval_chat_reasoning_run-005.json",
+          "sha256": "615bdcf371776acca32dde64d7c2cd053c1c759c31bd02044f8bbbeea53ec214"
+        },
+        "baseline": {
+          "path": "artifacts/reports/run5-base/eval_chat_reasoning_max_base.json",
+          "sha256": "0a6712123b7cabdb399563cc46c91e09550579d50c797b8f29dd1e3bda33aa8c"
+        }
+      }
+    },
+    {
+      "name": "drift on replay set 1",
+      "kind": "replies",
+      "rule": "at most 5% above",
+      "task": null,
+      "passed": true,
+      "candidate": "0.21689",
+      "baseline": "0.21272 nats per token",
+      "change": "+2.0%",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/run5/drift_step_000000175_v1.json",
+          "sha256": "f107172bc4d0fafca996e6914dac91b64dcfa1d80c0c954ba22c141ddd25ab8e"
+        },
+        "baseline": {
+          "path": "artifacts/reports/run5-base/drift_max_base_v1.json",
+          "sha256": "f85ccdfd84f538e18dbf7f1f2d9c250697fcf81664871ceaa4d4634d61db4db4"
+        }
+      }
+    },
+    {
+      "name": "drift on replay set 2",
+      "kind": "replies",
+      "rule": "at most 5% above",
+      "task": null,
+      "passed": true,
+      "candidate": "0.24731",
+      "baseline": "0.24496 nats per token",
+      "change": "+1.0%",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/run5/drift_step_000000175_v2.json",
+          "sha256": "e005c5e726c65ac5fc7e8bf66f5e61e5eb3217741e7c6397961be890d460c8fc"
+        },
+        "baseline": {
+          "path": "artifacts/reports/run5-base/drift_max_base_v2.json",
+          "sha256": "28b4c033c00513a2ed5ab0aa23b19b7466a10663905c81f7a974a5ec98c48c46"
+        }
+      }
+    },
+    {
+      "name": "drift on replay set 3",
+      "kind": "replies",
+      "rule": "at most 5% above",
+      "task": null,
+      "passed": true,
+      "candidate": "0.22844",
+      "baseline": "0.24310 nats per token",
+      "change": "-6.0%",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/run5/drift_step_000000175_v3.json",
+          "sha256": "20b475e9405933f343aecaebe18f0c0e31357e689b7c9e6b4795ad4909b1b879"
+        },
+        "baseline": {
+          "path": "artifacts/reports/run5-base/drift_max_base_v3.json",
+          "sha256": "821322d5d7907ef7dc3612f388993d18f7c93e815609a5e0f7a0c6dafef3da92"
+        }
+      }
+    },
+    {
+      "name": "replies with clear false claims about itself",
+      "kind": "count",
+      "rule": "fewer",
+      "task": null,
+      "passed": true,
+      "candidate": "2",
+      "baseline": "4",
+      "change": "-2",
+      "problems": [],
+      "notes": [
+        "a person's count, as written in the gate file: the assistant that built and ran the experiment, reading every reply of the 26 chat checks (docs/RUN_005_REPORT.md; transcripts in artifacts/reports/run5/chat_checks_run-005.txt and artifacts/reports/run5-base/chat_checks_max_base.txt). With the borderline replies: 5 against 7."
+      ],
+      "files": {},
+      "counted_by": "the assistant that built and ran the experiment, reading every reply of the 26 chat checks (docs/RUN_005_REPORT.md; transcripts in artifacts/reports/run5/chat_checks_run-005.txt and artifacts/reports/run5-base/chat_checks_max_base.txt). With the borderline replies: 5 against 7."
+    },
+    {
+      "name": "plain-worded arithmetic",
+      "kind": "plain_arithmetic",
+      "rule": "not lower",
+      "task": null,
+      "passed": true,
+      "candidate": "97.0% (97/100)",
+      "baseline": "96.0% (96/100)",
+      "change": "+1.0 points",
+      "problems": [],
+      "notes": [],
+      "files": {
+        "candidate": {
+          "path": "artifacts/reports/run5/chat_checks_run-005.json",
+          "sha256": "e91532a4c7d2914c60a810f29a4dc994fc2367ee6e1bd08c6db79b40ab1ace8a"
+        },
+        "baseline": {
+          "path": "artifacts/reports/run5-base/chat_checks_max_base.json",
+          "sha256": "6d1c3d2fdf386ce7332166ff05568fb6da96dc618c498474071fc18e5ee98d86"
+        }
+      }
+    }
+  ]
+}

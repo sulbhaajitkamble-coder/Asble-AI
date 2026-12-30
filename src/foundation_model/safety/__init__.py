@@ -9,6 +9,7 @@ from foundation_model.safety.validators import (
     find_pii,
     find_secrets,
     redact,
+    redact_secrets,
     validate_input_text,
     validate_output_text,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "find_pii",
     "find_secrets",
     "redact",
+    "redact_secrets",
     "validate_input_text",
     "validate_output_text",
 ]

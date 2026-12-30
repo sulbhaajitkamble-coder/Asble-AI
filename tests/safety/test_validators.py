@@ -10,6 +10,7 @@ from foundation_model.safety.validators import (
     detect_prompt_injection,
     find_pii,
     find_secrets,
+    redact_secrets,
     validate_input_text,
     validate_output_text,
 )
@@ -38,6 +39,27 @@ def test_secret_detection_and_redaction() -> None:
     assert {f.detail for f in report.findings} >= {"aws_access_key_id", "github_token"}
     assert fake_aws not in (report.text or "") and fake_gh not in (report.text or "")
     assert report.ok  # output validation reports; it does not block
+
+
+def test_the_shapes_the_commit_scanner_knows_are_redacted_too() -> None:
+    keys = {"asble_api_key": "asb_" + "k" * 43, "huggingface_token": "hf_" + "a1" * 16,
+            "github_token": "github_pat_" + "b2" * 21, "aws_access_key_id": "ASIA" + "C" * 16}
+    for kind, key in keys.items():
+        text, kinds = redact_secrets(f"use {key} here")
+        assert (text, kinds) == (f"use [REDACTED:{kind}] here", [kind])
+    assert redact_secrets("asb_" + "k" * 44) == ("asb_" + "k" * 44, [])  # not an Asble key's length
+    assert redact_secrets("no keys here, only a password manager") == ("no keys here, only a password manager", [])
+
+
+def test_overlapping_finds_are_one_redaction_that_covers_them_all() -> None:
+    key = "sk-" + "d" * 30
+    text, kinds = redact_secrets(f"api_key = {key} ok")
+    assert text == "[REDACTED:credential_assignment] ok" and kinds == ["credential_assignment"]
+    # a finding that starts inside an earlier one and runs past it is still covered to its end
+    from foundation_model.safety.validators import Finding, redact
+
+    spans = [Finding("secret", "a", "high", 0, 6), Finding("secret", "b", "high", 4, 10)]
+    assert redact("0123456789tail", spans) == "[REDACTED:a]tail"
 
 
 def test_pii_detection() -> None:
@@ -81,8 +103,8 @@ def test_streaming_redactor_bounds_its_holdback() -> None:
 
 # Synthetic secrets whose patterns contain whitespace (not real keys or passwords).
 SPANNING = {
-    "private_key": "key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsynthetic0123456789\nQWERTYsynthetic9876543210\n-----END RSA PRIVATE KEY-----\ndone",
-    "truncated_private_key": "key:\n-----BEGIN PRIVATE KEY-----\nMIIEowIBAAKCAQEAsynthetic0123456789\nQWERTY",
+    "private_key": "key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsynthetic0123456789\nQWERTYsynthetic9876543210\n-----END RSA PRIVATE KEY-----\ndone",  # secret-scan: allow
+    "truncated_private_key": "key:\n-----BEGIN PRIVATE KEY-----\nMIIEowIBAAKCAQEAsynthetic0123456789\nQWERTY",  # secret-scan: allow
     "bearer_token": "use Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789 now",
     "credential_assignment": "the password: hunter2hunter2 is set",
 }

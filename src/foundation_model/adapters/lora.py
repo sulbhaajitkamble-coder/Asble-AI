@@ -11,10 +11,15 @@ checkpoint on disk is never rewritten.  An adapted linear layer computes::
 ``A`` and ``B`` are trained, in float32, whatever the base model's precision.
 
 An adapter directory holds ``adapter.safetensors`` and ``adapter_config.json``.  The
-config records the SHA-256 of the base checkpoint's weights, and an adapter is refused
-for any other base.  :meth:`LoRAAdapters.merge` folds an adapter into the base weights
-(``W += s * B @ A``); in a bfloat16 model the merged weights are rounded to bfloat16, so
-the exact (unmerged) form is the default at inference.
+config records the SHA-256 of the base checkpoint's weights and where they were imported
+from, and an adapter is refused for any other base with one exception: another copy imported
+from the same source (same repository and revision, model config and tokenizer) but stored in
+another precision, such as the int8 or int4 copy of a bf16 base, takes it, and the adapter
+then runs on that copy's approximated weights (:func:`base_match` says which case applies).
+Adapters attach to quantized layers as to ordinary ones.  :meth:`LoRAAdapters.merge` folds an
+adapter into the base weights (``W += s * B @ A``); in a bfloat16 model the merged weights are
+rounded to bfloat16, so the exact (unmerged) form is the default at inference.  Quantized
+layers cannot be merged into.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ import torch.nn.functional as F
 from torch import nn
 
 from foundation_model.adapters.config import LoRAConfig
+from foundation_model.architecture.quantization import QuantizedLinear
 from foundation_model.core.config import sha256_file
 from foundation_model.core.errors import CheckpointError, ConfigError
 from foundation_model.core.metadata import CheckpointMetadata, utc_now_iso
@@ -43,13 +49,24 @@ ADAPTER_CONFIG_FILE = "adapter_config.json"
 ADAPTER_FORMAT = "foundation_model.lora"
 ADAPTER_FORMAT_VERSION = 1
 
+_ADAPTABLE = (nn.Linear, QuantizedLinear)  # layers an adapter can be attached to
+
+
+def _device_of(layer: nn.Module) -> torch.device:
+    """Where a linear layer's weights are (a quantized layer keeps them in buffers)."""
+    for tensor in layer.parameters():
+        return tensor.device
+    for tensor in layer.buffers():
+        return tensor.device
+    return torch.device("cpu")
+
 
 class LoRAAdapter(nn.Module):
     """The two low-rank factors for one linear layer."""
 
-    def __init__(self, base: nn.Linear, rank: int, scaling: float, dropout: float, generator: torch.Generator) -> None:
+    def __init__(self, base: nn.Module, rank: int, scaling: float, dropout: float, generator: torch.Generator) -> None:
         super().__init__()
-        device = base.weight.device
+        device = _device_of(base)
         a = torch.empty(rank, base.in_features, dtype=torch.float32)
         nn.init.kaiming_uniform_(a, a=math.sqrt(5), generator=generator)  # the PEFT library's default
         self.lora_A = nn.Parameter(a.to(device))
@@ -87,8 +104,9 @@ class LoRAAdapters(nn.Module):
         self.config = config
         self.enabled = True
         self.merged = False
+        self.base_match = "exact"  # how the model relates to the base the adapter was trained on (see base_match)
         targets = [(name, module) for name, module in model.named_modules()
-                   if isinstance(module, nn.Linear) and name.rsplit(".", 1)[-1] in config.target_modules]
+                   if isinstance(module, _ADAPTABLE) and name.rsplit(".", 1)[-1] in config.target_modules]
         if not targets:
             raise ConfigError(f"no linear layers named {config.target_modules} in the model")
         found = {name.rsplit(".", 1)[-1] for name, _ in targets}
@@ -96,7 +114,7 @@ class LoRAAdapters(nn.Module):
         if missing:
             raise ConfigError(f"the model has no linear layers named {missing}")
         generator = torch.Generator().manual_seed(seed)
-        self.targets: dict[str, nn.Linear] = {}
+        self.targets: dict[str, nn.Module] = {}
         self._handles: list[Any] = []
         for name, module in targets:
             adapter = LoRAAdapter(module, config.rank, config.scaling, config.dropout, generator)
@@ -161,6 +179,10 @@ class LoRAAdapters(nn.Module):
         """Add every adapter to its base weight (rounded to the weight's precision)."""
         if self.merged:
             return
+        quantized = [name for name, layer in self.targets.items() if isinstance(layer, QuantizedLinear)]
+        if quantized:
+            raise ConfigError(f"an adapter cannot be merged into quantized layers ({quantized[0]} and "
+                              f"{len(quantized) - 1} more); apply it unmerged")
         with torch.no_grad():
             for name, adapter in self.items():
                 weight = self.targets[name].weight
@@ -205,10 +227,54 @@ def base_identity(metadata: CheckpointMetadata, path: str | Path | None = None) 
     if path is not None:
         identity["path"] = str(path)
     training = metadata.training if isinstance(metadata.training, dict) else {}
-    for key in ("source_repo", "source_revision", "license", "trained_by"):
+    for key in ("provenance", "source_repo", "source_revision", "license", "trained_by"):
         if key in training:
             identity[key] = training[key]
+    extras = metadata.extras if isinstance(metadata.extras, dict) else {}
+    if isinstance(extras.get("quantization"), dict):
+        identity["quantization"] = dict(extras["quantization"])
     return identity
+
+
+def _fields(metadata: CheckpointMetadata | Mapping[str, Any]) -> dict[str, Any]:
+    if isinstance(metadata, Mapping):
+        values = {key: metadata.get(key) for key in ("weights_sha256", "model_config_sha256", "tokenizer_fingerprint",
+                                                     "training")}
+    else:
+        values = {key: getattr(metadata, key, None) for key in ("weights_sha256", "model_config_sha256",
+                                                                "tokenizer_fingerprint", "training")}
+    if not isinstance(values["training"], Mapping):
+        values["training"] = {}
+    return values
+
+
+def base_match(base: Mapping[str, Any], metadata: CheckpointMetadata | Mapping[str, Any]) -> str | None:
+    """How a checkpoint relates to the base an adapter was trained on.
+
+    ``base`` is what the adapter records (``adapter_config.json``'s ``base``); ``metadata`` is
+    the checkpoint's (a :class:`CheckpointMetadata` or the dict in its ``metadata.json``).
+
+    * ``"exact"``: the very weights the adapter was trained on (the same SHA-256);
+    * ``"same source"``: another copy imported, unchanged apart from its precision, from the
+      same source (repository and revision) with the same model config and tokenizer, for
+      example the int8 copy of a bf16 base: the adapter applies to its approximated weights;
+    * ``None``: any other checkpoint, including one fine-tuned from the same source.
+    """
+    fields = _fields(metadata)
+    expected = base.get("weights_sha256")
+    if expected and fields["weights_sha256"] == expected:
+        return "exact"
+    training = fields["training"]
+    repo, revision = base.get("source_repo"), base.get("source_revision")
+    if not repo or not revision or base.get("provenance", "imported") != "imported":
+        return None
+    if training.get("provenance") != "imported" or (training.get("source_repo"), training.get("source_revision")) != (
+            repo, revision):
+        return None
+    for key in ("model_config_sha256", "tokenizer_fingerprint"):
+        if not base.get(key) or fields[key] != base[key]:
+            return None
+    return "same source"
 
 
 @dataclass
@@ -294,20 +360,26 @@ def load_adapter(directory: str | Path) -> AdapterFile:
     return AdapterFile(root, config, state)
 
 
-def check_base(adapter: AdapterFile, metadata: CheckpointMetadata) -> None:
-    """Refuse an adapter that was trained on a different base checkpoint."""
-    expected = adapter.base.get("weights_sha256")
-    if not expected or metadata.weights_sha256 != expected:
-        raise CheckpointError(f"adapter {adapter.path} was made for base weights {str(expected)[:16]}..., "
-                              f"not {str(metadata.weights_sha256)[:16]}...")
+def check_base(adapter: AdapterFile, metadata: CheckpointMetadata) -> str:
+    """Refuse an adapter that was trained on a different base; return how this base matches
+    (``"exact"`` or ``"same source"``, see :func:`base_match`)."""
+    match = base_match(adapter.base, metadata)
+    if match is None:
+        expected = adapter.base.get("weights_sha256")
+        source = adapter.base.get("source_repo")
+        raise CheckpointError(f"adapter {adapter.path} was made for base weights {str(expected)[:16]}..."
+                              + (f" (imported from {source})" if source else "")
+                              + f", not {str(metadata.weights_sha256)[:16]}...")
+    return match
 
 
 def apply_adapter(model: nn.Module, metadata: CheckpointMetadata, adapter: AdapterFile | str | Path, *,
                   merge: bool = False) -> LoRAAdapters:
     """Attach a saved adapter to ``model`` (loaded from the checkpoint ``metadata`` describes)."""
     file = adapter if isinstance(adapter, AdapterFile) else load_adapter(adapter)
-    check_base(file, metadata)
+    match = check_base(file, metadata)
     adapters = attach_lora(model, file.lora_config)
+    adapters.base_match = match
     adapters.load_adapter_state(file.state)
     adapters.eval()
     if merge:
@@ -318,6 +390,6 @@ def apply_adapter(model: nn.Module, metadata: CheckpointMetadata, adapter: Adapt
 
 __all__ = [
     "ADAPTER_CONFIG_FILE", "ADAPTER_WEIGHTS_FILE", "AdapterFile", "LoRAAdapter", "LoRAAdapters", "apply_adapter",
-    "attach_lora", "base_identity", "check_base", "is_adapter_directory", "load_adapter", "save_adapter",
+    "attach_lora", "base_identity", "base_match", "check_base", "is_adapter_directory", "load_adapter", "save_adapter",
     "set_activation_checkpointing",
 ]

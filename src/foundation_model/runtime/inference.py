@@ -13,8 +13,9 @@ engines (e.g. an external high-throughput server) would plug in here — INTERFA
 from __future__ import annotations
 
 import contextlib
+import copy
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -153,10 +154,12 @@ class InferenceRuntime:
     def from_checkpoint(cls, path: str | Path, *, device: str = "cpu", dtype: str | None = None,
                         adapter: str | Path | None = None, merge_adapter: bool = False,
                         allow_large_allocation: bool = False, **backend_kw: Any) -> InferenceRuntime:
-        """Load a checkpoint, optionally with a LoRA ``adapter`` trained on exactly that checkpoint.
+        """Load a checkpoint, optionally with a LoRA ``adapter`` trained on that checkpoint, or on
+        another precision of the same imported model (an int8 or int4 copy of its bf16 base, say).
 
         The adapter is applied exactly (unmerged) unless ``merge_adapter`` folds it into the
-        weights, which is slightly faster but rounds the result to the weights' precision.
+        weights, which is slightly faster but rounds the result to the weights' precision; it
+        cannot be merged into quantized weights.
         """
         from foundation_model.runtime.model_loader import load_checkpoint
         from foundation_model.tokenizer.tokenizer_registry import load_tokenizer
@@ -165,16 +168,16 @@ class InferenceRuntime:
         tokenizer = loaded.tokenizer or load_tokenizer("byte_level")
         adapter_info: dict[str, Any] | None = None
         if adapter is not None:
-            if isinstance(loaded.metadata.extras, dict) and loaded.metadata.extras.get("quantization"):
-                raise CheckpointError("LoRA adapters need the full-precision model they were trained on; "
-                                      "this checkpoint is quantized")
+            if merge_adapter and isinstance(loaded.metadata.extras, dict) and loaded.metadata.extras.get("quantization"):
+                raise CheckpointError("an adapter cannot be merged into quantized weights; apply it unmerged")
             from foundation_model.adapters.lora import apply_adapter, load_adapter
 
             file = load_adapter(adapter)
-            apply_adapter(loaded.model, loaded.metadata, file, merge=merge_adapter)  # checks the base's SHA-256
+            attached = apply_adapter(loaded.model, loaded.metadata, file, merge=merge_adapter)  # checks the base
             adapter_info = {"path": str(file.path), "name": file.config.get("name"), "trained": file.trained,
                             "merged": merge_adapter, "num_parameters": file.config.get("num_parameters"),
-                            "lora": file.config.get("lora"), "training": file.config.get("training")}
+                            "lora": file.config.get("lora"), "training": file.config.get("training"),
+                            "base_match": attached.base_match}
         runtime = cls._from_model(loaded.model, tokenizer, checkpoint=str(loaded.path), **backend_kw)
         extras = loaded.metadata.extras if isinstance(loaded.metadata.extras, dict) else {}
         chat = extras.get("chat")
@@ -297,26 +300,41 @@ class InferenceRuntime:
         # special tokens must stay visible to the parser (tool calls / reasoning markers)
         return config.updated(stop_token_ids=stops, skip_special_tokens=False)
 
-    def prepare_chat(self, messages: Sequence[Message], config: GenerationConfig) -> tuple[list[int], FitReport, GenerationConfig]:
+    def _template_for(self, think: bool | None) -> Any:
+        """The chat template, with reasoning turned on or off for one request (a copy, so a request that
+        runs at the same time is not affected) when ``think`` is given and the model can switch it."""
+        if think is None or getattr(self.template, "thinking", "none") != "hybrid":
+            return self.template
+        template: Any = copy.copy(self.template)  # a hybrid template (chatml) has set_thinking
+        template.set_thinking(think)
+        return template
+
+    def prepare_chat(self, messages: Sequence[Message], config: GenerationConfig, *,
+                     tools: Sequence[Mapping[str, Any]] | None = None,
+                     think: bool | None = None) -> tuple[list[int], FitReport, GenerationConfig]:
+        """The prompt for ``messages`` fitted to the context window; ``tools`` are described to the model
+        (in its own chat format; a format without tools refuses them).  ``think`` turns a hybrid model's
+        reasoning on or off for this prompt only."""
         chat_config = self._chat_config(config)
         limit = self.max_seq_len or 2048
-        manager = ContextManager(self.template, limit)
+        manager = ContextManager(self._template_for(think), limit, tools=tools)
         _kept, rendered, report = manager.fit(messages, reserve_for_generation=min(chat_config.max_new_tokens, limit // 2))
         return rendered.input_ids, report, chat_config
 
-    def chat(self, messages: Sequence[Message], config: GenerationConfig) -> ChatResult:
+    def chat(self, messages: Sequence[Message], config: GenerationConfig, *, think: bool | None = None) -> ChatResult:
         backend = self._require_backend()
-        ids, report, chat_config = self.prepare_chat(messages, config)
+        ids, report, chat_config = self.prepare_chat(messages, config, think=think)
         with self._model_lock():
             result = backend.generate_batch([ids], chat_config)[0]
-        parsed = self.template.parse_assistant_output(result.token_ids)
+        parsed = self._template_for(think).parse_assistant_output(result.token_ids)
         message = Message("assistant", parsed.content, tool_calls=parsed.tool_calls)
         return ChatResult(message=message, parsed=parsed, generation=result, fit=report, warning=result.warning)
 
-    def stream_chat(self, messages: Sequence[Message], config: GenerationConfig) -> Iterator[StreamChunk]:
+    def stream_chat(self, messages: Sequence[Message], config: GenerationConfig, *,
+                    think: bool | None = None) -> Iterator[StreamChunk]:
         """Stream visible assistant text (special tokens are not displayed)."""
         backend = self._require_backend()
-        ids, _report, chat_config = self.prepare_chat(messages, config)
+        ids, _report, chat_config = self.prepare_chat(messages, config, think=think)
         chat_config = chat_config.updated(skip_special_tokens=True)
         with self._model_lock():
             yield from backend.stream(ids, chat_config)

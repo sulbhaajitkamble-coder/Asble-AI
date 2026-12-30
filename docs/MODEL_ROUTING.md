@@ -31,8 +31,27 @@ refuses a model that would not fit).
 * the provider is configured, enabled and in `allowed_providers` (when that list is not empty);
 * its token is set;
 * the request consented (unless you turned `confirm_each_request` off);
+* the request is not private;
 * its price is known, or `allow_unknown_cost` is on;
-* the estimated cost fits `max_cost_per_request_usd` and the month's remaining `monthly_budget_usd`.
+* the estimated cost fits `max_cost_per_request_usd` and the month's remaining `monthly_budget_usd`,
+  and also what is left of the provider's own monthly budget when it has one
+  (`asble providers add NAME --monthly-budget USD`; such a provider needs its prices);
+* the provider is not passed over for having just failed to answer: after a request finds it down (no
+  answer, or 500, 502, 503, 504 or 529), it is passed over for 30 seconds, twice as long after each
+  further failure in a row, at most 10 minutes (see INFERENCE_PROVIDERS.md).
+
+**A private request never goes outside**, whatever the policy and the consent say:
+`asble remote chat --private` (or `/private` in the chat) and `asble remote ask --private` send
+`"asble": {"private": true}`, and the router then passes over every external model, even one the
+request named. The question is answered by a model on the server, or refused with the reason. A
+conversation marked private stays private, also when it is resumed (its earlier turns go with every
+message); `/new` starts one that is not. A server older than the client refuses the field rather
+than ignore it, so privacy fails closed.
+
+**A request that is not to be stored** (`"asble": {"do_not_store": true}`, `asble remote ask
+--do-not-store`) is routed as a private one: a request sent outside is recorded in the usage ledger
+for the budget, and this one leaves no line there, so every external model is passed over, with that
+reason (see API_GUIDE.md).
 
 **A model you named is never replaced by another** unless you set `fallback_from_selected`. When the
 profile's own model cannot be used and a fallback answers, the decision says `fallback: true`. The client

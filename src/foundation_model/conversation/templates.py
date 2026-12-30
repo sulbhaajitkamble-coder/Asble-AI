@@ -20,12 +20,12 @@ closing ``<|end_of_turn|>``), so training and inference share one formatting def
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from foundation_model.conversation.messages import Message, ToolCall, validate_conversation
-from foundation_model.core.errors import ToolCallParseError
+from foundation_model.core.errors import ConfigError, ToolCallParseError
 from foundation_model.tokenizer.interface import BaseTokenizer
 
 ROLE_TOKENS = {"system": "system", "user": "user", "assistant": "assistant", "tool": "tool"}
@@ -64,7 +64,8 @@ class ConversationTemplate(Protocol):
 
     def render_message(self, message: Message) -> tuple[list[int], list[int]]: ...
 
-    def render(self, messages: Sequence[Message], *, add_generation_prompt: bool = True) -> RenderedConversation: ...
+    def render(self, messages: Sequence[Message], *, add_generation_prompt: bool = True,
+               tools: Sequence[Mapping[str, Any]] | None = None) -> RenderedConversation: ...
 
     def parse_assistant_output(self, token_ids: Sequence[int]) -> ParsedAssistantOutput: ...
 
@@ -119,7 +120,12 @@ class ChatTemplate:
         add([ids_map["end_of_turn"]], is_assistant)
         return tokens, train
 
-    def render(self, messages: Sequence[Message], *, add_generation_prompt: bool = True) -> RenderedConversation:
+    supports_tools = False  # the native format can write calls and results, but cannot describe tools
+
+    def render(self, messages: Sequence[Message], *, add_generation_prompt: bool = True,
+               tools: Sequence[Mapping[str, Any]] | None = None) -> RenderedConversation:
+        if tools:
+            raise ConfigError("this chat format has no way to describe tools to the model")
         items = validate_conversation(messages)
         ids: list[int] = [self.ids["bos"]] if self.add_bos else []
         mask: list[int] = [0] * len(ids)

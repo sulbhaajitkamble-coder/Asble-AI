@@ -3,14 +3,27 @@
 * **Reading is controlled.**  The model sees only the files you attach with ``/file``, and in coding
   mode only files inside the workspace: no ``..``, no absolute path and no link that leads out of it.
   Files that usually hold secrets (``.env``, private keys, credential files, ``.ssh``, ``.aws``, ...)
-  are never attached.  ``/ls`` lists the workspace.
+  are never attached.  ``/ls`` lists the workspace, and ``/map`` attaches a short map of it: its files,
+  line counts and each Python module's classes and functions, read without running anything
+  (:mod:`foundation_model.app.project_map`).
 * **Writing needs your confirmation.**  ``/code`` names the file and asks before it writes.  In a
   workspace you trusted (``asble workspace trust FOLDER``) a *new* file is written without asking;
   replacing an existing file always shows the change and asks, every time.  Nothing is written
   inside ``.git``.
-* **Nothing is run.**  The chat has no shell command, and code the model writes is only shown,
-  compared (``/diff``) or saved after you say yes: generated code is never executed.
+* **Code is never run by itself.**  The chat has no shell command, and code the model writes is only
+  shown, compared (``/diff``) or saved after you say yes: generated code is never executed.  Coding
+  mode starts ``git``, for the read-only ``/git status`` and ``/git diff``
+  (:mod:`foundation_model.app.git_view`), with the repository's own hooks, filters and diff programs
+  switched off; and ``/run NAME`` runs a command that you allowed for the folder in a terminal
+  (``asble workspace allow``), word for word, after your yes
+  (:mod:`foundation_model.app.workspace_commands`).  Neither the model nor the chat can allow one.
+* **Asble's own folder stays out of reach.**  When ASBLE_HOME (settings, keys, conversations and the
+  allowed commands) is inside the workspace, nothing in it is listed as readable, attached or written;
+  a workspace inside ASBLE_HOME is refused.
 * **The model has no access to this computer.**  It sees only what you attach and answers in text.
+  With tools on, it can also ask to list, read and search the files inside the workspace
+  (:mod:`foundation_model.app.workspace_tools`), within the same limits; each call runs only after
+  you say yes.
 
 A workspace must be a project folder: the root of the file system and your home folder are refused,
 because they would put everything you own in reach of one attachment.
@@ -54,6 +67,7 @@ class WorkspaceError(ValueError):
 class Workspace:
     root: Path
     trusted: bool = False
+    home_inside: tuple[str, ...] = ()  # where ASBLE_HOME is inside the workspace (its parts), if it is
 
     @classmethod
     def open(cls, folder: str | Path, *, home: Path | None = None) -> Workspace:
@@ -64,8 +78,16 @@ class Workspace:
         if root == Path(root.anchor) or root == Path.home().resolve():
             raise WorkspaceError(f"{root} is too wide for a workspace (it holds everything else too); "
                                  "choose a project folder")
+        home_inside: tuple[str, ...] = ()
+        if home is not None:
+            own = Path(home).expanduser().resolve()
+            if root == own or own in root.parents:
+                raise WorkspaceError(f"{root} is Asble's own folder (ASBLE_HOME: settings, keys, conversations) "
+                                     "or inside it; choose a project folder")
+            if root in own.parents:
+                home_inside = own.relative_to(root).parts
         trusted = home is not None and str(root) in trusted_folders(home)
-        return cls(root=root, trusted=trusted)
+        return cls(root=root, trusted=trusted, home_inside=home_inside)
 
     # ------------------------------------------------------------------ paths
     def relative(self, path: Path) -> str:
@@ -85,7 +107,13 @@ class Workspace:
                                  "inside it")
         return resolved
 
+    def in_asble_home(self, path: Path) -> bool:
+        """True for a path in ASBLE_HOME, when it is inside the workspace."""
+        return bool(self.home_inside) and path.relative_to(self.root).parts[:len(self.home_inside)] == self.home_inside
+
     def is_secret(self, path: Path) -> bool:
+        if self.in_asble_home(path):
+            return True
         parts = [part.lower() for part in path.relative_to(self.root).parts]
         if any(part in SECRET_DIRS for part in parts[:-1]):
             return True
@@ -95,6 +123,9 @@ class Workspace:
         return any(fnmatch.fnmatchcase(name, pattern) for pattern in SECRET_NAMES)
 
     def _refuse_secret(self, path: Path) -> None:
+        if self.in_asble_home(path):
+            raise WorkspaceError(f"{self.relative(path)} is in Asble's own folder (ASBLE_HOME: settings, keys, "
+                                 "conversations and the allowed commands), so coding mode neither reads nor writes it")
         if self.is_secret(path):
             raise WorkspaceError(f"{self.relative(path)} usually holds secrets (keys, tokens, passwords), so coding "
                                  "mode neither reads nor writes it")
@@ -112,6 +143,8 @@ class Workspace:
         path = self.resolve(given)
         if path == self.root or path.is_dir():
             raise WorkspaceError(f"{given} is a folder; give a file name")
+        if path.exists() and not path.is_file():  # a named pipe or a device: reading what it held would hang
+            raise WorkspaceError(f"{given} is not a regular file, so coding mode does not write it")
         if ".git" in path.relative_to(self.root).parts:
             raise WorkspaceError("coding mode does not write inside .git")
         self._refuse_secret(path)

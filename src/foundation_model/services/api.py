@@ -3,19 +3,22 @@
 OpenAI-compatible endpoints (any OpenAI client can use the server by changing its base URL):
 
 * ``GET  /health``: no key needed, says only that the server is up;
+* ``GET  /ready``: no key needed, says only whether a model is loaded (200) or not yet (503);
 * ``GET  /v1/models``: the profiles (``asble-light``, ``asble-pro``, ``asble-max``), the installed
   models and, only when external routing is on, the profiles' external models;
 * ``POST /v1/chat/completions``: chat, streamed (``stream: true``) or not;
 * ``POST /v1/completions``: raw text completion with a model on the server;
 * ``POST /v1/tokenize``: token IDs for a text, with a model on the server;
-* ``GET  /v1/usage``: this key's usage this month (all keys with the admin scope).
+* ``GET  /v1/usage``: this key's usage this month (all keys with the admin scope);
+* ``GET  /metrics``: the server's metrics in the Prometheus text format, for a key with the chat
+  or the metrics scope (a ``metrics`` key can read metrics and nothing else).
 
 The server's own endpoints (``/api/v1/...``): ``server/status``, ``server/models``,
 ``server/profiles``, ``server/storage``, ``server/training``, ``server/providers``,
 ``server/metrics``, ``router/explain``, and for admin keys ``server/models/load``,
 ``server/models/unload``, ``server/profile`` and ``server/audit``.
 
-Every endpoint but ``/health`` needs an API key (``Authorization: Bearer asb_...``), even on
+Every endpoint but ``/health`` and ``/ready`` needs an API key (``Authorization: Bearer asb_...``), even on
 loopback: requests that come through a reverse proxy or an SSH tunnel arrive from loopback too.
 Every answer carries ``asble.route``: where it ran (``vps`` or ``external``), the model, the
 provider, whether it is billable, and the router's reasons.  Answers from models on the server
@@ -34,30 +37,42 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.types import Message as ASGIMessage
 
-from foundation_model.core.errors import FoundationModelError
+from foundation_model.core.errors import FoundationModelError, ToolValidationError
 from foundation_model.core.metadata import __version__
-from foundation_model.services.audit import AuditLog
+from foundation_model.services import web_chat
+from foundation_model.services.audit import AuditLog, parse_since
 from foundation_model.services.keys import KeyRecord, KeyStore
-from foundation_model.services.manager import Busy, ModelManager, NotEnoughMemory
-from foundation_model.services.monitor import CpuSampler, snapshot, storage_report
+from foundation_model.services.manager import (
+    STOP_POLL_SECONDS,
+    STOPPING_MESSAGE,
+    Busy,
+    ModelManager,
+    NotEnoughMemory,
+    Stopping,
+)
+from foundation_model.services.monitor import CpuSampler, LatencyStats, headroom_report, snapshot, storage_report
 from foundation_model.services.paths import Home, PlatformError, as_dict, read_json, write_json
+from foundation_model.services.prometheus import CONTENT_TYPE as PROMETHEUS_CONTENT_TYPE
+from foundation_model.services.prometheus import render as render_prometheus
+from foundation_model.services.provider_health import ProviderHealth
 from foundation_model.services.providers import OpenAICompatibleClient, ProviderError, estimate_cost
-from foundation_model.services.ratelimit import RateLimiter
+from foundation_model.services.ratelimit import FailureBlocker, RateLimiter
 from foundation_model.services.registry import model_records, record_for
-from foundation_model.services.router import RouteDecision, Router, kill_switch_active
+from foundation_model.services.router import NOT_STORED_REASON, RouteDecision, Router, kill_switch_active
 from foundation_model.services.training_status import training_status
 from foundation_model.services.usage import UsageLedger, UsageRecord
 from foundation_model.serving.app import (
+    SECURITY_HEADERS,
     APIError,
     BodySizeLimitMiddleware,
     HostHeaderMiddleware,
@@ -66,16 +81,37 @@ from foundation_model.serving.app import (
     _error_body,
     _finish,
 )
-from foundation_model.serving.schemas import ChatCompletionRequest, CompletionRequest, TokenizeRequest
+from foundation_model.serving.schemas import (
+    ChatCompletionRequest,
+    CompletionRequest,
+    TokenizeRequest,
+    reasoning_refusal,
+)
 
 __all__ = ["PlatformSettings", "ServerContext", "create_server_app", "load_settings"]
 
 LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 KEEPALIVE_SECONDS = 15.0
+STOPPING_RETRY_SECONDS = 30  # Retry-After of a request refused because the server stops (a restart takes about that)
 
 
 # ---------------------------------------------------------------------------------- settings
+AUTH_BLOCK_WINDOW_SECONDS = 600  # auth_block_failures failed keys within this long block an address
+
+
+def long_blocks_apply(address: str) -> bool:
+    """Whether an address can be blocked for long: not the server itself.  Behind an SSH tunnel, or a
+    proxy whose X-Forwarded-For is not trusted, every client arrives from 127.0.0.1, and one client
+    with a wrong key would lock them all out; such requests keep the per-minute limit."""
+    if address == "unknown":
+        return False
+    try:
+        return not ipaddress.ip_address(address).is_loopback
+    except ValueError:
+        return True
+
+
 @dataclass
 class PlatformSettings:
     host: str = "127.0.0.1"
@@ -86,6 +122,8 @@ class PlatformSettings:
     location_label: str = "server"  # what answers from this machine are labelled: "vps" on a VPS
     requests_per_minute: int = 30
     auth_failures_per_minute: int = 10
+    auth_block_failures: int = 30  # failed keys from one address within 10 minutes that block it; 0: never
+    auth_block_minutes: float = 60.0  # how long such an address is blocked
     max_request_bytes: int = 1_048_576
     max_prompt_chars: int = 200_000
     max_messages: int = 256
@@ -94,8 +132,13 @@ class PlatformSettings:
     wait_seconds: float = 300.0
     threads: int = 0
     preload: bool = True
+    idle_unload_minutes: float = 0.0  # unload the model after this long without requests; 0 keeps it loaded
+    usage_retention_months: int = 0  # months of usage records kept, this one counted; 0 keeps them all
+    audit_retention_days: int = 0  # days of audit events kept; 0 keeps them (rotation still caps the files)
+    audit_journal: bool = False  # also send each audit event to the system journal (journalctl -t asble)
     enable_docs: bool = False
     cors_origins: list[str] = field(default_factory=list)
+    web_chat: bool = True  # the browser chat at /chat: static files; every answer still needs a chat key
 
     def is_loopback(self) -> bool:
         if self.host == "localhost":
@@ -116,6 +159,23 @@ class PlatformSettings:
                      "max_messages", "max_new_tokens_limit"):
             if getattr(self, name) < 1:
                 raise PlatformError(f"{name} must be at least 1")
+        failures, minutes = self.auth_block_failures, self.auth_block_minutes
+        if isinstance(failures, bool) or not isinstance(failures, int) or not 0 <= failures <= 100_000:
+            raise PlatformError("auth_block_failures must be a whole number from 0 (never block for long) to 100000")
+        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 1 <= minutes <= 10080:
+            raise PlatformError("auth_block_minutes must be a number of minutes from 1 to 10080 (a week)")
+        idle = self.idle_unload_minutes
+        if isinstance(idle, bool) or not isinstance(idle, (int, float)) or not 0 <= idle <= 10080:
+            raise PlatformError("idle_unload_minutes must be a number of minutes from 0 (keep the model loaded) to "
+                                "10080 (a week)")
+        for name, top, unit in (("usage_retention_months", 1200, "months"), ("audit_retention_days", 36500, "days")):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= top:
+                raise PlatformError(f"{name} must be a whole number of {unit} from 0 (keep everything) to {top}")
+        if not isinstance(self.audit_journal, bool):
+            raise PlatformError("audit_journal is true or false")
+        if not isinstance(self.web_chat, bool):
+            raise PlatformError("web_chat is true or false")
         if self.location_label not in ("server", "vps", "local"):
             raise PlatformError("location_label is server, vps or local")
         if "*" in self.cors_origins:
@@ -149,6 +209,10 @@ class AsbleOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     allow_external: bool = False  # this request may be sent to an external provider
+    private: bool = False  # never send this request outside this server, whatever the router policy says
+    # leave no line in the usage ledger, not even its counts; answered on this server only (as a private
+    # request), since an external request must be recorded for the budget; still rate limited
+    do_not_store: bool = False
     think: bool | None = None  # reasoning on or off, for models that can switch
     adapter: bool | None = None  # apply the model's LoRA adapter (default: yes, if one is installed)
     default_system: bool = True  # add Asble's honest system prompt when the request has none
@@ -192,6 +256,7 @@ class ExplainRequest(BaseModel):
     model: str | None = None
     messages: list[dict[str, Any]] = Field(default_factory=list)
     allow_external: bool = False
+    private: bool = False
     max_tokens: int = Field(default=1024, ge=1, le=100_000)
 
 
@@ -207,6 +272,10 @@ class _Options:
     think: bool | None = None
     default_system: bool = True
     context: int | None = None
+    tools: list[dict[str, Any]] = field(default_factory=list)  # described to the model; calls are returned, never run
+    parallel_tool_calls: bool = True
+    json_object: bool = False  # JSON output mode: the answer can only be one JSON object
+    store: bool = True  # False for asble.do_not_store: no line in the usage ledger
 
 
 # ---------------------------------------------------------------------------------- middleware
@@ -234,6 +303,39 @@ class RequestIdMiddleware:
         await self.app(scope, receive, send_with_id)
 
 
+class StatusCountMiddleware:
+    """Pass the status code of every answer to ``record``: outermost, so refusals by the other
+    middleware count too, and an error that escapes as a 500 is counted as one.  Probes of
+    ``skip_paths`` are not counted: ``/ready`` answers 503 until a model is loaded, by design."""
+
+    def __init__(self, app: ASGIApp, *, record: Callable[[int], None],
+                 skip_paths: frozenset[str] = frozenset({"/health", "/ready"})) -> None:
+        self.app = app
+        self.record = record
+        self.skip_paths = skip_paths
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path") in self.skip_paths:
+            await self.app(scope, receive, send)
+            return
+        status: int | None = None
+
+        async def send_counted(message: ASGIMessage) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start" and status is None:
+                status = int(message["status"])
+                self.record(status)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_counted)
+        except Exception:
+            if status is None:  # Starlette answers it with a 500 outside this middleware
+                status = 500
+                self.record(status)
+            raise
+
+
 # ---------------------------------------------------------------------------------- context
 class ServerContext:
     """Everything the API needs, built once when the server starts."""
@@ -245,12 +347,17 @@ class ServerContext:
         self.store = home.store
         self.keys = KeyStore(home.keys_path)
         self.usage = UsageLedger(home.usage_dir)
-        self.audit = AuditLog(home.audit_dir)
+        self.audit = AuditLog(home.audit_dir, journal=self.settings.audit_journal)
         self.manager = manager or ModelManager(self.store, threads=settings.threads, wait_seconds=settings.wait_seconds,
-                                               on_event=self.audit.event)
-        self.router = Router(home, memory_check=self.manager.memory_check, spent_usd=self.usage.spent_usd)
+                                               on_event=self.audit.event,
+                                               idle_unload_seconds=float(settings.idle_unload_minutes) * 60)
+        self.provider_health = ProviderHealth()  # providers that just failed to answer are passed over for a while
+        self.router = Router(home, memory_check=self.manager.memory_check, spent_usd=self.usage.spent_usd,
+                             health=self.provider_health, spent_by_provider=self.usage.spent_by_provider)
         self.limiter = RateLimiter(settings.requests_per_minute, burst=max(3, settings.requests_per_minute))
         self.auth_failures = RateLimiter(settings.auth_failures_per_minute, burst=settings.auth_failures_per_minute)
+        self.auth_blocks = FailureBlocker(settings.auth_block_failures, AUTH_BLOCK_WINDOW_SECONDS,
+                                          float(settings.auth_block_minutes) * 60)
         self.cpu = CpuSampler(interval=0.2)
         self.started = time.time()
         self.provider_transport = provider_transport
@@ -260,6 +367,24 @@ class ServerContext:
         self._counter_lock = threading.Lock()
         self.counters: dict[str, float] = {"requests": 0, "errors": 0, "completion_tokens": 0, "writing_seconds": 0.0,
                                            "prompt_tokens": 0, "reading_seconds": 0.0, "external_requests": 0}
+        self.error_responses: dict[int, int] = {}  # answers with a 4xx or 5xx status since the start, by status
+        self.latency = LatencyStats()
+        self.stopping = self.manager.stopping  # set by begin_shutdown(): answers end, waiting requests give up
+
+    def begin_shutdown(self) -> None:
+        """The service is stopping (SIGTERM): answers being written end with a ``server_stopping``
+        error, requests that wait for the model give up, and no model is loaded any more.  Safe to call
+        from a signal handler: it only sets an event."""
+        self.stopping.set()
+
+    def count_response(self, status: int) -> None:
+        if status >= 400:
+            with self._counter_lock:
+                self.error_responses[status] = self.error_responses.get(status, 0) + 1
+
+    def error_counts(self) -> dict[str, int]:
+        with self._counter_lock:
+            return {str(status): count for status, count in sorted(self.error_responses.items())}
 
     def count(self, **values: float) -> None:
         with self._counter_lock:
@@ -336,13 +461,82 @@ def _options_from(req: Any, key: KeyRecord, settings: PlatformSettings, default_
     options.max_new_tokens = limit or min(default_max, settings.max_new_tokens_limit)
     extra: AsbleOptions = getattr(req, "asble", None) or AsbleOptions()
     options.think, options.default_system, options.context = extra.think, extra.default_system, extra.context
+    options.store = not extra.do_not_store
+    definitions = getattr(req, "tool_definitions", None)  # chat requests only
+    if definitions is not None:
+        try:
+            options.tools = definitions()
+        except ToolValidationError as exc:
+            raise APIError(400, str(exc)) from exc
+        options.parallel_tool_calls = req.parallel_tool_calls is not False
+    if getattr(req, "json_mode", None) is not None and req.json_mode():  # chat requests only
+        problem = req.json_mode_problem()
+        if problem:
+            raise APIError(400, problem)
+        if options.think:
+            raise APIError(400, "asble.think cannot be true with response_format 'json_object': the answer, reasoning "
+                                "included, could only be JSON", code="unsupported_parameter")
+        options.json_object = True
     return options
 
 
+def _returned_calls(calls: list[Any], errors: list[str], options: _Options) -> tuple[list[Any], dict[str, Any]]:
+    """The tool calls a reply returns, and what ``asble.tool_calls`` says about them: how many tools were
+    described, the problems found (a call that could not be read, an unknown name, arguments that do not
+    match), and how many calls were left out because ``parallel_tool_calls`` was false."""
+    from foundation_model.tools.definitions import tool_call_warnings
+
+    dropped = len(calls) - 1 if not options.parallel_tool_calls and len(calls) > 1 else 0
+    calls = calls[:1] if dropped else calls
+    info: dict[str, Any] = {"tools": len(options.tools), "calls": len(calls)}
+    problems = [*errors, *tool_call_warnings(calls, options.tools)]
+    if problems:
+        info["problems"] = problems
+    if dropped:
+        info["left_out"] = dropped
+    return calls, info
+
+
+def _call_delta(index: int, call: Any) -> dict[str, Any]:
+    return {"index": index, **call.to_dict()}
+
+
+def _stopping_error() -> APIError:
+    return APIError(503, STOPPING_MESSAGE, "server_error", "server_stopping")
+
+
+def _pause(seconds: float, *events: threading.Event | None) -> bool:
+    """Wait ``seconds``; False as soon as one of ``events`` is set (the client left, or the server stops)."""
+    deadline = time.monotonic() + seconds
+    while not any(event is not None and event.is_set() for event in events):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return True
+        time.sleep(min(0.1, left))
+    return False
+
+
+def _stop_check(stop: threading.Event | None, stopping: threading.Event | None = None) -> Callable[..., None]:
+    """Raise once ``stop`` is set (the client of a stream went away) or ``stopping`` (the server
+    stops): checked after the model is acquired and after each chunk of the prompt, so a long
+    prompt is not read to the end for nobody."""
+    def check(*_progress: int) -> None:
+        if stopping is not None and stopping.is_set():
+            raise _stopping_error()
+        if stop is not None and stop.is_set():
+            raise APIError(499, "the client went away before the answer began", "client_closed")
+    return check
+
+
 def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: list[Any],
-                       options: _Options) -> Iterator[tuple[str, Any]]:
+                       options: _Options, *, stop: threading.Event | None = None) -> Iterator[tuple[str, Any]]:
     """Generate with a model on this server: ``("start", info)``, then ``("reasoning"|"answer",
-    text)`` pieces, then ``("done", info)``.  Holds the model for the whole reply."""
+    text)`` pieces, then ``("done", info)``.  Holds the model for the whole reply.  ``stop`` (set
+    when a streaming client goes away) ends it before or while the prompt is read; between pieces
+    of the answer, the caller stops asking for more.  When the server stops (``ctx.stopping``), the
+    reply ends with a ``server_stopping`` error between two chunks of the prompt or two pieces of the
+    answer."""
+    check = _stop_check(stop, ctx.stopping)
     from foundation_model.app.chat import ChatOptions, default_system_prompt, generation_config
     from foundation_model.app.session import ThinkSplitter
     from foundation_model.conversation.chatml import THINK_START
@@ -351,10 +545,18 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
     profile = ctx.router.profiles.get(decision.profile)
     context = options.context or profile.context
     with ctx.manager.use(_installed(decision), adapter=decision.adapter, context=context) as loaded:
+        check()  # the client may have left while the request waited for the model
         runtime = loaded.runtime
         template = runtime.template
+        if options.tools and not getattr(template, "supports_tools", False):
+            raise APIError(400, f"{decision.model} cannot be given tools: it was not trained to call them (its chat "
+                                "format has no tool-call markers)", code="unsupported_parameter")
         thinking_mode = str(getattr(template, "thinking", "none"))
         think = options.think if options.think is not None else (profile.think if profile.think is not None else True)
+        if options.json_object:  # reasoning is not JSON: a hybrid model answers without it
+            if thinking_mode == "always":
+                raise APIError(400, reasoning_refusal(decision.model), code="unsupported_parameter")
+            think = False
         if thinking_mode == "hybrid":
             template.set_thinking(bool(think))
         conversation = list(messages)
@@ -368,7 +570,9 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
                                    max_new_tokens=options.max_new_tokens)
         if options.stop or options.penalties:
             config = config.updated(stop_sequences=options.stop or config.stop_sequences, **options.penalties).validate()
-        ids, report, chat_config = runtime.prepare_chat(conversation, config)
+        if options.json_object:
+            config = config.updated(json_object=True)
+        ids, report, chat_config = runtime.prepare_chat(conversation, config, tools=options.tools or None)
         cache = ctx.prompt_cache(options.key_id, loaded)
         prefix = str(getattr(template, "generation_prefix", ""))
         mode = "thinking" if prefix.rstrip().endswith(THINK_START) else (
@@ -379,9 +583,11 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
         started = time.monotonic()
         first: float | None = None
         completion, finish = 0, None
-        stream = runtime.stream_prepared(ids, chat_config, prompt_cache=cache, prefill_chunk=256)
+        stream = runtime.stream_prepared(ids, chat_config, prompt_cache=cache, prefill_chunk=256, on_prefill=check)
         try:
             for chunk in stream:
+                if ctx.stopping.is_set():
+                    raise _stopping_error()
                 if first is None:
                     first = time.monotonic()
                 for kind, piece in splitter.feed(chunk.text):
@@ -399,12 +605,23 @@ def _local_chat_events(ctx: ServerContext, decision: RouteDecision, messages: li
         yield "done", {"prompt_tokens": len(ids), "completion_tokens": completion, "finish_reason": _finish(finish),
                        "reused_prompt_tokens": min(cache.reused_tokens, len(ids)),
                        "reading_seconds": round((first or ended) - started, 3),
-                       "writing_seconds": round(ended - (first or ended), 3)}
+                       "writing_seconds": round(ended - (first or ended), 3),
+                       "first_token_at": first or ended}  # time.monotonic(), for the latency per profile
 
 
-def _provider_payload(decision: RouteDecision, messages: list[Any], options: _Options, policy_max: int) -> dict[str, Any]:
-    payload: dict[str, Any] = {"model": decision.model,
-                               "messages": [{"role": m.role, "content": m.content} for m in messages],
+def _provider_payload(decision: RouteDecision, messages: list[Any], options: _Options,
+                      policy_max: int) -> tuple[dict[str, Any], list[str]]:
+    """What is sent to the provider, with every credential-shaped string in the messages replaced, and the
+    kind of each string replaced (never the string)."""
+    from foundation_model.safety.validators import redact_secrets
+
+    sent: list[dict[str, str]] = []
+    removed: list[str] = []
+    for m in messages:
+        content, kinds = redact_secrets(m.content)
+        sent.append({"role": m.role, "content": content})
+        removed += kinds
+    payload: dict[str, Any] = {"model": decision.model, "messages": sent,
                                "max_tokens": min(options.max_new_tokens, policy_max)}
     if options.greedy:
         payload["temperature"] = 0
@@ -416,7 +633,7 @@ def _provider_payload(decision: RouteDecision, messages: list[Any], options: _Op
         payload["stop"] = options.stop
     if options.seed is not None:
         payload["seed"] = options.seed
-    return payload
+    return payload, removed
 
 
 # ---------------------------------------------------------------------------------- the app
@@ -432,10 +649,13 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["GET", "POST"],
                            allow_headers=["authorization", "content-type", "x-request-id"],
                            expose_headers=["x-request-id"])
-    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
     app.add_middleware(RequestIdMiddleware)
     app.add_middleware(HostHeaderMiddleware, allowed_hosts=[*LOOPBACK_HOSTS, *settings.allowed_hosts])
+    app.add_middleware(SecurityHeadersMiddleware)  # its headers reach every refusal too
+    # outermost: it counts every answer, but not probes and not the chat page's files (page loads, not requests)
+    app.add_middleware(StatusCountMiddleware, record=ctx.count_response,
+                       skip_paths=frozenset({"/health", "/ready", *(web_chat.PATHS if settings.web_chat else ())}))
 
     # ---------------------------------------------------------------- errors
     @app.exception_handler(APIError)
@@ -444,6 +664,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         if exc.status == 429 and exc.code and exc.code.startswith("retry:"):
             headers["Retry-After"] = exc.code.split(":", 1)[1]
             exc.code = "rate_limited"
+        if exc.code == "server_stopping":
+            headers["Retry-After"] = str(STOPPING_RETRY_SECONDS)
         return JSONResponse(_error_body(exc.message, exc.kind, exc.code), status_code=exc.status, headers=headers)
 
     @app.exception_handler(RequestValidationError)
@@ -456,7 +678,11 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     @app.exception_handler(Exception)
     async def _unexpected(_request: Request, exc: Exception) -> JSONResponse:
         status, message, kind = _platform_error(exc)
-        return JSONResponse(_error_body(message, kind), status_code=status)
+        code = _error_code(exc)
+        headers = {**SECURITY_HEADERS, **({"Retry-After": str(STOPPING_RETRY_SECONDS)}
+                                          if code == "server_stopping" else {})}
+        # Starlette sends this answer outside the middleware, so it carries the headers itself.
+        return JSONResponse(_error_body(message, kind, code), status_code=status, headers=headers)
 
     # ---------------------------------------------------------------- auth
     def client_address(request: Request) -> str:
@@ -466,9 +692,18 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                 return forwarded.split(",")[-1].strip()[:64]
         return request.client.host if request.client else "unknown"
 
-    def require(scope: str) -> Callable[[Request], KeyRecord]:
+    def require(*scopes: str) -> Callable[[Request], KeyRecord]:
+        """A key with one of ``scopes`` (``admin`` has them all)."""
+        wanted = " or ".join(scopes)
+
         def dependency(request: Request) -> KeyRecord:
             address = client_address(request)
+            left = ctx.auth_blocks.blocked(address)
+            if left > 0:
+                until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + left))
+                raise APIError(429, f"this address is blocked until {until} after repeated failed API keys; check the "
+                               "key of each client that uses this server from here", "rate_limit_error",
+                               f"retry:{int(left) + 1}")
             if ctx.auth_failures.blocked(address) > 0:
                 raise APIError(429, "too many failed attempts from this address; wait a minute", "rate_limit_error",
                                "retry:60")
@@ -476,14 +711,31 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             record = ctx.keys.verify(token.strip()) if scheme.lower() == "bearer" else None
             if record is None:
                 ctx.auth_failures.take(address)
+                block = ctx.auth_blocks.failed(address) if long_blocks_apply(address) else 0.0
+                if block:
+                    ctx.audit.event("address_blocked", client=address, failures=settings.auth_block_failures,
+                                    within_minutes=AUTH_BLOCK_WINDOW_SECONDS // 60, minutes=block / 60,
+                                    until=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + block)))
                 sent = token.strip()
-                ctx.audit.event("auth_failed", client=address, path=request.url.path,
-                                sent="nothing" if not sent else ("a revoked or unknown Asble key"
-                                                                 if sent.startswith("asb_") else "not an Asble key"))
+                known = ctx.keys.identify(sent) if scheme.lower() == "bearer" and sent.startswith("asb_") else None
+                rid = str(getattr(request.state, "request_id", ""))
+                if known is not None:  # a key that was real: still in use after it ended, perhaps by someone else
+                    ctx.audit.event("auth_failed", client=address, path=request.url.path, request_id=rid,
+                                    key_name=known.name, key_id=known.id, sent=f"the {known.state} key {known.name}")
+                else:
+                    ctx.audit.event("auth_failed", client=address, path=request.url.path, request_id=rid,
+                                    sent="nothing" if not sent else ("an unknown Asble key" if sent.startswith("asb_")
+                                                                     else "not an Asble key"))
+                if known is not None and known.state == "expired":
+                    raise APIError(401, f"this API key expired at {known.expires_at}; ask the server's owner for a new "
+                                   "one", "authentication_error", "expired_api_key")
                 raise APIError(401, "missing or invalid API key", "authentication_error", "invalid_api_key")
-            if not record.allows(scope):
-                ctx.audit.event("scope_denied", client=address, path=request.url.path, key=record.name, scope=scope)
-                raise APIError(403, f"this key does not have the {scope} scope", "permission_error", "insufficient_scope")
+            if not any(record.allows(scope) for scope in scopes):
+                ctx.audit.event("scope_denied", client=address, path=request.url.path,
+                                request_id=str(getattr(request.state, "request_id", "")), key_name=record.name,
+                                scope=wanted)
+                raise APIError(403, f"this key does not have the {wanted} scope", "permission_error",
+                               "insufficient_scope")
             wait = ctx.limiter.take(record.id)
             if wait > 0:
                 raise APIError(429, f"rate limit: {settings.requests_per_minute} requests a minute for this key",
@@ -495,6 +747,7 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
 
     chat_key = Depends(require("chat"))
     admin_key = Depends(require("admin"))
+    metrics_key = Depends(require("chat", "metrics"))  # a monitoring system's key need not be able to chat
 
     def request_id(request: Request) -> str:
         return str(getattr(request.state, "request_id", "")) or f"req_{uuid.uuid4().hex[:24]}"
@@ -510,15 +763,27 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             info.update(extra)
         return info
 
+    def external_headers(decision: RouteDecision) -> dict[str, str]:
+        """Headers that say an answer came from outside this server, and from which provider, for clients
+        that do not read the ``asble`` field (provider names are plain ASCII, as the provider store checks)."""
+        return {"x-asble-location": "external", "x-asble-provider": decision.provider or "?"}
+
     def record_usage(rid: str, key: KeyRecord, decision: RouteDecision, status: int, *, prompt: int = 0,
-                     completion: int = 0, cost: float = 0.0, endpoint: str, started: float) -> None:
-        ctx.usage.record(UsageRecord(request_id=rid, key=key.name, model=decision.model or decision.ref or "?",
+                     completion: int = 0, cost: float = 0.0, endpoint: str, started: float,
+                     stored: bool = True) -> None:
+        ctx.count(requests=1, errors=1 if status >= 400 else 0)  # the counters in memory count every request
+        if not stored:  # asble.do_not_store: no line in the ledger, not even the counts
+            return
+        ctx.usage.record(UsageRecord(request_id=rid, key=key.name, key_id=key.id,
+                                     model=decision.model or decision.ref or "?",
                                      location="external" if decision.location == "external" else ctx.here(),
                                      status=status, prompt_tokens=prompt, completion_tokens=completion,
                                      cost_usd=round(cost, 6), provider=decision.provider or "",
                                      profile=decision.profile, endpoint=endpoint,
-                                     duration_ms=int((time.monotonic() - started) * 1000)))
-        ctx.count(requests=1, errors=1 if status >= 400 else 0)
+                                     duration_ms=int((time.monotonic() - started) * 1000),
+                                     estimated_cost_usd=(round(decision.estimated_cost_usd, 6)
+                                                         if decision.location == "external"
+                                                         and decision.estimated_cost_usd is not None else None)))
 
     @contextmanager
     def counted_if_refused() -> Iterator[None]:
@@ -531,9 +796,13 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             raise
 
     def decide(model: str | None, messages: list[Any], options: _Options, allow_external: bool,
-               adapter: bool | None) -> RouteDecision:
-        decision = ctx.router.decide(model, messages, consent_external=allow_external,
-                                     max_tokens=options.max_new_tokens, adapter=adapter, context=options.context)
+               adapter: bool | None, *, private: bool = False) -> RouteDecision:
+        # a request that is not stored never goes outside; the reason says which of the two flags kept it here
+        reason = {"private_reason": NOT_STORED_REASON} if not options.store and not private else {}
+        private = private or not options.store
+        decision = ctx.router.decide(model, messages, consent_external=allow_external and not private,
+                                     max_tokens=options.max_new_tokens, adapter=adapter, context=options.context,
+                                     private=private, **reason)
         if not decision.ok:
             raise APIError(decision.status, decision.error or "no model could take this request",
                            "invalid_request_error" if decision.status == 404 else "server_error",
@@ -544,6 +813,19 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "asble-server", "version": __version__}
+
+    @app.get("/ready", response_model=None)
+    async def ready() -> JSONResponse:
+        # Liveness is /health; this says whether an answer can start without a load first.  It
+        # names no model: like /health it needs no key.  After an idle unload it is 503 again
+        # until a request loads the model, so it is no health check for a proxy in that case.
+        is_ready, loading = ctx.manager.ready()
+        if is_ready:
+            return JSONResponse({"ready": True})
+        return JSONResponse({"ready": False}, status_code=503, headers={"Retry-After": "5"} if loading else None)
+
+    if settings.web_chat:  # the page holds no key: it asks for one, and sends it with each request
+        web_chat.add_routes(app)
 
     # ---------------------------------------------------------------- OpenAI-compatible
     @app.get("/v1/models")
@@ -580,10 +862,19 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             profile_guess = ctx.router.resolve_requested(req.model)[0] if req.model is None or req.model.startswith(
                 "asble") else None
             options = _options_from(req, key, settings, profile_guess.max_new_tokens if profile_guess else 1024)
-            decision = decide(req.model, messages, options, extra.allow_external, extra.adapter)
+            decision = decide(req.model, messages, options, extra.allow_external, extra.adapter,
+                              private=extra.private)
+            if decision.location == "external" and not options.store:  # the router never does this; kept closed
+                raise APIError(400, "a do-not-store request is answered on this server only: an external request is "
+                                    "recorded for the budget", code="unsupported_parameter")
+            if decision.location == "external" and (options.tools or any(m.tool_calls or m.role == "tool"
+                                                                         for m in messages)):
+                raise APIError(400, "tools work with this server's own models only: an external provider is never "
+                                    "given tool definitions, calls or results", code="unsupported_parameter")
+            if decision.location == "external" and options.json_object:
+                raise APIError(400, "response_format 'json_object' works with this server's own models only: an "
+                                    "external provider's answer is not held to JSON here", code="unsupported_parameter")
         if decision.location == "external":
-            ctx.audit.event("external_request", request_id=rid, key=key.name, provider=decision.provider,
-                            model=decision.model, estimated_cost_usd=decision.estimated_cost_usd)
             return await _external_chat(req, rid, key, decision, messages, options, started)
         if req.stream:
             return _local_stream(rid, key, decision, messages, options, started, include_usage=True)
@@ -591,39 +882,62 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             events = await run_in_threadpool(lambda: list(_local_chat_events(ctx, decision, messages, options)))
         except Exception as exc:
             status, error_text, error_kind = _platform_error(exc)
-            record_usage(rid, key, decision, status, endpoint="chat", started=started)
-            raise APIError(status, error_text, error_kind) from exc
+            record_usage(rid, key, decision, status, endpoint="chat", started=started, stored=options.store)
+            raise APIError(status, error_text, error_kind, _error_code(exc)) from exc
+        from foundation_model.conversation.chatml import parse_tool_calls_text
+        from foundation_model.safety.json_output import redact_json_text
         from foundation_model.safety.validators import OutputPolicy, validate_output_text
 
         start = next(info for kind, info in events if kind == "start")
         done = next(info for kind, info in events if kind == "done")
         answer = "".join(text for kind, text in events if kind == "answer").strip()
         reasoning = "".join(text for kind, text in events if kind == "reasoning").strip()
-        checked = validate_output_text(answer, OutputPolicy())
-        message: dict[str, Any] = {"role": "assistant", "content": checked.text if checked.text is not None else answer}
+        if options.json_object:  # redacted inside the JSON's strings, so it stays JSON
+            text, findings = redact_json_text(answer, OutputPolicy())
+        else:
+            checked = validate_output_text(answer, OutputPolicy())  # tool-call arguments included
+            text = checked.text if checked.text is not None else answer
+            findings = checked.findings
+        message: dict[str, Any] = {"role": "assistant", "content": text}
+        finish = done["finish_reason"] or "stop"
+        tool_info: dict[str, Any] = {}
+        if options.tools:
+            content, calls, errors = parse_tool_calls_text(text)
+            calls, tool_info = _returned_calls(calls, errors, options)
+            if calls:  # without a call that could be read, the text stays as the model wrote it
+                message = {"role": "assistant", "content": content or None,
+                           "tool_calls": [call.to_dict() for call in calls]}
+                finish = "tool_calls"
         if reasoning:
             message["reasoning_content"] = reasoning
         record_usage(rid, key, decision, 200, prompt=done["prompt_tokens"], completion=done["completion_tokens"],
-                     endpoint="chat", started=started)
+                     endpoint="chat", started=started, stored=options.store)
         ctx.count(prompt_tokens=done["prompt_tokens"], completion_tokens=done["completion_tokens"],
                   reading_seconds=done["reading_seconds"], writing_seconds=done["writing_seconds"])
+        ctx.latency.record(decision.profile, decision.model, time.monotonic() - started,
+                           done["first_token_at"] - started)
         return {"id": f"chatcmpl-{rid}", "object": "chat.completion", "created": int(time.time()),
-                "model": decision.model, "choices": [{"index": 0, "message": message,
-                                                     "finish_reason": done["finish_reason"] or "stop"}],
+                "model": decision.model, "choices": [{"index": 0, "message": message, "finish_reason": finish}],
                 "usage": {"prompt_tokens": done["prompt_tokens"], "completion_tokens": done["completion_tokens"],
                           "total_tokens": done["prompt_tokens"] + done["completion_tokens"]},
                 "asble": route_info(decision, rid, {"timing": {k: done[k] for k in ("reading_seconds", "writing_seconds")},
                                                     "reused_prompt_tokens": done["reused_prompt_tokens"],
                                                     "dropped_messages": start["dropped_messages"],
-                                                    "output_findings": len(checked.findings)})}
+                                                    "output_findings": len(findings),
+                                                    **({"tool_calls": tool_info} if tool_info else {}),
+                                                    **({} if options.store else {"stored": False})})}
 
     def _local_stream(rid: str, key: KeyRecord, decision: RouteDecision, messages: list[Any], options: _Options,
                       started: float, *, include_usage: bool) -> StreamingResponse:
+        from foundation_model.conversation.chatml import ToolCallStreamSplitter
+        from foundation_model.safety.json_output import JsonStreamingRedactor
         from foundation_model.safety.validators import OutputPolicy, StreamingRedactor
 
         head = {"id": f"chatcmpl-{rid}", "object": "chat.completion.chunk", "created": int(time.time()),
                 "model": decision.model}
-        redactor = StreamingRedactor(OutputPolicy())
+        redactor: StreamingRedactor | JsonStreamingRedactor = (
+            JsonStreamingRedactor(OutputPolicy()) if options.json_object else StreamingRedactor(OutputPolicy()))
+        splitter = ToolCallStreamSplitter() if options.tools else None  # holds the text once a tool call starts
         state: dict[str, Any] = {"done": None, "status": 200}
 
         def render(item: tuple[str, Any]) -> list[dict[str, Any]]:
@@ -631,23 +945,39 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             if kind == "start":
                 return [{**head, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""},
                                               "finish_reason": None}], "asble": route_info(decision, rid, {
-                                                  "dropped_messages": value["dropped_messages"]})}]
+                                                  "dropped_messages": value["dropped_messages"],
+                                                  **({} if options.store else {"stored": False})})}]
             if kind == "reasoning":
                 return [{**head, "choices": [{"index": 0, "delta": {"reasoning_content": value}, "finish_reason": None}]}]
             if kind == "answer":
                 text = redactor.push(value)
+                if splitter is not None:
+                    text = splitter.feed(text)
                 return [{**head, "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}]}] if text else []
             state["done"] = value
             events = []
             tail = redactor.flush()
+            finish = value["finish_reason"] or "stop"
+            calls: list[Any] = []
+            tool_info: dict[str, Any] = {}
+            if splitter is not None:
+                shown = splitter.feed(tail) if tail else ""
+                rest, calls, errors = splitter.finish()
+                tail = shown + rest
+                calls, tool_info = _returned_calls(calls, errors, options)
             if tail:
                 events.append({**head, "choices": [{"index": 0, "delta": {"content": tail}, "finish_reason": None}]})
-            final: dict[str, Any] = {**head, "choices": [{"index": 0, "delta": {},
-                                                          "finish_reason": value["finish_reason"] or "stop"}],
+            if calls:
+                finish = "tool_calls"
+                events.append({**head, "choices": [{"index": 0, "delta": {"tool_calls": [
+                    _call_delta(i, call) for i, call in enumerate(calls)]}, "finish_reason": None}]})
+            final: dict[str, Any] = {**head, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
                                      "asble": route_info(decision, rid, {
                                          "timing": {k: value[k] for k in ("reading_seconds", "writing_seconds")},
                                          "reused_prompt_tokens": value["reused_prompt_tokens"],
-                                         "output_findings": len(redactor.findings)})}
+                                         "output_findings": len(redactor.findings),
+                                         **({"tool_calls": tool_info} if tool_info else {}),
+                                         **({} if options.store else {"stored": False})})}
             if include_usage:
                 final["usage"] = {"prompt_tokens": value["prompt_tokens"], "completion_tokens": value["completion_tokens"],
                                   "total_tokens": value["prompt_tokens"] + value["completion_tokens"]}
@@ -658,29 +988,67 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             done = state["done"]
             status = 200 if done else (_platform_error(error)[0] if error else 499)
             record_usage(rid, key, decision, status, prompt=done["prompt_tokens"] if done else 0,
-                         completion=done["completion_tokens"] if done else 0, endpoint="chat-stream", started=started)
+                         completion=done["completion_tokens"] if done else 0, endpoint="chat-stream", started=started,
+                         stored=options.store)
             if done:
                 ctx.count(prompt_tokens=done["prompt_tokens"], completion_tokens=done["completion_tokens"],
                           reading_seconds=done["reading_seconds"], writing_seconds=done["writing_seconds"])
+                ctx.latency.record(decision.profile, decision.model, time.monotonic() - started,
+                                   done["first_token_at"] - started)
 
-        return StreamingResponse(_relay(lambda: _local_chat_events(ctx, decision, messages, options), render, on_close),
+        return StreamingResponse(_relay(lambda stop: _local_chat_events(ctx, decision, messages, options, stop=stop),
+                                        render, on_close, stopping=ctx.stopping),
                                  media_type="text/event-stream", headers={"x-asble-location": ctx.here()})
 
     async def _external_chat(req: PlatformChatRequest, rid: str, key: KeyRecord, decision: RouteDecision,
                              messages: list[Any], options: _Options, started: float) -> Any:
+        from foundation_model.safety.validators import OutputPolicy, StreamingRedactor, validate_output_text
+
         config = decision.provider_config
         assert config is not None
         policy = ctx.router.policies.policy()
         token = ctx.router.providers.token(config)
-        client = OpenAICompatibleClient(config, token, transport=ctx.provider_transport)
-        payload = _provider_payload(decision, messages, options, policy.max_tokens_per_request)
+
+        def before_retry(status: int, wait: float) -> str | None:
+            """The provider refused for a moment: the router's rules are applied again before it is sent once more."""
+            reason = "the server is stopping" if ctx.stopping.is_set() else ctx.router.may_send_again(decision)
+            ctx.audit.event("external_retry", request_id=rid, key_name=key.name, provider=decision.provider,
+                            model=decision.model, status=status, wait_seconds=round(wait, 1),
+                            sent_again=reason is None, **({"reason": reason} if reason else {}))
+            if reason is None:
+                ctx.count(external_requests=1)
+            return reason
+
+        def note_health(error: BaseException | None) -> None:
+            """What this request showed of the provider: down (no answer, or 5xx), or answering."""
+            name = decision.provider or ""
+            if isinstance(error, ProviderError) and error.down:
+                started = ctx.provider_health.failed(name, error.down)
+                if started is not None:
+                    ctx.audit.event("provider_down", request_id=rid, provider=name, reason=error.down,
+                                    passed_over_seconds=round(started.wait, 1), failures_in_a_row=started.failures)
+            else:
+                ended = ctx.provider_health.answered(name)
+                if ended:
+                    ctx.audit.event("provider_answers_again", request_id=rid, provider=name, failures_in_a_row=ended)
+
+        client = OpenAICompatibleClient(config, token, transport=ctx.provider_transport,
+                                        sleep=lambda seconds: _pause(seconds, ctx.stopping), before_retry=before_retry)
+        payload, removed = _provider_payload(decision, messages, options, policy.max_tokens_per_request)
+        ctx.audit.event("external_request", request_id=rid, key_name=key.name, provider=decision.provider,
+                        model=decision.model, estimated_cost_usd=decision.estimated_cost_usd,
+                        redacted_secrets=len(removed))
+        # what left the server without its keys and tokens (their kinds only), for the client to say so
+        sent_note = {"redacted_before_sending": {"count": len(removed), "kinds": sorted(set(removed))}} if removed else {}
         ctx.count(external_requests=1)
         if not req.stream:
             try:
                 data = await run_in_threadpool(client.chat, payload)
             except ProviderError as exc:
+                note_health(exc)
                 record_usage(rid, key, decision, exc.status, endpoint="chat", started=started)
                 raise APIError(exc.status, str(exc), "provider_error") from exc
+            note_health(None)
             usage = as_dict(data.get("usage"))
             prompt, completion = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
             cost = estimate_cost(config, prompt, completion)
@@ -690,19 +1058,25 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                          started=started)
             choice = data["choices"][0] if isinstance(data["choices"][0], dict) else {}
             message = as_dict(choice.get("message"))
-            out_message = {"role": "assistant", "content": str(message.get("content") or "")}
+            checked = validate_output_text(str(message.get("content") or ""), OutputPolicy())  # as local answers are
+            out_message = {"role": "assistant", "content": checked.text or ""}
             if message.get("reasoning_content"):
                 out_message["reasoning_content"] = str(message["reasoning_content"])
-            return {"id": f"chatcmpl-{rid}", "object": "chat.completion", "created": int(time.time()),
-                    "model": str(data.get("model") or decision.model),
-                    "choices": [{"index": 0, "message": out_message, "finish_reason": choice.get("finish_reason") or "stop"}],
-                    "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
-                    "asble": route_info(decision, rid, {"cost_usd": round(cost, 6)})}
+            return JSONResponse(
+                {"id": f"chatcmpl-{rid}", "object": "chat.completion", "created": int(time.time()),
+                 "model": str(data.get("model") or decision.model),
+                 "choices": [{"index": 0, "message": out_message, "finish_reason": choice.get("finish_reason") or "stop"}],
+                 "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
+                 "asble": route_info(decision, rid, {"cost_usd": round(cost, 6),
+                                                     "output_findings": len(checked.findings), **sent_note})},
+                headers=external_headers(decision))
         head = {"id": f"chatcmpl-{rid}", "object": "chat.completion.chunk", "created": int(time.time()),
                 "model": decision.model}
-        state: dict[str, Any] = {"prompt": 0, "completion": 0, "finished": False}
+        state: dict[str, Any] = {"prompt": 0, "completion": 0, "finished": False, "answered": False}
+        redactor = StreamingRedactor(OutputPolicy())  # the answer is scanned as local answers are
 
-        def provider_events() -> Iterator[tuple[str, Any]]:
+        def provider_events(stop: threading.Event) -> Iterator[tuple[str, Any]]:
+            client.sleep = lambda seconds: _pause(seconds, stop, ctx.stopping)  # a client that leaves ends the wait
             yield "start", {}
             for chunk in client.stream_chat(payload):
                 yield "chunk", chunk
@@ -712,8 +1086,9 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             kind, value = item
             if kind == "start":
                 return [{**head, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""},
-                                              "finish_reason": None}], "asble": route_info(decision, rid)}]
+                                              "finish_reason": None}], "asble": route_info(decision, rid, sent_note)}]
             if kind == "chunk":
+                state["answered"] = True
                 usage = (as_dict(value.get("usage")) or None)
                 if usage:
                     state["prompt"] = int(usage.get("prompt_tokens") or 0)
@@ -725,24 +1100,36 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                         continue
                     delta = as_dict(choice.get("delta"))
                     clean = {k: delta[k] for k in ("content", "reasoning_content") if isinstance(delta.get(k), str)}
-                    out.append({**head, "choices": [{"index": 0, "delta": clean,
-                                                     "finish_reason": choice.get("finish_reason")}]})
+                    finish = choice.get("finish_reason")
+                    text = redactor.push(clean.pop("content", ""))
+                    if finish:  # nothing of the answer may follow its finish_reason
+                        text += redactor.flush()
+                    if text:
+                        clean["content"] = text
+                    if clean or finish:
+                        out.append({**head, "choices": [{"index": 0, "delta": clean, "finish_reason": finish}]})
                 return out
             state["finished"] = True
             cost = estimate_cost(config, state["prompt"], state["completion"])
             state["cost"] = cost if cost is not None else (decision.estimated_cost_usd or 0.0)
-            return [{**head, "choices": [], "usage": {"prompt_tokens": state["prompt"],
-                                                      "completion_tokens": state["completion"],
-                                                      "total_tokens": state["prompt"] + state["completion"]},
-                     "asble": route_info(decision, rid, {"cost_usd": round(state["cost"], 6)})}]
+            tail = redactor.flush()  # a provider that never sent a finish_reason
+            events = [{**head, "choices": [{"index": 0, "delta": {"content": tail}, "finish_reason": None}]}] if tail else []
+            return [*events, {**head, "choices": [], "usage": {"prompt_tokens": state["prompt"],
+                                                               "completion_tokens": state["completion"],
+                                                               "total_tokens": state["prompt"] + state["completion"]},
+                              "asble": route_info(decision, rid, {"cost_usd": round(state["cost"], 6),
+                                                                  "output_findings": len(redactor.findings),
+                                                                  **sent_note})}]
 
         def on_close(error: BaseException | None) -> None:
             status = 200 if state["finished"] else (getattr(error, "status", 502) if error else 499)
+            if isinstance(error, ProviderError) or state["answered"]:  # a client that left early shows nothing
+                note_health(error)
             record_usage(rid, key, decision, status, prompt=state["prompt"], completion=state["completion"],
                          cost=float(state.get("cost") or 0.0), endpoint="chat-stream", started=started)
 
-        return StreamingResponse(_relay(provider_events, render, on_close), media_type="text/event-stream",
-                                 headers={"x-asble-location": "external"})
+        return StreamingResponse(_relay(provider_events, render, on_close, stopping=ctx.stopping),
+                                 media_type="text/event-stream", headers=external_headers(decision))
 
     @app.post("/v1/completions", response_model=None)
     async def completions(req: PlatformCompletionRequest, request: Request, key: KeyRecord = chat_key) -> Any:
@@ -761,7 +1148,8 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                                code="unsupported_parameter")
             options = _options_from(req, key, settings, 256)
             extra = req.asble or AsbleOptions()
-            decision = decide(req.model, [Message("user", prompts[0])], options, False, extra.adapter)
+            decision = decide(req.model, [Message("user", prompts[0])], options, False, extra.adapter,
+                              private=extra.private)
             if decision.location != "server":
                 raise APIError(400, "raw completions run only on models on this server", code="unsupported_parameter")
 
@@ -783,15 +1171,16 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             text, prompt_tokens, completion_tokens, finish = await run_in_threadpool(run)
         except Exception as exc:
             status, message, kind = _platform_error(exc)
-            record_usage(rid, key, decision, status, endpoint="completions", started=started)
-            raise APIError(status, message, kind) from exc
+            record_usage(rid, key, decision, status, endpoint="completions", started=started, stored=options.store)
+            raise APIError(status, message, kind, _error_code(exc)) from exc
         record_usage(rid, key, decision, 200, prompt=prompt_tokens, completion=completion_tokens, endpoint="completions",
-                     started=started)
+                     started=started, stored=options.store)
+        ctx.latency.record(decision.profile, decision.model, time.monotonic() - started)  # no first-token time here
         return {"id": f"cmpl-{rid}", "object": "text_completion", "created": int(time.time()), "model": decision.model,
                 "choices": [{"index": 0, "text": text, "logprobs": None, "finish_reason": _finish(finish) or "stop"}],
                 "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
                           "total_tokens": prompt_tokens + completion_tokens},
-                "asble": route_info(decision, rid)}
+                "asble": route_info(decision, rid, None if options.store else {"stored": False})}
 
     @app.post("/v1/tokenize")
     async def tokenize(req: PlatformTokenizeRequest, key: KeyRecord = chat_key) -> dict[str, Any]:
@@ -844,11 +1233,14 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
             "external_routing": {"enabled": policy.external_enabled, "kill_switch": kill_switch_active(ctx.home),
                                  "confirm_each_request": policy.confirm_each_request},
             "key": {"name": key.name, "scopes": key.scopes},
-            "counters": {k: (round(v, 3) if isinstance(v, float) else v) for k, v in ctx.counters.items()}}
+            "counters": {k: (round(v, 3) if isinstance(v, float) else v) for k, v in ctx.counters.items()},
+            "error_responses": ctx.error_counts()}
         if key.allows("admin"):
             data["limits"] = {k: getattr(settings, k) for k in (
                 "requests_per_minute", "max_request_bytes", "max_prompt_chars", "max_messages", "max_new_tokens_limit",
-                "generation_time_limit_seconds", "wait_seconds")}
+                "generation_time_limit_seconds", "wait_seconds", "idle_unload_minutes", "auth_failures_per_minute",
+                "auth_block_failures", "auth_block_minutes", "usage_retention_months", "audit_retention_days")}
+            data["blocked_addresses"] = ctx.auth_blocks.count()
             data["keys_active"] = len(ctx.keys.active())
             data["home"] = str(ctx.home.root)
         return data
@@ -895,10 +1287,12 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         providers = ctx.router.providers
         return {"policy": asdict(ctx.router.policies.policy()), "kill_switch": kill_switch_active(ctx.home),
                 "spent_usd_this_month": round(ctx.usage.spent_usd(), 6),
-                "providers": [c.public(providers.token(c) is not None) for c in providers.all().values()]}
+                "providers": [{**c.public(providers.token(c) is not None),
+                               "spent_usd_this_month": round(ctx.usage.spent_by_provider(c.name), 6)}
+                              for c in providers.all().values()],
+                "health": ctx.provider_health.report()}
 
-    @app.get("/api/v1/server/metrics")
-    async def server_metrics(key: KeyRecord = chat_key) -> dict[str, Any]:
+    async def server_figures() -> dict[str, Any]:
         snap = await run_in_threadpool(snapshot, ctx.cpu)
         counters = dict(ctx.counters)
         writing = counters.get("writing_seconds") or 0.0
@@ -907,20 +1301,36 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
                           "requests": int(counters["requests"]), "errors": int(counters["errors"]),
                           "external_requests": int(counters["external_requests"]),
                           "writing_tokens_per_second": round(counters["completion_tokens"] / writing, 2) if writing else None,
-                          "reading_tokens_per_second": round(counters["prompt_tokens"] / reading, 2) if reading else None}
+                          "reading_tokens_per_second": round(counters["prompt_tokens"] / reading, 2) if reading else None,
+                          "error_responses": ctx.error_counts(), "latency": ctx.latency.report(),
+                          "providers_down": [entry for entry in ctx.provider_health.report() if entry["passed_over"]]}
         return snap
+
+    @app.get("/api/v1/server/metrics")
+    async def server_metrics(key: KeyRecord = metrics_key) -> dict[str, Any]:
+        snap = await server_figures()
+        loaded = snap["server"]["model"].get("model")
+        snap["headroom"] = await run_in_threadpool(lambda: headroom_report(
+            ctx.home, memory_check=ctx.manager.memory_check, loaded=loaded, limit=ctx.manager.headroom))
+        return snap
+
+    @app.get("/metrics", response_model=None)
+    async def prometheus_metrics(key: KeyRecord = metrics_key) -> Response:
+        snap = await server_figures()
+        return Response(render_prometheus(snap, counters=dict(ctx.counters)), media_type=PROMETHEUS_CONTENT_TYPE)
 
     @app.post("/api/v1/router/explain")
     async def router_explain(req: ExplainRequest, key: KeyRecord = chat_key) -> dict[str, Any]:
         from foundation_model.conversation.messages import Message
 
         messages = [Message(str(m.get("role", "user")), str(m.get("content") or "")) for m in req.messages[:50]]
-        decision = ctx.router.decide(req.model, messages, consent_external=req.allow_external, max_tokens=req.max_tokens)
+        decision = ctx.router.decide(req.model, messages, consent_external=req.allow_external and not req.private,
+                                     max_tokens=req.max_tokens, private=req.private)
         return {"decision": decision.public(here=ctx.here()),
                 "note": "a rule-based decision; nothing was generated or sent"}
 
     @app.post("/api/v1/server/models/load")
-    async def load_model(req: LoadRequest, key: KeyRecord = admin_key) -> dict[str, Any]:
+    async def load_model(req: LoadRequest, request: Request, key: KeyRecord = admin_key) -> dict[str, Any]:
         from foundation_model.conversation.messages import Message
 
         decision = decide(req.model, [Message("user", "")], _Options(key_id=key.id, context=req.context), False,
@@ -934,30 +1344,36 @@ def create_server_app(ctx: ServerContext) -> FastAPI:
         except Exception as exc:
             code, message, kind = _platform_error(exc)
             raise APIError(code, message, kind) from exc
-        ctx.audit.event("admin_load", key=key.name, model=decision.model)
+        ctx.audit.event("admin_load", request_id=request_id(request), key_name=key.name, model=decision.model)
         return {"loaded": status, "route": decision.public(here=ctx.here())}
 
     @app.post("/api/v1/server/models/unload")
-    async def unload_model(key: KeyRecord = admin_key) -> dict[str, Any]:
+    async def unload_model(request: Request, key: KeyRecord = admin_key) -> dict[str, Any]:
         try:
             had = await run_in_threadpool(ctx.manager.unload)
         except Busy as exc:
             raise APIError(429, str(exc), "rate_limit_error") from exc
-        ctx.audit.event("admin_unload", key=key.name)
+        ctx.audit.event("admin_unload", request_id=request_id(request), key_name=key.name)
         return {"unloaded": had}
 
     @app.post("/api/v1/server/profile")
-    async def select_profile(req: ProfileRequest, key: KeyRecord = admin_key) -> dict[str, Any]:
+    async def select_profile(req: ProfileRequest, request: Request, key: KeyRecord = admin_key) -> dict[str, Any]:
         try:
             profile = ctx.router.profiles.use(req.profile)
         except PlatformError as exc:
             raise APIError(404, str(exc)) from exc
-        ctx.audit.event("profile_selected", key=key.name, profile=profile.name)
+        ctx.audit.event("profile_selected", request_id=request_id(request), key_name=key.name, profile=profile.name)
         return {"selected": profile.name, "title": profile.title}
 
     @app.get("/api/v1/server/audit")
-    async def audit_tail(count: int = 50, key: KeyRecord = admin_key) -> dict[str, Any]:
-        return {"events": ctx.audit.tail(max(1, min(count, 500)))}
+    async def audit_tail(count: int = 50, kind: Annotated[list[str] | None, Query()] = None, since: str | None = None,
+                         key_name: str | None = None, key: KeyRecord = admin_key) -> dict[str, Any]:
+        try:
+            start = parse_since(since) if since else None
+            events = ctx.audit.search(kinds=kind, since=start, key_name=key_name or None, limit=max(1, min(count, 500)))
+        except PlatformError as exc:
+            raise APIError(400, str(exc)) from exc
+        return {"events": events}
 
     return app
 
@@ -974,6 +1390,8 @@ def _platform_error(exc: BaseException | None) -> tuple[int, str, str]:
         return 500, "internal server error", "server_error"
     if isinstance(exc, APIError):
         return exc.status, exc.message, exc.kind
+    if isinstance(exc, Stopping):
+        return 503, str(exc), "server_error"
     if isinstance(exc, Busy):
         return 429, str(exc), "rate_limit_error"
     if isinstance(exc, NotEnoughMemory):
@@ -985,11 +1403,28 @@ def _platform_error(exc: BaseException | None) -> tuple[int, str, str]:
     return _classify(exc)
 
 
-def _relay(factory: Callable[[], Iterator[Any]], render: Callable[[Any], list[dict[str, Any]]],
-           on_close: Callable[[BaseException | None], None]) -> AsyncIterator[str]:
+def _error_code(exc: BaseException | None) -> str | None:
+    """The ``code`` an error keeps on its way to the client."""
+    if isinstance(exc, APIError):
+        return exc.code
+    if isinstance(exc, Stopping):
+        return "server_stopping"
+    return None
+
+
+def _relay(factory: Callable[[threading.Event], Iterator[Any]], render: Callable[[Any], list[dict[str, Any]]],
+           on_close: Callable[[BaseException | None], None], *,
+           stopping: threading.Event | None = None) -> AsyncIterator[str]:
     """Run a blocking generator in a worker thread and relay it as server-sent events, with a
     comment every 15 s while nothing is ready (so proxies keep the connection open).  When the
-    client goes away the worker stops after the current token and the model is released."""
+    client goes away (Starlette cancels this generator on ``http.disconnect``), the stop event is
+    set: the worker stops after the piece it is writing, ``factory``'s generator can stop while
+    the prompt is read, and the model is released (tests/app/test_stream_disconnect.py).
+
+    When the server stops (``stopping``), the stream ends with a ``server_stopping`` error event and
+    ``[DONE]`` within about a quarter of a second, even while the worker still waits for the model or
+    for a provider, and the worker is stopped as for a client that left
+    (tests/app/test_graceful_shutdown.py)."""
     import json
 
     async def events() -> AsyncIterator[str]:
@@ -1006,12 +1441,14 @@ def _relay(factory: Callable[[], Iterator[Any]], render: Callable[[Any], list[di
 
         def worker() -> None:
             try:
-                gen = factory()
+                gen = factory(stop)
                 try:
                     for item in gen:
                         put(("item", item))
                         if stop.is_set():
                             break
+                        if stopping is not None and stopping.is_set():
+                            raise _stopping_error()
                 finally:
                     close = getattr(gen, "close", None)
                     if callable(close):
@@ -1024,19 +1461,28 @@ def _relay(factory: Callable[[], Iterator[Any]], render: Callable[[Any], list[di
 
         thread = threading.Thread(target=worker, name="asble-stream", daemon=True)
         thread.start()
+        poll = min(STOP_POLL_SECONDS, KEEPALIVE_SECONDS) if stopping is not None else KEEPALIVE_SECONDS
+        quiet_since = loop.time()
         try:
             while True:
                 try:
-                    kind, payload = await asyncio.wait_for(queue.get(), timeout=KEEPALIVE_SECONDS)
+                    kind, payload = await asyncio.wait_for(queue.get(), timeout=poll)
                 except TimeoutError:
-                    yield ": waiting for the model\n\n"
-                    continue
+                    if stopping is not None and stopping.is_set():  # the worker may wait long: end here
+                        kind, payload = "error", _stopping_error()
+                        failure.append(payload)
+                    else:
+                        if loop.time() - quiet_since >= KEEPALIVE_SECONDS:
+                            yield ": waiting for the model\n\n"
+                            quiet_since = loop.time()
+                        continue
+                quiet_since = loop.time()
                 if kind == "item":
                     for event in render(payload):
                         yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
                 elif kind == "error":
                     _status, message, etype = _platform_error(payload)
-                    yield f"data: {json.dumps(_error_body(message, etype))}\n\n"
+                    yield f"data: {json.dumps(_error_body(message, etype, _error_code(payload)))}\n\n"
                     break
                 else:
                     break

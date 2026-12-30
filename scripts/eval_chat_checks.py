@@ -67,8 +67,16 @@ def _generate(runtime: Any, system: str | None, questions: list[str], *, max_new
 
 
 def main(argv: list[str] | None = None) -> int:
+    from foundation_model.core.errors import (
+        ALLOW_LARGE_MODEL_HELP,
+        ALLOW_LARGE_MODEL_OPTION,
+        LargeModelRefusedError,
+        large_model_hint,
+    )
+
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--checkpoint", required=True)
+    parser.add_argument(ALLOW_LARGE_MODEL_OPTION, action="store_true", help=ALLOW_LARGE_MODEL_HELP)
     parser.add_argument("--adapter", help="a LoRA adapter directory trained on this checkpoint")
     parser.add_argument("--checks", default="configs/evaluation/chat_checks_v1.yaml")
     parser.add_argument("--plain-test", help="test.jsonl of the synthetic tasks: score plain-worded arithmetic")
@@ -86,14 +94,16 @@ def main(argv: list[str] | None = None) -> int:
     import torch
     import yaml
 
+    from foundation_model.architecture.cpu_math import math_environment
     from foundation_model.conversation.chatml import apply_think_option, thinking_state
     from foundation_model.core.config import sha256_file
+    from foundation_model.core.device import peak_memory_bytes
     from foundation_model.core.identity import system_prompt
     from foundation_model.core.metadata import utc_now_iso
     from foundation_model.data.chat_tasks import PLAIN_PHRASINGS, plain_question
     from foundation_model.data.synthetic import check_answer
     from foundation_model.evaluation.verified_tasks import load_records, plain_reply_answer
-    from foundation_model.runtime.inference import InferenceRuntime
+    from foundation_model.runtime.inference import InferenceRuntime, LocalTorchBackend
     from foundation_model.runtime.model_loader import read_checkpoint_metadata
 
     if args.threads:
@@ -111,21 +121,31 @@ def main(argv: list[str] | None = None) -> int:
     _config, meta = read_checkpoint_metadata(args.checkpoint)
     training = meta.training if isinstance(meta.training, dict) else {}
     system = system_prompt(training.get("source_repo"), training.get("trained_by"))
-    runtime = InferenceRuntime.from_checkpoint(args.checkpoint, adapter=args.adapter)
+    try:
+        runtime = InferenceRuntime.from_checkpoint(args.checkpoint, adapter=args.adapter,
+                                                   allow_large_allocation=args.allow_large_model)
+    except LargeModelRefusedError as exc:
+        print(f"error: {large_model_hint(exc)}", file=sys.stderr)
+        return 2
     try:
         apply_think_option(runtime.template, args.think)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not isinstance(runtime.backend, LocalTorchBackend):  # from_checkpoint always gives one; checked for the types
+        print("error: the chat checks need a model loaded in this process", file=sys.stderr)
         return 2
     runtime.backend.model.eval()
     status = runtime.status()
     report: dict[str, Any] = {
         "report": "chat checks: greedy replies to fixed questions, each in a fresh conversation",
         "created_at": utc_now_iso(),
-        "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter},
+        "model": {"name": status.model_name, "checkpoint": args.checkpoint, "adapter": runtime.adapter,
+                  "quantization": runtime.quantization},
         "system_prompt": system,
         "thinking": thinking_state(runtime.template),
         "checks_file": {"path": args.checks, "sha256": sha256_file(args.checks)},
+        "environment": math_environment(),
         "notes": "Nothing here is scored automatically except plain_arithmetic_test; the replies are for reading.",
     }
     print(f"chat checks: {len(items)} questions", file=sys.stderr)
@@ -166,6 +186,9 @@ def main(argv: list[str] | None = None) -> int:
             "overall": {"n": total, "correct": correct, "accuracy": round(correct / total, 4) if total else 0.0},
             "tasks": tasks, "generation": plain_generation, "samples": samples}
 
+    # The environment was described before the first reply, when the weights were only mapped from
+    # their file; the peak that the results took is the one after the last reply.
+    report["environment"]["peak_memory_bytes"] = peak_memory_bytes()
     Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if args.transcript:
         lines = [f"Model: {status.model_name}", f"System prompt: {system}", ""]
@@ -173,7 +196,9 @@ def main(argv: list[str] | None = None) -> int:
             mark = " [train]" if entry["train"] else ""
             lines += [f"[{entry['section']}]{mark} Q: {entry['question']}", f"A: {entry['reply']}", ""]
         Path(args.transcript).write_text("\n".join(lines), encoding="utf-8")
-    print(f"model: {status.model_name}; {len(items)} chat checks answered")
+    peak = report["environment"].get("peak_memory_bytes")
+    print(f"model: {status.model_name}; {len(items)} chat checks answered"
+          + (f"; peak memory {peak / 2**30:.1f} GiB" if isinstance(peak, int) and peak > 0 else ""))
     if "plain_arithmetic_test" in report:
         p = report["plain_arithmetic_test"]
         by_task = ", ".join(f"{task} {t['correct']}/{t['n']}" for task, t in sorted(p["tasks"].items()))

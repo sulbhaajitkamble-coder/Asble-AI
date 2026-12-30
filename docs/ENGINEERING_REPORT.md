@@ -221,8 +221,8 @@ running the server live:
 * **Safety filters are regular-expression heuristics**, and prompt-injection detection is not
   applied automatically.
 * **Data:** no shuffle buffer for record-based data; the near-duplicate index is in memory;
-  `fm data prepare` does not take evaluation files for the contamination check; the Parquet
-  reader is untested.
+  the leak check (`fm data overlap`) compares words, so a reworded copy of an evaluation question
+  is not found; the Parquet reader is untested.
 * **Packaging:** configs are not in the wheel (use the editable install, or set `FM_CONFIG_DIR`).
 * **Tested platform:** Python 3.13, torch 2.16 CPU only, although `pyproject.toml` allows
   Python ≥ 3.10 and torch ≥ 2.4.

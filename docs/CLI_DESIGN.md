@@ -107,9 +107,35 @@ A 4B model needs about 8 GB in bf16, and a 7B model about 15 GB. That is too muc
   group the importer tries a few clipping ranges and keeps the one with the smallest error).
   About a quarter of the memory of bf16; expect some loss of quality.
 
-Embeddings and norms stay in bf16. Reading a prompt uses the kernels that are fastest for many
-tokens at once; generating uses PyTorch's CPU kernels for quantized weights
-(`_weight_int8pack_mm`, `_weight_int4pack_mm_for_cpu`). The precision is chosen at pull
+Embeddings and norms stay in bf16. Generating (a few tokens per call) uses PyTorch's CPU kernels
+for quantized weights (`_weight_int8pack_mm`, `_weight_int4pack_mm_for_cpu`), up to 16 tokens per
+call for int8 and 48 for int4. Their cost grows with every token, so a longer call (reading a
+prompt) dequantizes the weight one block of rows at a time (about 4 million weights, 8 MB) into a
+buffer that is reused, and multiplies each block with an ordinary matrix product; no copy of the
+whole weight is made, and the values are exactly the dequantized weights. The int4 kernel reads
+its own packed copy of each weight, built when the model loads; the blocks are decoded from that
+copy too, once loading has checked that the decoding gives back every stored code, and the memory
+of the stored copy is given back, so int4 weights are held once (a layer whose packed layout is not
+recognised keeps both copies). The int8 kernel's
+AVX-512 code crashes the process on memory that is not aligned (its input off a 32-byte boundary,
+or, for 4 or more tokens, its weight off a 16-byte one), so the input is copied when needed and a
+weight that is not aligned is read block by block instead. Checkpoint files with int8 or int4
+weights written by this version start every tensor whose size is a multiple of 64 bytes on a
+64-byte boundary (older ones aligned tensors to 8 bytes only). Other files keep the earlier layout
+byte for byte, because an adapter recognises the exact weights it was trained on by the file's
+SHA-256.
+
+**bf16 on CPUs without native bf16 math.** PyTorch multiplies bf16 natively on a CPU with AMX or
+AVX-512 BF16. On an x86 CPU with neither, it emulates those instructions, and a product over many
+tokens runs 2 to 4 times slower than in float32. There, a call with 32 or more tokens (reading a
+prompt, a training batch) converts one block of weight rows at a time to float32 in a reused
+buffer and multiplies in float32 (`architecture/cpu_math.py`). The result is rounded once to
+bf16, and the gradient to the input is computed the same way when the weight is frozen (LoRA
+training). The quantized layers' blocks are float32 there too. Shorter calls keep PyTorch's bf16
+path, which is as fast for them. `asble doctor` shows which path this CPU uses.
+`FM_BF16_MATH=native|fp32` overrides the choice.
+
+The precision is chosen at pull
 time from the machine's memory (`--precision auto|bf16|int8|int4`): the most exact precision
 whose estimated need (weights, an 8,192-token conversation and 700 MiB for the program) fits in
 85% of the free memory. Above 60% it is marked "tight", and the download plan warns before asking. The tests check the quantized layers against
@@ -204,11 +230,18 @@ applied the same way, and only to the model whose weights' SHA-256 it records.
 
 `medium` carries the adapter this project published (Run 2): the catalog pins the commit of
 the `adapter-run-002` branch that holds it and the size and SHA-256 of both files. `asble pull
-medium` lists it in the plan and downloads it after the model when the model is stored in bf16
-(int8 and int4 copies cannot use it). For a model that is already installed, it offers just the
-adapter. It goes into `ASBLE_HOME/adapter`, in `adapter.partial` until both files match, and a
-different adapter that is already there is never replaced. `asble pull --no-adapter` skips it,
-and `asble --no-adapter` answers without it.
+medium` lists it in the plan and downloads it after the model; an int8 or int4 copy runs it on
+its approximated weights (it was measured on bf16). For a model that is already installed, it
+offers just the adapter. It goes into `ASBLE_HOME/adapter`, in `adapter.partial` until both files
+match, and a different adapter that is already there is never replaced. `asble pull --no-adapter`
+skips it, and `asble --no-adapter` answers without it.
+
+Each model keeps its own adapter. An adapter published for another model will go into
+`ASBLE_HOME/adapters/<model>` (the catalog entry names the folder), so installing it never
+touches the Run 2 adapter. The chat looks in `adapter` and in every `adapters/<model>` folder,
+in this store and then in the installers' one, and applies the first adapter that was trained on
+the weights it loads or on another precision of the same model, trying the folder of the
+adapter published for that model first; `--adapter DIR` still chooses one.
 
 Downloads come from `https://huggingface.co`, or from the mirror that `HF_ENDPOINT` names
 (https only; http only for localhost). The pinned SHA-256 of every file is checked whichever

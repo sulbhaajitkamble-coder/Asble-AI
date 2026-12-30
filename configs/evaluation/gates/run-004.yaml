@@ -1,0 +1,45 @@
+# Release gate for the Run 4 adapter (light profile, Qwen3-0.6B + LoRA) against the base model
+# alone. The rules are the plan's decision rule, written before the run; the reports are the ones
+# docs/RUN_004_REPORT.md was written from. Run it with:
+#   fm eval gate configs/evaluation/gates/run-004.yaml
+# Report paths are relative to the repository folder. The reports live under artifacts/, which
+# git does not track, so this gate runs where the run was measured.
+name: Run 4 adapter (light) against the base model
+rules_from: docs/RUN_004_PLAN.md (How the result will be judged)
+checks:
+  - name: direct-format accuracy
+    kind: tasks
+    candidate: artifacts/reports/eval_chat_direct_run-004.json
+    baseline: artifacts/reports/eval_chat_direct_light_base.json
+    rule: higher
+  - name: step-by-step accuracy
+    kind: tasks
+    candidate: artifacts/reports/eval_chat_reasoning_run-004.json
+    baseline: artifacts/reports/eval_chat_reasoning_light_base.json
+    rule: higher
+  - name: drift on replay set 1
+    kind: replies
+    candidate: artifacts/reports/drift_run-004_v1.json
+    baseline: artifacts/reports/drift_light_base_v1.json
+    rule: {rise_at_most: 0.05}
+  - name: drift on replay set 2
+    kind: replies
+    candidate: artifacts/reports/drift_run-004_v2.json
+    baseline: artifacts/reports/drift_light_base_v2.json
+    rule: {rise_at_most: 0.05}
+  - name: replies with false claims about itself
+    kind: count
+    candidate: 8
+    baseline: 8
+    rule: fewer
+    counted_by: >-
+      the assistant that built and ran the experiment, reading every reply of the 26 chat checks
+      (docs/RUN_004_REPORT.md; transcripts in artifacts/reports/chat_checks_run-004.txt and
+      artifacts/reports/chat_checks_light_base.txt). Run 4 had 6 clear and 2 borderline
+      replies; the report met this rule only if the borderline ones are not counted, so this
+      gate counts them, the stricter reading (the base model's 8 were not split that way).
+  - name: plain-worded arithmetic
+    kind: plain_arithmetic
+    candidate: artifacts/reports/chat_checks_run-004.json
+    baseline: artifacts/reports/chat_checks_light_base.json
+    rule: not_lower

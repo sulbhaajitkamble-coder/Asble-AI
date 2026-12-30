@@ -192,6 +192,11 @@ class TrainingConfig:
     # resume_from, and save adapter-only checkpoints.  Unset, it is left out of the config's
     # hash, so configurations written before it existed keep their sha256 (and approvals).
     lora: LoRAConfig | None = field(default=None, metadata={OMIT_IF_NONE: True})
+    # Load a checkpoint above the large-model guard (2 billion parameters), such as the max
+    # profile's 4B model, as resume_from.  Only the run's own configuration can ask for it, so
+    # its approval (which names the config's sha256) covers it.  Unset, it is left out of the
+    # hash, so configurations written before it existed keep their sha256 (and approvals).
+    allow_large_model: bool | None = field(default=None, metadata={OMIT_IF_NONE: True})
 
     # ------------------------------------------------------------------ checks
     def structural_problems(self) -> list[str]:

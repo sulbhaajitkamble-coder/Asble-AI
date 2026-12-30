@@ -10,9 +10,9 @@ from __future__ import annotations
 from typing import Any
 
 import torch
-import torch.nn.functional as F
 from torch import nn
 
+from foundation_model.architecture.cpu_math import Linear, linear
 from foundation_model.core.errors import ShapeError
 
 
@@ -44,7 +44,7 @@ class LMHead(nn.Module):
         self.tied = tied
         self.logit_scale = logit_scale
         self.softcap = softcap
-        self.proj = None if tied else nn.Linear(hidden_size, vocab_size, bias=False)
+        self.proj = None if tied else Linear(hidden_size, vocab_size, bias=False)
 
     def forward(self, hidden_states: torch.Tensor, tied_weight: torch.Tensor | None = None) -> torch.Tensor:
         """Return logits in at least float32 (float64 models keep float64)."""
@@ -57,7 +57,7 @@ class LMHead(nn.Module):
                 raise ValueError("tied LM head requires the embedding weight")
             if tuple(tied_weight.shape) != (self.vocab_size, self.hidden_size):
                 raise ShapeError(f"tied weight has shape {tuple(tied_weight.shape)}")
-            logits = F.linear(hidden_states, tied_weight)
+            logits = linear(hidden_states, tied_weight)
         logits = logits.to(torch.promote_types(logits.dtype, torch.float32))
         if self.logit_scale != 1.0:
             logits = logits * self.logit_scale

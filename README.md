@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/asble-logo-dark.png">
+    <img src="docs/assets/asble-logo.png" alt="Asble logo" width="220">
+  </picture>
+</p>
+
 # Asble AI
 
 **Asble AI By Maitreya**
@@ -8,7 +15,8 @@ connection and no account. It sends your messages nowhere, unless you turn on an
 yourself (it is off by default).
 
 Asble can also run as a **server on your VPS**, so that your other computers (Windows, Linux or
-macOS) use its models through an authenticated API: see
+macOS) use its models through an authenticated API. One command on your computer sets it up,
+`asble vps setup` and your server's address: see
 [Use your server from another computer](#use-your-server-from-another-computer).
 
 Asble runs **open models trained by other people**: Qwen (Alibaba Cloud), DeepSeek and Hugging
@@ -49,8 +57,8 @@ short conversation).
 |---|---|---|
 | Installs into | `/opt/asble`, plus the `asble` command in `/usr/local/bin` | `%LOCALAPPDATA%\Asble`, for your Windows user only (no administrator rights) |
 | Python | 3.10 or newer; installs `git` and `python3-venv` with apt if they are missing | 3.10 to 3.13; installs Python 3.12 with winget if there is none |
-| Update | run the same command again: only the code changes | run the same command again |
-| Undo an update | the same command, ending in `\| sudo bash -s -- --rollback` | first `set ASBLE_ACTION=rollback`, then the same command |
+| Update | run the same command again: only the code changes. Or `sudo asble update`, which shows what changes and asks first | run the same command again |
+| Undo an update | `sudo asble update --rollback`, or the same command ending in `\| sudo bash -s -- --rollback` | first `set ASBLE_ACTION=rollback`, then the same command |
 | Remove it | the same command, ending in `\| sudo bash -s -- --uninstall`; your models, settings and keys stay in `/opt/asble` (delete it to remove them too) | first `set ASBLE_ACTION=uninstall`, then the same command; your models, settings and keys stay in `%LOCALAPPDATA%\Asble` (delete it to remove them too) |
 | Tested | end to end on Ubuntu 24.04, including the published command fetching from GitHub, with the model already in place (the 3.1 GB download was tested only in part); **not yet on a VPS**, and the server option (`--server`) rehearsed with a stand-in for systemd, not yet under a real one | **not run on Windows yet**; under PowerShell 7.4 on Linux, its steps ran up to the Windows-only Path change |
 
@@ -71,8 +79,9 @@ problems: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 | `asble info big` | where a model comes from: publisher, licence, pinned revision, file hashes |
 | `asble default big` | make plain `asble` start that model |
 | `asble rm big` | delete a downloaded model |
-| `asble code FOLDER` | coding mode: the chat reads and writes only inside that folder, asks before replacing a file, and never runs anything |
-| `asble doctor` | this computer: processor, memory, disk, and which models fit |
+| `asble code FOLDER` | coding mode: the chat reads and writes only inside that folder, asks before replacing a file, and never runs the code it writes by itself; `/map` gives the model a short map of the folder's files and code; `/run tests` runs a command you allowed (`asble workspace allow FOLDER tests -- python -m pytest -q`), after your yes |
+| `asble doctor` | this computer: processor, memory, swap, disk, and which models fit |
+| `asble vps setup 203.0.113.10` | set up Asble on your server from this computer, over SSH ([below](#use-your-server-from-another-computer)); `asble setup` asks whether to run the models here or there |
 | `asble bench` | measure how fast the model reads and writes on this computer |
 | `asble help` | every command, in groups A to T; `asble help server` shows one group |
 
@@ -132,9 +141,13 @@ weights.
 | `/think on`, `/think off` | thinking on or off (Qwen3 models); `/think show` shows the last reasoning |
 | `/file app.py` | attach a text file to your next message (it stays on this computer) |
 | `/code app.py` | save a code block from the last answer to a file; it is never run |
+| `/code all` | in `asble code`: save every code block that names its file as one change: each diff is shown, one yes writes them all, and `/undo-write` undoes the whole change |
+| `/run tests` | in `asble code`: run a command you allowed for the folder, word for word, after your yes; its output goes to the model only after a second yes (on Linux in a sandbox: it can change only that folder and has no network) |
+| `/tools on` | let a Qwen model ask for the calculator, the clock or text statistics, and in `asble code` to list, read and search the folder's files (never secret ones); each call is shown and runs only after you say yes |
 | `/copy` | copy the last answer (in terminals that allow it) |
 | `/retry`, `/undo` | answer the last message again; forget the last exchange |
 | `/new` | start a new conversation |
+| `/compact` | a long conversation: the model writes a short summary of the earlier messages, which it is then given instead of them (a summary can leave out details; `/save` still saves every message) |
 | `/system TEXT` | change the instructions the model gets first |
 | `/temp 0.3`, `/max 2048` | sampling temperature; longest answer, in tokens |
 | `/save` | save the conversation as a Markdown file |
@@ -171,7 +184,26 @@ cannot be used, a fallback answers and says why. Details: [docs/PRODUCT_PROFILES
 ## Use your server from another computer
 
 The VPS keeps the models and answers; your computer is a client. Nothing is exposed to the internet:
-the server listens on 127.0.0.1 only, and every request except the health check needs an API key.
+the server listens on 127.0.0.1 only, your computer reaches it through SSH, and every request except
+the health check needs an API key.
+
+**The easy way.** Install Asble on your computer (above), then give your server's address:
+
+```bash
+asble vps setup 203.0.113.10
+```
+
+It logs in with your computer's own `ssh`; if the server asks for its password, type it (ssh reads it,
+Asble never sees it). It looks at the server without changing anything, then shows what it found and
+the plan: which profile fits the server's memory, what it will install, what it leaves alone. It asks
+before changing anything. Then it sends Asble from your computer, sets up the server there, saves it on
+your computer and asks one test question through the SSH tunnel. After that, `asble remote chat` opens
+the tunnel by itself (on a computer with no model of its own, plain `asble` does too). It changes no
+firewall rule and opens no port. Options, the keys it makes and how to remove it:
+[docs/VPS_DEPLOYMENT.md](docs/VPS_DEPLOYMENT.md#the-easy-way-one-command-on-your-computer). It was
+tested here with a stand-in for ssh, **not yet on a real VPS**.
+
+**By hand**, in five steps:
 
 **1. On the VPS**, install with the server (a systemd service, `asble-server`):
 
@@ -204,6 +236,10 @@ asble remote add vps http://127.0.0.1:8000
 ```bash
 asble remote chat
 ```
+
+**Or chat in a browser:** with the tunnel open, go to `http://127.0.0.1:8000/chat` and paste the key.
+The page talks only to your server, and keeps the conversation in the tab
+([docs/API_GUIDE.md](docs/API_GUIDE.md#web-chat)).
 
 Every answer is labelled with where it was written (`vps`) and by which model. `asble remote status`
 shows the server; `sudo systemctl status asble-server` and `sudo journalctl -u asble-server` run on the
@@ -279,22 +315,22 @@ approval records and checkpoints refer to them.
 | BPE tokenizer trainer | Partially implemented: code complete, **never run** (training is locked) |
 | Inference engine (sampling, stopping, streaming, batching, memory guards) | Implemented and tested with random-weight models |
 | Local API server of the first engine (`fm serve`: completions/chat, streaming, auth, limits) | Implemented; tested in-process and once live on loopback |
-| Asble Server (`asble server`): OpenAI-compatible API, hashed API keys with scopes, rate limits, usage ledger, audit log, one model in memory at a time, systemd unit | Implemented; tested in-process and live on loopback with real weights (Qwen3-0.6B, int8). **Not yet run on a VPS or under systemd** |
+| Asble Server (`asble server`): OpenAI-compatible API, hashed API keys with scopes, rate limits, usage ledger, audit log (each line holds the hash of the line before it, which `asble server logs verify` checks), one model in memory at a time, systemd unit | Implemented; tested in-process and live on loopback with real weights (Qwen3-0.6B, int8). **Not yet run on a VPS or under systemd** |
 | Profiles LIGHT/PRO/MAX and the rule-based router | Implemented and tested; every answer says where it ran and why that model answered |
 | External providers (Hugging Face Inference Providers, OpenAI-compatible endpoints), budgets, kill switch | Partially implemented: off by default; tested against local stand-ins only, **never against a real paid provider** |
 | Remote client (`asble remote`), Windows client install | Implemented; tested on Linux against a live loopback server. **The Windows client has not been run on Windows** |
 | Hugging Face Hub discovery (`asble hub`), model registry, storage manifest, backups and restore | Implemented and tested |
-| Coding mode (`asble code`) | Implemented: reads and writes only inside one folder, asks before replacing files, never runs anything |
-| Plugins (`asble plugins`) | Experimental: run only after you trust their exact files; no sandbox |
+| Coding mode (`asble code`) | Implemented: reads and writes only inside one folder, asks before replacing files, never runs the code it writes by itself; `/map` attaches a short map of the folder; `/run` runs only commands you allowed, after a yes |
+| Plugins (`asble plugins`) | Experimental: run only after you trust their exact files, and then in a sandbox on Linux (Landlock and seccomp): they read their own folder, the files you name and what they asked for, change only their data folder and what they asked for, and have no network unless they asked. Tested here on Linux 6.18 (Landlock 7); not yet on an older kernel |
 | Full-screen terminal interface | Not implemented: the chat and screens are line-based ([docs/TUI_GUIDE.md](docs/TUI_GUIDE.md)) |
-| Conversation, tool calling (allowlist, approvals, timeouts), RAG with citations | Implemented in-process (tool calling is not exposed by the API yet); tool *reasoning* depends on a trained model, which does not exist |
+| Conversation, tool calling (allowlist, approvals, timeouts), RAG with citations | Implemented. In the chat a Qwen model can call the built-in tools (`/tools on`), each call only after you say yes; the server's API returns a model's tool calls without running them. How well each model calls tools has not been measured |
 | Data pipeline (manifests with licence/provenance, filters, dedup, packing, mixtures, shuffle buffer) | Implemented and tested on tiny synthetic files |
 | Synthetic verifiable tasks (15 tasks, independent answer verifiers, leak-free splits) | Implemented; the Run 1 dataset (900,000 training examples) was authorised by the owner and used for Run 1 |
 | Worked solutions and chat data for the synthetic tasks, identity conversations, replay of the base model's own replies | Implemented and tested; the Run 2 dataset (11,442 training conversations) was authorised by the owner for Run 2 |
 | Evaluation (perplexity, multiple choice, verified-answer tasks in plain and chat format, likelihood of recorded replies, statistics, honest reports) | Implemented. Results exist for Run 1 and for the imported 1.5B model on the held-out synthetic tasks; no public benchmark has been run |
 | Open-model import (safetensors reader, Qwen2 weight importer, pretrained BPE tokenizer wrapper, ChatML template) | Implemented; on three test prompts the imported 1.5B model matches an independent reference implementation (largest logit difference 7.2e-05, same top token at every position) |
 | Terminal chat (`asble`) and its one-command installers (`install.sh` for Linux, `install.ps1` for Windows) | Implemented. The chat runs imported models on the CPU: a catalog of 16 open models (`asble models`), downloaded only on request, each file checked against a pinned SHA-256, stored in bf16, int8 or int4. Five of them have been run with their real weights ([docs/MODEL_CHECKS.md](docs/MODEL_CHECKS.md)). The Linux installer ran end to end on Ubuntu 24.04 with the model already in place; the Windows installer has **not been run on Windows yet** |
-| LoRA adapters (training, saving, loading, merging; the base checkpoint is never changed) | Implemented and tested. Run 2 (2026-12-23) was their first training with real updates; see the [report](docs/RUN_002_REPORT.md). Its adapter is published on the [`adapter-run-002`](https://github.com/sulbhaajitkamble-coder/Asble-AI/tree/adapter-run-002) branch |
+| LoRA adapters (training, saving, loading, merging; the base checkpoint is never changed) | Implemented and tested. Run 2 (2026-12-23) was their first training with real updates; see the [report](docs/RUN_002_REPORT.md). Its adapter is published on the [`adapter-run-002`](https://github.com/sulbhaajitkamble-coder/Asble-AI/tree/adapter-run-002) branch. Run 3 (2026-12-24) matched it on the tasks and did much better on plain-worded arithmetic, but made as many false claims about itself, so Run 2's adapter stays the published one ([report](docs/RUN_003_REPORT.md)) |
 | Code-execution scoring | Partially implemented: opt-in only, in a best-effort sandbox that is **not a security boundary** |
 | Pre-training / SFT / DPO trainers | Pre-training ran for real once (Run 1). LoRA SFT ran for real once (Run 2). Full SFT and DPO are implemented and run end to end in dry-run tests with a no-op optimizer, but have **never run with real updates** |
 | Training controls (health monitor, stop command, resource budgets, preflight, protected `original`/`best` checkpoints, checkpoint tools) | Implemented, tested and used in Run 1 |
@@ -486,6 +522,9 @@ The engine, the models and training:
 * [Run 1 completion report](docs/RUN_001_REPORT.md)
 * [Run 2 plan (LoRA fine-tune of the 1.5B model)](docs/RUN_002_PLAN.md)
 * [Run 2 completion report](docs/RUN_002_REPORT.md)
+* [Run 3 plan](docs/RUN_003_PLAN.md) and [completion report](docs/RUN_003_REPORT.md)
+* [Run 4 plan: fine-tuning the light profile's model](docs/RUN_004_PLAN.md) and [completion report](docs/RUN_004_REPORT.md)
+* [Run 5 plan: fine-tuning the max profile's model](docs/RUN_005_PLAN.md) and [completion report](docs/RUN_005_REPORT.md)
 * [Running Asble on your own server](docs/DEPLOY_VPS.md)
 * [The `asble` terminal app: design, model catalog, storage](docs/CLI_DESIGN.md)
 * [Model checks: four catalog models on real weights](docs/MODEL_CHECKS.md)

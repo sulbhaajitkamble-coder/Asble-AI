@@ -21,10 +21,35 @@ Every list command takes:
 * `--limit N`: 1–100 models on the page;
 * `--cursor C`: the next page. Each page ends with its `more` cursor, which is the Hub's own
   pagination, so thousands of records are never fetched at once;
+* `--license ID`: only models under this licence, written as the Hub writes it (`apache-2.0`, `mit`,
+  `llama3.1`). The Hub filters by its `license:` tag, and each model's tags are checked again;
+* `--max-params COUNT`: only models with at most this many parameters (`2B`, `500M`). The Hub filters
+  by it, so the page stays full, and each model is checked again against the Hub's count of its
+  safetensors weights;
+* `--max-size SIZE`: only models whose safetensors files total at most this (`4GB`, `500MB`, in the
+  decimal units Asble prints; `4GiB` works too). The Hub has no size filter, so this is checked on each
+  page as it arrives, and a page can come back with few or no models: the `more` line goes on;
 * `--refresh`: ask the Hub again instead of the cache;
 * `--json`: machine-readable output.
 
+Each row shows the model's licence and size as the Hub lists them. With `--max-params` or `--max-size`,
+a model with no safetensors files on the Hub (a GGUF-only repository, for example, which Asble cannot
+import) is left out, and the page says how many models it left out and why. The `more` line repeats the
+filters, because they are checked again on every page:
+
+```bash
+asble hub search chat --license apache-2.0 --max-params 2B
+```
+
 Answers are cached in `ASBLE_HOME/cache/hub/` for one hour.
+
+## Rate limits
+
+The Hub limits how many requests one address sends (at the time of writing, 500 in five minutes for
+the API). When it answers 429 (too many requests), Asble waits the time the Hub asks for (its
+`Retry-After` header, or the reset time in its `RateLimit` header), says so on the error stream, and
+sends the request once more. A wait over 60 seconds, or a second 429, is reported instead of waited for:
+the message says how long the Hub asks to wait. Cached answers still work meanwhile.
 
 ## What is never assumed
 

@@ -8,6 +8,7 @@
 #   sudo bash deploy/install_vps.sh --adapter DIR              install a LoRA adapter of your own instead
 #   sudo bash deploy/install_vps.sh                            update the code (after git pull)
 #   sudo bash deploy/install_vps.sh --server                   also run the Asble server (systemd)
+#   sudo bash deploy/install_vps.sh --server --no-model        the server without the 1.5B model (asble pull adds one)
 #   sudo bash deploy/install_vps.sh --remove-server            stop and remove the server service (data is kept)
 #   sudo bash deploy/install_vps.sh --uninstall                remove the program, the service and the asble
 #                                                              command; models, settings, keys and conversations are kept
@@ -39,7 +40,10 @@
 #      and root's `asble` commands run as the `asble` user, so the files they write stay readable
 #      by the server.
 #
-# Other options: --no-adapter (no fine-tuned adapter), --skip-test (no test question), --help.  Updates and
+# Other options: --no-adapter (no fine-tuned adapter), --no-model (no base model: step 3 and 4 are skipped
+# when none is installed, and `asble pull NAME` downloads another; asble vps setup uses it for its light
+# and max profiles), --port N (the server's port, on 127.0.0.1), --brief (no closing hints: asble vps setup
+# prints its own), --skip-test (no test question), --help.  Updates and
 # --uninstall never touch the models, the adapter, settings, API keys or conversations.  The script refuses to touch a PREFIX or
 # an `asble` command that it did not create.  The chat runs entirely on this server.  If memory
 # runs out, the kernel stops Asble (the installer or the chat) before other programs.
@@ -55,6 +59,9 @@ SERVER=0
 REMOVE_SERVER=0
 UNINSTALL=0
 MEMORY_MAX=""
+NO_MODEL=0
+SERVER_PORT=""
+BRIEF=0
 SERVICE_USER=asble
 UNIT=/etc/systemd/system/asble-server.service
 UNIT_TAG="Description=Asble AI server"
@@ -78,6 +85,9 @@ while [ $# -gt 0 ]; do
     --remove-server) REMOVE_SERVER=1 ;;
     --uninstall) UNINSTALL=1 ;;
     --memory-max) [ $# -ge 2 ] || die "--memory-max needs a size such as 6G"; MEMORY_MAX="$2"; shift ;;
+    --no-model) NO_MODEL=1 ;;
+    --brief) BRIEF=1 ;;
+    --port) [ $# -ge 2 ] || die "--port needs a number"; SERVER_PORT="$2"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
@@ -92,6 +102,12 @@ LAUNCHER="$BIN_DIR/asble"
 SERVER_MARKER="$PREFIX/.asble-server"
 if [ -n "$MEMORY_MAX" ] && ! [[ "$MEMORY_MAX" =~ ^[1-9][0-9]*[KMG]$ ]]; then
   die "--memory-max takes a size such as 6G or 5500M"
+fi
+if [ -n "$SERVER_PORT" ] && { ! [[ "$SERVER_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$SERVER_PORT" -gt 65535 ]; }; then
+  die "--port takes a port number such as 8000"
+fi
+if [ "$NO_MODEL" = 1 ] && [ "$DOWNLOAD_BASE" = 1 ]; then
+  die "--no-model and --download-base-model cannot be used together"
 fi
 
 if [ "$UNINSTALL" = 1 ]; then  # checked before anything is removed, so that it never stops half-way
@@ -126,9 +142,13 @@ if [ "$REMOVE_SERVER" = 1 ] || [ "$UNINSTALL" = 1 ]; then
     fi
     rm -rf "$VENV"
     echo "removed the Python environment $VENV"
-    if [ -d "$PREFIX/src/.git" ]; then
-      rm -rf "$PREFIX/src"  # the one-command installer's copy of the code (this script may run from it)
+    if [ -d "$PREFIX/src/.git" ] || [ -f "$PREFIX/src/.asble-uploaded" ]; then
+      rm -rf "$PREFIX/src"  # the copy of the code that install.sh or asble vps setup put there (this script may run from it)
       echo "removed the code in $PREFIX/src"
+    fi
+    if [ -d "$PREFIX/src.previous/.git" ] || [ -f "$PREFIX/src.previous/.asble-uploaded" ]; then
+      rm -rf "$PREFIX/src.previous"
+      echo "removed the earlier copy of the code in $PREFIX/src.previous"
     fi
     rm -f "$SERVER_MARKER"
     echo "Kept in $PREFIX: the models, the adapter, settings, API keys, conversations and usage records."
@@ -182,9 +202,14 @@ bf16=no
 grep -qwE 'avx512_bf16|amx_bf16' /proc/cpuinfo && bf16=yes
 echo "memory $((mem_kb / 1024)) MiB, of which $((avail_kb / 1024)) MiB is free now; $(nproc) CPU cores (${cpu:-unknown model}; bfloat16 instructions: $bf16)"
 echo "$(python3 -V 2>&1) on $(uname -m)"
-[ "$mem_kb" -ge $((4 * 1024 * 1024)) ] || die "at least 4 GiB of memory is needed (the model alone takes about 3.1 GB)"
-[ "$mem_kb" -ge $((6 * 1024 * 1024)) ] || echo "warning: under 6 GiB of memory; long conversations may not fit"
-if [ "$avail_kb" -lt $((4 * 1024 * 1024)) ]; then
+if [ "$NO_MODEL" = 1 ] && [ ! -f "$MODEL/metadata.json" ]; then
+  # no 1.5B model: the model comes later with asble pull, which checks that it fits
+  [ "$mem_kb" -ge $((2 * 1024 * 1024)) ] || die "at least 2 GiB of memory is needed"
+else
+  [ "$mem_kb" -ge $((4 * 1024 * 1024)) ] || die "at least 4 GiB of memory is needed (the model alone takes about 3.1 GB)"
+  [ "$mem_kb" -ge $((6 * 1024 * 1024)) ] || echo "warning: under 6 GiB of memory; long conversations may not fit"
+fi
+if [ "$NO_MODEL" != 1 ] && [ "$avail_kb" -lt $((4 * 1024 * 1024)) ]; then
   echo "warning: only $((avail_kb / 1024)) MiB of memory is free right now, and the chat needs about 4 GiB while it"
   echo "         runs.  Other programs on this server (a game server, for example) use the rest; the chat may"
   echo "         not start until some of them stop.  The installation itself needs less."
@@ -232,6 +257,8 @@ if [ -f "$MODEL/metadata.json" ]; then
   echo "model verified: Qwen2.5-1.5B-Instruct, byte-identical to the import that was evaluated"
 elif [ "$DOWNLOAD_BASE" = 1 ]; then
   "$VENV/bin/fm" model fetch-base --download-dir "$PREFIX/download" --out "$MODEL" --i-approve-download --remove-download
+elif [ "$NO_MODEL" = 1 ]; then
+  echo "no base model (--no-model): asble pull NAME downloads one (asble models lists them)"
 else
   echo "No model is installed yet.  Run this script again with --download-base-model to download the"
   echo "pinned Qwen2.5-1.5B-Instruct (about 3.1 GB from huggingface.co, Apache-2.0 licence) and import it."
@@ -259,6 +286,8 @@ if [ -n "$ADAPTER_SRC" ]; then
   fi
 elif [ -f "$ADAPTER/adapter_config.json" ]; then
   echo "keeping the adapter in $ADAPTER (asble uses it with this base model; asble --no-adapter answers without it)"
+elif [ "$NO_MODEL" = 1 ] && [ ! -f "$MODEL/metadata.json" ]; then
+  echo "no adapter: it is made for the base model, which is not installed (--no-model)"
 elif [ "$NO_ADAPTER" = 1 ]; then
   echo "no adapter (--no-adapter): asble answers with the base model as published"
 else
@@ -277,8 +306,9 @@ cat > "$LAUNCHER.new" <<EOF
 echo 1000 > /proc/self/oom_score_adj 2>/dev/null || true
 export ASBLE_SHARED_HOME="\${ASBLE_SHARED_HOME:-$PREFIX}"
 # On a machine that runs the Asble server, root's asble commands run as the server's own user, so
-# the files they write (keys, settings, models) stay readable by the server.
-if [ "\$(id -u)" = 0 ] && [ -f "$SERVER_MARKER" ] && command -v runuser >/dev/null 2>&1; then
+# the files they write (keys, settings, models) stay readable by the server.  "asble update" stays
+# root's: it updates the code, which belongs to root, and runs this installer, as install.sh does.
+if [ "\$(id -u)" = 0 ] && [ -f "$SERVER_MARKER" ] && [ "\${1:-}" != update ] && command -v runuser >/dev/null 2>&1; then
   umask 077
   exec runuser -u $SERVICE_USER -- env HOME="$PREFIX" ASBLE_HOME="\${ASBLE_HOME:-$PREFIX}" \\
     ASBLE_SHARED_HOME="\$ASBLE_SHARED_HOME" "$VENV/bin/asble" "\$@"
@@ -288,7 +318,7 @@ EOF
 chmod 755 "$LAUNCHER.new"
 mv "$LAUNCHER.new" "$LAUNCHER"
 echo "installed $LAUNCHER"
-if [ "$RUN_TEST" = 1 ] && [ "$SERVER" != 1 ]; then  # with the server, the question goes through it (step 6)
+if [ "$RUN_TEST" = 1 ] && [ "$SERVER" != 1 ] && [ -f "$MODEL/metadata.json" ]; then  # with the server, the question goes through it (step 6)
   echo "asking one short question (loading the model takes a little while) ..."
   "$LAUNCHER" run --greedy --max-new-tokens 48 --stats "In one sentence, who are you?" < /dev/null
 fi
@@ -334,6 +364,7 @@ as_service() (
 )
 touch "$SERVER_MARKER"
 as_service server config --set location_label=vps >/dev/null
+if [ -n "$SERVER_PORT" ]; then as_service server config --set "port=$SERVER_PORT" >/dev/null; fi
 KEY_FILE=/root/asble-admin-key.txt
 active=$(as_service server keys list --json | "$PY" -c 'import json, sys; print(sum(k["active"] for k in json.load(sys.stdin)))')
 if [ "$active" = 0 ]; then
@@ -385,8 +416,12 @@ echo "Answers are written here, on this server.  Talk to it on this machine with
 echo "  status:  systemctl status asble-server          log:    journalctl -u asble-server -f"
 echo "  stop:    sudo systemctl stop asble-server       start:  sudo systemctl start asble-server"
 echo "  keys:    sudo cat $KEY_FILE   (keep it secret; one key per device: sudo asble server keys create laptop)"
-echo "From your own computer (docs/VPS_DEPLOYMENT.md), keep an SSH tunnel open and connect through it:"
-echo "  ssh -N -L $port:127.0.0.1:$port root@${address:-THIS-SERVER}"
-echo "  asble remote add vps http://127.0.0.1:$port      (it asks for the key)"
-echo "  asble remote chat"
+if [ "$BRIEF" != 1 ]; then
+  echo "From your own computer, the easiest way is to run there:  asble vps setup ${address:-THIS-SERVER}"
+  echo "(it connects over SSH, adds a key for that computer and opens the tunnel by itself).  By hand"
+  echo "(docs/VPS_DEPLOYMENT.md), keep an SSH tunnel open and connect through it:"
+  echo "  ssh -N -L $port:127.0.0.1:$port root@${address:-THIS-SERVER}"
+  echo "  asble remote add vps http://127.0.0.1:$port      (it asks for the key)"
+  echo "  asble remote chat"
+fi
 

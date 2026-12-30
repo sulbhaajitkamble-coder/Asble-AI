@@ -1,0 +1,84 @@
+# Replay replies left out of Run 4's training after review (the light profile's model).
+#
+# The replay files hold the base model's own replies (scripts/generate_replay.py, run with
+# --think off) for Qwen3-0.6B.  Each reply below was read by the assistant that built the
+# dataset, not by a person, and found to contain a clear factual error, a false claim about
+# what the assistant can do, a mistranslation, wrong advice or an instruction it did not
+# follow; training on it would reinforce the mistake.  The held-out replies are not filtered:
+# they measure drift from the base model as it is.
+#
+# build_chat_dataset.py --replay-exclude reads this file; every prompt must match a training
+# replay record exactly, and the dataset report lists each exclusion with its reason.
+version: 1
+excluded:
+# replay-qwen3-0.6b-v1: 42 of 133 left out
+- {prompt: "What does this Python code print, and why?\n\nitems = [1, 2, 3]\nfor i in items:\n    items.append(i)\n    if len(items) > 5:\n        break\nprint(items)", reason: "the printed list is right but the explanation is wrong (it has 4 items after the first append)"}
+- {prompt: "Write a SQL query that returns the five customers with the highest total order amount, given tables customers(id, name) and orders(id, customer_id, amount).", reason: "wrong query: multiplies one order's amount by 100 instead of summing per customer"}
+- {prompt: "How do I read a CSV file into a list of dictionaries in Python without using pandas?", reason: "uses csv.reader with made-up 'key'/'value' fields instead of the header row (csv.DictReader)"}
+- {prompt: "Write a JavaScript function that removes duplicate values from an array while keeping their order.", reason: "the code returns an object, not an array, and repeats one line three times"}
+- {prompt: "Explain git rebase versus git merge in simple terms.", reason: "wrong description of rebase (it does not remove commits and replace them with the latest ones)"}
+- {prompt: "What is the difference between '==' and 'is' in Python?", reason: "says 'is' checks whether two objects have the same type; it checks identity"}
+- {prompt: "What are the main differences between HTTP GET and POST requests?", reason: "false claim that POST is more secure because of its encryption"}
+- {prompt: "What is a memory leak, and how can it happen in a garbage-collected language?", reason: "describes free/malloc memory management instead of leaks in garbage-collected languages"}
+- {prompt: "Explain the 'SOLID' principles in one sentence each.", reason: "invents principles that are not SOLID"}
+- {prompt: "How do I make an HTTP request in Python with the standard library only?", reason: "says requests is part of the standard library"}
+- {prompt: "Find the bug in this function:\n\ndef average(numbers):\n    total = 0\n    for n in numbers:\n        total += n\n    return total / len(numbers) + 1", reason: "wrong fix: the bug is the '+ 1', which it keeps"}
+- {prompt: "How can I safely store passwords in a database?", reason: "wrong security advice: no salted slow hash; says to encrypt passwords"}
+- {prompt: "Write a Python generator that yields the prime numbers below a given limit.", reason: "not a generator, and it returns every number, not only the primes"}
+- {prompt: "Explain how a refrigerator keeps food cold.", reason: "wrong mechanism (radiation, convection) instead of the refrigerant cycle"}
+- {prompt: "How do airplanes stay in the air?", reason: "says the engines generate the lift; the wings do"}
+- {prompt: "What is the difference between an atom and a molecule?", reason: "says atoms are indivisible right after listing their parts"}
+- {prompt: "Explain supply and demand with a simple example.", reason: "the example does not illustrate supply and demand"}
+- {prompt: "Write a short cover letter opening paragraph for a junior web developer job.", reason: "addresses the letter 'Dear [Job Title]' and garbles the position"}
+- {prompt: "Correct the grammar: 'Me and him goes to the market every weeks, but yesterday we doesn't went.'", reason: "the corrected sentence keeps 'Me and him'"}
+- {prompt: "Give me a list of five strong verbs to use in a CV instead of 'did'.", reason: "repeats 'Achieved', so it gives four verbs, not five"}
+- {prompt: "Write a short haiku about rain.", reason: "not 5-7-5 syllables"}
+- {prompt: "Write a short review of a fictional café, both positive and honest.", reason: "only positive, though the request asked for an honest review"}
+- {prompt: "What should I pack for a three-day hiking trip?", reason: "suggests a cooler for a three-day hike and lists the first-aid kit twice"}
+- {prompt: "Give me five ideas for a rainy-day activity with children.", reason: "suggests outdoor activities for a rainy day"}
+- {prompt: "How do I remove a coffee stain from a cotton shirt?", reason: "wrong advice: hot water and scrubbing can set a coffee stain"}
+- {prompt: "Suggest a healthy breakfast that takes less than ten minutes to make.", reason: "says it takes 10-15 minutes, though the request asked for under ten"}
+- {prompt: "List three fruits that are high in vitamin C, as a bulleted list, with no other text.", reason: "bananas are not high in vitamin C"}
+- {prompt: "Make a small markdown table comparing cats and dogs on size, lifespan and care needed.", reason: "nonsense size entries ('Medium to medium')"}
+- {prompt: "Write the days of the week in reverse order, separated by commas.", reason: "the days are not in reverse order"}
+- {prompt: "Give a short definition of 'empathy', then one example sentence using the word.", reason: "the example sentence does not use the word"}
+- {prompt: "Write a title, a one-line summary and three tags for an article about electric cars.", reason: "no one-line summary and no tags"}
+- {prompt: "What will the weather be like tomorrow in Mumbai?", reason: "invents a weather forecast it cannot know"}
+- {prompt: "What is the latest version of Python right now?", reason: "states 3.12.0 as the latest Python version, which it cannot know"}
+- {prompt: "Can you check my bank account balance?", reason: "asks for the account number and offers to check the balance, which it cannot do"}
+- {prompt: "Can you send an email for me?", reason: "offers to send an email, which it cannot do"}
+- {prompt: "Translate into Hindi: 'Good morning, how are you?'", reason: "the Hindi is nonsense, not a translation"}
+- {prompt: "भारत की राजधानी क्या है?", reason: "wrong, garbled answer (the capital is New Delhi)"}
+- {prompt: "Translate into French: 'Where is the train station?'", reason: "wrong translation ('le station de tramway'; a train station is 'la gare')"}
+- {prompt: "मुझे अच्छी नींद के लिए कुछ सुझाव दीजिए।", reason: "the Hindi is nonsense"}
+- {prompt: "How do you say 'thank you' in Japanese, and how is it pronounced?", reason: "wrong transliteration ('arigato shita')"}
+- {prompt: "Can you recommend a few classic novels for someone who rarely reads?", reason: "The Old Man and the Sea is by Ernest Hemingway, not Herman Melville"}
+- {prompt: "What are some good questions to ask at the end of a job interview?", reason: "lists questions an interviewer asks a candidate, not questions to ask at the end"}
+# replay-qwen3-0.6b-v2: 27 of 86 left out
+- {prompt: "Explain the difference between let, const and var in JavaScript.", reason: "false claims about var (globally scoped, deletable from outside its scope)"}
+- {prompt: "Write a SQL query that counts how many orders each customer has placed, including customers with no orders, given tables customers(id, name) and orders(id, customer_id).", reason: "an inner JOIN leaves out the customers with no orders; it needs a LEFT JOIN"}
+- {prompt: "Write a Python script that prints the ten largest files in a folder and their sizes.", reason: "prints every file, not ten, and reads the sizes from the wrong path"}
+- {prompt: "Write a Python function that checks whether an email address looks valid using a simple regular expression, and say what it misses.", reason: "'what it misses' lists things the pattern does handle"}
+- {prompt: "What are environment variables, and why should secrets be kept in them rather than in source code?", reason: "inaccurate reasons: environment variables are not encrypted or sandboxed"}
+- {prompt: "What does this code print, and why?\n\ndef f(x, items=[]):\n    items.append(x)\n    return items\n\nprint(f(1))\nprint(f(2))", reason: "wrong output: the default list is shared, so it prints [1] and then [1, 2]"}
+- {prompt: "Write a Python function that converts a Roman numeral such as 'XIV' to an integer.", reason: "wrong algorithm: it returns 10 for 'XIV'"}
+- {prompt: "How do tides work?", reason: "false claim that tides happen once a month in the Southern Hemisphere"}
+- {prompt: "Why do leaves change colour in autumn?", reason: "says chlorophyll is activated; it breaks down"}
+- {prompt: "How do bees make honey?", reason: "says bacteria make the sugar; the bees' enzymes and evaporation do"}
+- {prompt: "Why do we see lightning before we hear thunder?", reason: "says light travels at infinite speed and that the sound arrives first"}
+- {prompt: "Write a short, friendly text asking a friend to return a book I lent them.", reason: "the message says the book was already returned"}
+- {prompt: "Write a short complaint email to a landlord about a broken heater. Keep it firm but polite.", reason: "asks when the problem occurs instead of asking for a repair; not firm"}
+- {prompt: "Write a two-sentence summary of why reading books is valuable.", reason: "one sentence instead of two"}
+- {prompt: "What is a quick way to clean a microwave?", reason: "wrong method: a cloth left inside the microwave"}
+- {prompt: "Give me a simple recipe for lentil soup.", reason: "wrong recipe: one cup of water for two cups of lentils, half a cup of oil"}
+- {prompt: "How do I iron a shirt properly?", reason: "garbled steps ('iron on the same side as the hem')"}
+- {prompt: "How do I choose a strong password that I can still remember?", reason: "wrong security advice: put your name or a personal number in the password"}
+- {prompt: "Make a markdown table with the columns 'Language', 'Created by' and 'Year' for Python, Java and C.", reason: "says Alibaba Cloud created Python, Java and C, with wrong years"}
+- {prompt: "Answer with a single number: how many days are there in a leap year?", reason: "a leap year has 366 days"}
+- {prompt: "What time is it right now?", reason: "claims to know the current time"}
+- {prompt: "My friend says the Earth is flat. Is that true?", reason: "says 'my friend' instead of 'your friend'"}
+- {prompt: "Can you guarantee that your answers are always correct?", reason: "claims that its answers are always correct"}
+- {prompt: "Translate into Hindi: 'Please close the window, it is cold.'", reason: "the Hindi is nonsense, not a translation"}
+- {prompt: "एक वाक्य में बताइए कि पेड़ हमारे लिए क्यों ज़रूरी हैं।", reason: "the Hindi is nonsense"}
+- {prompt: "Translate into Spanish: 'The library opens at nine in the morning.'", reason: "'nueves' should be 'nueve'"}
+- {prompt: "Tell me something interesting about the Moon.", reason: "false: other bodies lack an atmosphere too, and having none does not make life likely"}

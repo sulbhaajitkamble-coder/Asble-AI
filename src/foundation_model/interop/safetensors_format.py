@@ -48,7 +48,8 @@ __all__ = [
 ]
 
 MAX_HEADER_BYTES = 100 * 1024 * 1024  # the reference implementation's limit
-_ALIGN = 8
+_ALIGN = 8  # the data section starts on this boundary in files without quantized weights
+_QUANTIZED_ALIGN = 64  # and on this one in files with int8 / uint8 tensors (CPU kernels need it)
 
 # safetensors dtype -> (torch dtype, numpy dtype used to map the raw bytes)
 _DTYPES: dict[str, tuple[torch.dtype, np.dtype[Any]]] = {
@@ -219,11 +220,40 @@ def _tensor_bytes(tensor: torch.Tensor) -> np.ndarray:
     return array.view(np.uint8)
 
 
+def layout_alignment(dtypes: Iterable[str]) -> int:
+    """The boundary a file's data section and tensors are aligned to, from its safetensors dtypes.
+
+    A file with int8 or uint8 tensors (quantized weights) uses 64 bytes, as PyTorch's int8 kernel
+    needs aligned weights.  Any other file keeps the 8-byte layout of earlier versions, so a bf16
+    import stays byte-identical to one made before (an adapter recognises its base by the file's
+    SHA-256)."""
+    return _QUANTIZED_ALIGN if any(d in ("I8", "U8") for d in dtypes) else _ALIGN
+
+
+def tensor_order(sizes: Mapping[str, int], align: int) -> list[str]:
+    """The order tensors are written in, from their sizes in bytes.  The 8-byte layout keeps the
+    earlier writer's order (sorted names).  A wider alignment puts the tensors whose size is a whole
+    multiple of it first, then the rest, each group sorted by name: starting from an aligned data
+    section, every tensor of the first group (in a real model, all of them) then starts aligned."""
+    if align <= _ALIGN:
+        return sorted(sizes)
+    return sorted(sizes, key=lambda name: (sizes[name] % align != 0, name))
+
+
+def padded_header(entries: Mapping[str, Any], align: int) -> bytes:
+    """The JSON header, padded with spaces (which the format allows) so the data section, which
+    follows the 8-byte length and the header, starts on an ``align``-byte boundary."""
+    header = json.dumps(entries, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return header + b" " * (-(8 + len(header)) % align)
+
+
 def save_file(tensors: Mapping[str, torch.Tensor], path: str | Path, metadata: Mapping[str, str] | None = None) -> Path:
     """Write ``tensors`` to ``path`` in safetensors format (atomically, via a temporary file).
 
-    Tensors sharing storage (e.g. tied weights) must be passed once; names are sorted, as
-    the reference implementation does, so equal inputs give byte-identical files.
+    Tensors sharing storage (e.g. tied weights) must be passed once.  The data section and every
+    tensor whose size is a whole multiple of the alignment (:func:`layout_alignment`: 64 bytes in
+    a file with quantized weights, 8 otherwise) start on such a boundary, in the file and in memory
+    when it is mapped.  Equal inputs give byte-identical files.
     """
     path = Path(path)
     entries: dict[str, Any] = {}
@@ -231,8 +261,12 @@ def save_file(tensors: Mapping[str, torch.Tensor], path: str | Path, metadata: M
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in metadata.items()):
             raise CheckpointError("safetensors metadata must map strings to strings")
         entries["__metadata__"] = dict(metadata)
+    for name, tensor in tensors.items():
+        if tensor.dtype not in _TORCH_TO_NAME:
+            raise CheckpointError(f"tensor {name!r} has dtype {tensor.dtype}, which safetensors cannot store here")
+    align = layout_alignment(_TORCH_TO_NAME[tensor.dtype] for tensor in tensors.values())
     offset = 0
-    order = sorted(tensors)
+    order = tensor_order({name: tensor.numel() * tensor.element_size() for name, tensor in tensors.items()}, align)
     for name in order:
         tensor = tensors[name]
         if name == "__metadata__":
@@ -243,8 +277,7 @@ def save_file(tensors: Mapping[str, torch.Tensor], path: str | Path, metadata: M
         entries[name] = {"dtype": _TORCH_TO_NAME[tensor.dtype], "shape": list(tensor.shape),
                          "data_offsets": [offset, offset + nbytes]}
         offset += nbytes
-    header = json.dumps(entries, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    header += b" " * (-len(header) % _ALIGN)  # pad so the data section starts 8-byte aligned
+    header = padded_header(entries, align)
     tmp = path.with_name(path.name + ".partial")
     with tmp.open("wb") as handle:
         handle.write(struct.pack("<Q", len(header)))

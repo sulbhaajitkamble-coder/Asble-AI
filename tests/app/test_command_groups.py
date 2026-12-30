@@ -240,18 +240,25 @@ def test_document_memory_add_search_forget(home: Home, tmp_path: Path, capsys: p
 
 
 # ---------------------------------------------------------------------------------- T plugins, Q security
-def test_plugins_run_only_when_trusted_and_unchanged(home: Home, tmp_path: Path,
-                                                     capsys: pytest.CaptureFixture[str]) -> None:
-    marker = tmp_path / "ran"
+def _trust(home: Home, capsys: pytest.CaptureFixture[str], name: str, *, sandboxed: bool = True) -> int:
+    """Trust plugin NAME, to run in a sandbox where this machine can make one (test_plugin_sandbox.py tests it)."""
+    from foundation_model.services import sandbox
+
+    flags = [] if sandboxed and sandbox.support().available else ["--no-sandbox"]
+    return run(home, capsys, "plugins", "trust", name, "--yes", *flags)[0]
+
+
+def test_plugins_run_only_when_trusted_and_unchanged(home: Home, capsys: pytest.CaptureFixture[str]) -> None:
+    marker = home.plugin_data_dir / "demo" / "ran"  # its data folder: the one place a sandboxed plugin can write
     folder = home.plugins_dir / "demo"
     folder.mkdir(parents=True)
     (folder / "plugin.json").write_text('{"name": "demo", "version": "1.0", "description": "test plugin"}')
-    (folder / "plugin.py").write_text("from pathlib import Path\n\n\ndef main(argv, context):\n"
-                                      f"    Path({str(marker)!r}).write_text(' '.join(argv))\n    return 0\n")
+    (folder / "plugin.py").write_text("def main(argv, context):\n"
+                                      "    (context.data_dir / 'ran').write_text(' '.join(argv))\n    return 0\n")
     plugin_run = ["plugins", "run", "--home", str(home.root), "demo"]  # what follows the name goes to the plugin
     assert dispatch(plugin_run) == 1
     assert "not trusted" in capsys.readouterr().err and not marker.exists()
-    assert run(home, capsys, "plugins", "trust", "demo", "--yes")[0] == 0
+    assert _trust(home, capsys, "demo") == 0
     assert dispatch([*plugin_run, "a", "b"]) == 0
     assert marker.read_text() == "a b"
     marker.unlink()
@@ -261,20 +268,53 @@ def test_plugins_run_only_when_trusted_and_unchanged(home: Home, tmp_path: Path,
     assert run_json(home, capsys, "plugins", "list")[0]["status"] == "changed since trusted"
 
 
+@pytest.mark.parametrize("sandboxed", [True, False])
 def test_a_failing_plugin_is_reported_as_the_plugins_error(home: Home, capsys: pytest.CaptureFixture[str],
-                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+                                                          monkeypatch: pytest.MonkeyPatch, sandboxed: bool) -> None:
+    from foundation_model.services import sandbox
+
+    if sandboxed and not sandbox.support().available:
+        pytest.skip(f"no sandbox here: {sandbox.support().reason}")
     folder = home.plugins_dir / "broken"
     folder.mkdir(parents=True)
     (folder / "plugin.json").write_text('{"name": "broken", "version": "1.0", "description": "test plugin"}')
     (folder / "plugin.py").write_text("def main(argv, context):\n    open(argv[0])\n")
-    assert run(home, capsys, "plugins", "trust", "broken", "--yes")[0] == 0
+    assert _trust(home, capsys, "broken", sandboxed=sandboxed) == 0
+    plugin_run = ["plugins", "run", "--home", str(home.root), "broken", "missing.txt"]
     monkeypatch.delenv("ASBLE_DEBUG", raising=False)
-    assert dispatch(["plugins", "run", "--home", str(home.root), "broken", "missing.txt"]) == 1
+    assert dispatch(plugin_run) == 1
     err = capsys.readouterr().err
     assert "plugin broken failed: FileNotFoundError" in err and "Traceback" not in err
     monkeypatch.setenv("ASBLE_DEBUG", "1")  # its author can see where
-    with pytest.raises(FileNotFoundError):
-        dispatch(["plugins", "run", "--home", str(home.root), "broken", "missing.txt"])
+    if sandboxed:  # the traceback comes from the plugin's own process
+        assert dispatch(plugin_run) == 1
+        err = capsys.readouterr().err
+        assert "Traceback" in err and "FileNotFoundError: [Errno 2] No such file or directory: 'missing.txt'" in err
+    else:
+        with pytest.raises(FileNotFoundError):
+            dispatch(plugin_run)
+
+
+def test_a_plugin_for_a_newer_interface_is_refused_before_it_loads(home: Home,
+                                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    from foundation_model.services.plugins import PLUGIN_API_VERSION
+
+    marker = home.plugin_data_dir / "future" / "loaded"
+    folder = home.plugins_dir / "future"
+    folder.mkdir(parents=True)
+    (folder / "plugin.py").write_text(f"from pathlib import Path\nPath({str(marker)!r}).write_text('x')\n\n\n"
+                                      "def main(argv, context):\n    return context.api_version\n")
+    for declared, refused in ((PLUGIN_API_VERSION + 1, "is written for plugin interface version"),
+                              ("1", "must be a whole number"), (0, "must be a whole number")):
+        (folder / "plugin.json").write_text(json.dumps({"name": "future", "version": "1.0", "description": "test",
+                                                        "api_version": declared}))
+        assert _trust(home, capsys, "future") == 0
+        assert dispatch(["plugins", "run", "--home", str(home.root), "future"]) == 1
+        assert refused in capsys.readouterr().err and not marker.exists()  # its code never ran
+    (folder / "plugin.json").write_text(json.dumps({"name": "future", "version": "1.0", "description": "test",
+                                                    "api_version": PLUGIN_API_VERSION}))
+    assert _trust(home, capsys, "future") == 0
+    assert dispatch(["plugins", "run", "--home", str(home.root), "future"]) == PLUGIN_API_VERSION and marker.exists()
 
 
 def test_security_audit_reports_problems(home: Home, capsys: pytest.CaptureFixture[str]) -> None:
@@ -398,6 +438,34 @@ def test_piped_input_never_waits_for_an_open_pipe(monkeypatch: pytest.MonkeyPatc
         os.write(write_end, b"notes from a pipe\n")
         os.close(write_end)
         assert _piped_input(wait=0.2) == "notes from a pipe\n"
+
+
+def test_an_external_answer_says_where_the_conversation_went(capsys: pytest.CaptureFixture[str]) -> None:
+    from types import SimpleNamespace
+
+    from foundation_model.app.groups import _stream_answer
+    from foundation_model.services.remote import StreamEvent, privacy_note
+
+    said = "this conversation was sent to office (llm.example.org), outside this server"
+    info = {"route": {"location": "external", "provider": "office", "model": "big-model"}, "privacy": said}
+    assert privacy_note(info) == said
+    assert privacy_note({"route": {"location": "external", "provider": "office"}}) == \
+        "this conversation was sent to office, outside this server"  # an older server that gave no line
+    assert privacy_note({"route": {"location": "vps", "model": "qwen2.5-1.5b"}}) is None
+
+    class FakeClient:  # a server's events, as the remote client turns them out
+        config = SimpleNamespace(name="vps")
+
+        def stream_chat(self, _messages: Any, **_options: Any) -> Any:
+            yield StreamEvent("route", data=info)
+            yield StreamEvent("answer", text="Hi")
+            yield StreamEvent("done", data={"usage": {"prompt_tokens": 3, "completion_tokens": 1}})
+
+    args = SimpleNamespace(model=None, think=None, allow_external=True, max_tokens=None, private=False)
+    answer, _route, _done = _stream_answer(FakeClient(), [{"role": "user", "content": "hello"}], args)
+    out = capsys.readouterr()
+    assert answer == "Hi" and out.out.strip() == "Hi"
+    assert "EXTERNAL office: big-model" in out.err and f"\n  {said}" in out.err
 
 
 def test_a_fallback_says_why() -> None:

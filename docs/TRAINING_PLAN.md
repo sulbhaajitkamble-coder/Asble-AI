@@ -10,7 +10,21 @@
 >   tokenizer wrapper, ChatML, LoRA, chat-format tasks) are now built and tested, and the
 >   import matches an independent reference implementation.
 > * **Run 2**, Stage 1's first fine-tuning run, is described in [RUN_002_PLAN.md](RUN_002_PLAN.md); its results are in [RUN_002_REPORT.md](RUN_002_REPORT.md).
->   The owner approved it on 2026-12-23, and it is training.
+>   The owner approved it on 2026-12-23; it ran that day.
+> * **Run 3** ([RUN_003_PLAN.md](RUN_003_PLAN.md), results in [RUN_003_REPORT.md](RUN_003_REPORT.md)) matched
+>   Run 2 on the tasks and did much better on plain-worded arithmetic, but made as many false claims about
+>   itself, so by the rule written before it ran, Run 2 stays the published adapter.
+> * **Run 4** ([RUN_004_PLAN.md](RUN_004_PLAN.md), results in [RUN_004_REPORT.md](RUN_004_REPORT.md))
+>   fine-tuned the light profile's Qwen3-0.6B. It raised the task scores well above the base
+>   model's (70.9% against 50.1% direct, 93.3% against 74.3% step by step), but it moved 24–27% away
+>   from the base model's own replies to general prompts, where the rule allowed 5%. So the light
+>   profile keeps running the base model alone, and the adapter is not published.
+> * **Run 5** ([RUN_005_PLAN.md](RUN_005_PLAN.md), results in [RUN_005_REPORT.md](RUN_005_REPORT.md))
+>   fine-tuned the max profile's Qwen3-4B-Instruct-2507 with far more of the base model's own
+>   replies in its data (21% of the conversations, against Run 4's 6%). It met every rule written
+>   before it ran: 82.4% against 73.6% direct, 117 against 115 of 120 step by step, 97 against 96
+>   plain-worded sums, drift within 5% on all three sets, and 2 clear false claims about itself
+>   against 4. Publishing its adapter waits for the owner's agreement.
 >
 > The sections below are kept as written. Where they say something is not built yet, the
 > update above wins.
