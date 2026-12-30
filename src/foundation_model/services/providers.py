@@ -197,10 +197,11 @@ class OpenAICompatibleClient:
         timeout = httpx.Timeout(self.config.timeout_seconds, connect=15.0)
         # http:// (allowed only for this machine) uses no TLS, so it needs no certificate files: with verify on,
         # httpx reads the files SSL_CERT_FILE / SSL_CERT_DIR name as soon as the client is made, whatever the URL.
-        https = urllib.parse.urlparse(self.config.base_url).scheme == "https"
+        # Every other scheme keeps verifying: providers.json is read back unchecked, and wss:// is TLS too.
+        plain_http = urllib.parse.urlparse(self.config.base_url).scheme == "http"
         try:
             return httpx.Client(base_url=self.config.base_url, headers=headers, timeout=timeout,
-                                transport=self.transport, follow_redirects=False, verify=https)
+                                transport=self.transport, follow_redirects=False, verify=not plain_http)
         except OSError as exc:
             raise ProviderError(f"cannot set up HTTPS ({exc}); check that SSL_CERT_FILE and SSL_CERT_DIR, if set, "
                                 "name files this user can read") from exc

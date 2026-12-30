@@ -225,6 +225,10 @@ def test_a_local_provider_needs_no_certificate_files(tmp_path: Path, monkeypatch
     remote = OpenAICompatibleClient(ProviderConfig(name="t", base_url="https://llm.example.org/v1"), "tok-xyz")
     with pytest.raises(ProviderError, match="cannot set up HTTPS"):
         remote._client()
+    # Only plain http:// skips them: wss:// is TLS too, and providers.json is read back without check_base_url.
+    tls = OpenAICompatibleClient(ProviderConfig(name="ws", base_url="wss://llm.example.org/v1"), "tok-xyz")
+    with pytest.raises(ProviderError, match="cannot set up HTTPS"):
+        tls._client()
 
 
 # ---------------------------------------------------------------------------------- router
